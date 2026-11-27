@@ -66,6 +66,16 @@
       "title": "Citation checks",
       "description": "After the model writes a manuscript, grant, poster or report, check that its new DOIs resolve; re-check notices weekly. Needs runtime on.",
       "default": false
+    },
+    "neuro_verbs": {
+      "type": "string",
+      "title": "Neuroscience spinner verbs",
+      "description": "on: while Claude works, every other turn the spinner shows a neuroscience verb after the neuroflow spike, weighted by the project's phase. off: the spinner is left alone.",
+      "options": [
+        "on",
+        "off"
+      ],
+      "default": "on"
     }
   },
   "mcpServers": {
