@@ -385,3 +385,55 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
   else start();
 })();
+
+// A release's What's new video lists its chapters under the player: one per changelog bullet, from
+// docs/assets/video/whats-new-X.Y.Z.json (scripts/automation/release_video.py). A chapter is a button that
+// starts the video at its moment; the list is plain text links, so it reads without the video too.
+(() => {
+  const toSeconds = (at) => {
+    const m = /^(\d+):([0-5]\d)$/.exec(String(at || '').trim());
+    return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+  };
+
+  const render = (figure, data) => {
+    const video = figure.querySelector('video');
+    const chapters = Array.isArray(data && data.chapters) ? data.chapters : [];
+    if (!video || chapters.length === 0) return;
+    const list = document.createElement('ol');
+    list.className = 'nf-chapters';
+    list.setAttribute('aria-label', 'Chapters');
+    chapters.forEach((chapter) => {
+      const at = toSeconds(chapter.at);
+      if (at === null) return;
+      const item = document.createElement('li');
+      const button = document.createElement('button');
+      button.type = 'button';
+      const time = document.createElement('span');
+      time.className = 'nf-chapters__time';
+      time.textContent = chapter.at;
+      const title = document.createElement('span');
+      title.textContent = String(chapter.title || '');
+      button.append(time, title);
+      button.addEventListener('click', () => {
+        video.currentTime = at;
+        video.play().catch(() => {});
+        video.focus();
+      });
+      item.append(button);
+      list.append(item);
+    });
+    figure.append(list);
+  };
+
+  const start = () => {
+    document.querySelectorAll('.nf-video[data-chapters]').forEach((figure) => {
+      fetch(figure.getAttribute('data-chapters'))
+        .then((response) => (response.ok ? response.json() : null))
+        .then((data) => data && render(figure, data))
+        .catch(() => {});
+    });
+  };
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+  else start();
+})();

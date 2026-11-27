@@ -6,7 +6,7 @@ Stdlib only. Run from anywhere:
     python scripts/automation/validate_pr.py [--base origin/main] [--json] [--only V3,V8]
 
 Runs every check in scripts/automation/repo_checks.py - the single implementation that
-sentinel_check.py (daily report) also runs and agents/sentinel-dev.md cites (V1-V17; V7
+sentinel_check.py (daily report) also runs and agents/sentinel-dev.md cites (V1-V18; V7
 only with --base). `fail` findings fail the run; `warn` findings are printed for human
 review and do not fail it.
 

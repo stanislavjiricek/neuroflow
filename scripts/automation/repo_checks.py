@@ -39,6 +39,8 @@ Ids are stable: never renumber or reuse one - retire it instead.
   V17  In short: from 0.2.32 on, the docs/changelog.md entry for plugin.json's version opens with an
        `**In short:** ...` line (an optional `**Try:** ...` line may follow) - /news and the what's-new
        notice show it; parsed by skills/neuroflow-core/scripts/news.py
+  V18  What's new video: from 0.2.32 on, the release has its chapters file, poster and player, and a
+       chapter covers every bullet of its changelog entry (scripts/automation/release_video.py)
 """
 
 from __future__ import annotations
@@ -1051,6 +1053,27 @@ def v17_in_short(ctx: Context) -> list[Finding]:
 
 
 # ---------------------------------------------------------------------------
+# V18: the release's What's new video covers its whole changelog entry
+# ---------------------------------------------------------------------------
+
+
+def _load_release_video():
+    """release_video.py is the one home of the video coverage check."""
+    name = "neuroflow_release_video"
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name("release_video.py"))
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def v18_release_video(ctx: Context) -> list[Finding]:
+    return [Finding("V18", problem) for problem in _load_release_video().check(ctx.root)]
+
+
+# ---------------------------------------------------------------------------
 # Registry
 # ---------------------------------------------------------------------------
 
@@ -1072,6 +1095,7 @@ CHECKS: tuple[Check, ...] = (
     Check("V15", "Path hygiene", v15_path_hygiene),
     Check("V16", "Project-optional commands", v16_project_optional),
     Check("V17", "Changelog In short line", v17_in_short),
+    Check("V18", "What's new video covers the release", v18_release_video),
 )
 CHECK_IDS = tuple(c.id for c in CHECKS)
 

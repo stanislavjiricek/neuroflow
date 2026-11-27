@@ -111,7 +111,13 @@ FILES = {
     "commands/alpha.md": COMMAND,
     "agents/helper.md": "---\nname: helper\ndescription: A helper agent\n---\n\n# helper\n",
     "docs/index.md": "---\ntemplate: home.html\n---\n\n# neuroflow\n",
-    "docs/changelog.md": "# Changelog\n\n## 1.2.3\n\n**In short:** x\n\n- x\n",
+    "docs/changelog.md": ("# Changelog\n\n## 1.2.3\n\n**In short:** x\n\n"
+                          '<figure class="nf-video" id="whats-new-1.2.3"><video><source src="../assets/video/whats-new-1.2.3.mp4">'
+                          "</video></figure>\n\n- x\n"),
+    # The release's What's new video (repo check V18): chapters covering every bullet, and the poster.
+    "docs/assets/video/whats-new-1.2.3.json": json.dumps({"version": "1.2.3", "duration": "1:00", "chapters": [
+        {"at": "0:00", "title": "x", "covers": "x"}]}),
+    "docs/assets/video/whats-new-1.2.3.jpg": "a poster\n",
     "docs/commands/alpha.md": "# /alpha\n",
     "docs/assets/logo.svg": '<svg xmlns="http://www.w3.org/2000/svg"/>\n',
     "docs/assets/logo-dark.svg": '<svg xmlns="http://www.w3.org/2000/svg"/>\n',

@@ -8,7 +8,7 @@ description: "Plugin development coherence guard. Runs the repo's mechanical che
 
 Audits the neuroflow plugin repo for internal consistency. Writes its report to `.neuroflow/sentinel-dev.md` in the plugin repo root.
 
-**One implementation per check.** Every mechanical check lives once, in `scripts/automation/repo_checks.py`, under a stable id (V1–V17). `validate_pr.py` runs it on every PR (`.github/workflows/validate.yml`) and `sentinel_check.py` runs it daily and posts to Discussion #168. This spec describes those checks and adds only the ones that need judgement. Do not redo a V-check by hand; to change one, edit `repo_checks.py` and its tests in `tests/automation/`.
+**One implementation per check.** Every mechanical check lives once, in `scripts/automation/repo_checks.py`, under a stable id (V1–V18). `validate_pr.py` runs it on every PR (`.github/workflows/validate.yml`) and `sentinel_check.py` runs it daily and posts to Discussion #168. This spec describes those checks and adds only the ones that need judgement. Do not redo a V-check by hand; to change one, edit `repo_checks.py` and its tests in `tests/automation/`.
 
 ## Step 1 — Mechanical checks (script)
 
@@ -45,6 +45,7 @@ Drop `--base` when there is no `origin/main` (V7 then does not run). For a group
 | V15 | warn | Path hygiene: the old dotted `.neuroflow/.flowie/` path, paths into a project-level `.neuroflow/flowie/` or `.neuroflow/hive/`, and the legacy `flowie_profile:` / `flowie_project:` / `hive_member:` fields |
 | V16 | fail | A utility command that writes a personal or team level (a path under `~/.neuroflow/` other than `user.yaml`) never stops just because `.neuroflow/` is missing |
 | V17 | fail | From 0.2.32 on, the `docs/changelog.md` entry for the `plugin.json` version opens with an `**In short:** …` line (a `**Try:** …` line may follow): `/news` and the what's-new notice show it |
+| V18 | fail | From 0.2.32 on, the release has its What's new video: the chapters file (`docs/assets/video/whats-new-X.Y.Z.json`), the poster and the player in its changelog entry, and a chapter covers every bullet (`scripts/automation/release_video.py`) |
 
 If Python is unavailable, say so in the report and do the table's checks by reading the files.
 

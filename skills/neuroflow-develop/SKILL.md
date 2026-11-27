@@ -24,12 +24,13 @@ neuroflow/
 ├── .githooks/pre-push     ← local version-bump check (install_hooks.py)
 ├── scripts/
 │   └── automation/                  ← maintainer and CI scripts (stdlib)
-│       ├── repo_checks.py           ← the one implementation of every repo check (V1–V17)
+│       ├── repo_checks.py           ← the one implementation of every repo check (V1–V18)
 │       ├── validate_pr.py           ← runs repo_checks — CI on every PR, and locally
 │       ├── sentinel_check.py        ← daily report on the same checks
 │       ├── bump_version.py          ← bumps or syncs the four version sites
 │       ├── brand_assets.py          ← writes and checks the ring images (Visual style)
 │       ├── mod_policy.py, mod_types.py ← the mod's allowlist (hooks/mod/policy.json) and its type check
+│       ├── release_video.py         ← the What's new video covers the release (V18) and its player markup
 │       ├── pre_push_version_check.py, install_hooks.py
 │       ├── daily_maintenance.py, research_radar.py, post_discussion.py
 │       └── requirements.txt
@@ -262,8 +263,15 @@ The mod's views (`hooks/mod/features/views.tsx`, `user.tsx`) draw this look with
    - `.claude-plugin/marketplace.json` → `plugins[].version` field
    - `.neuroflow/project_config.md` → `plugin_version` (the plugin's own project memory; the `Plugin version:` line in the legacy dialect). This is the one writer besides the scaffold and `/neuroflow:migrate` (neuroflow-core → the config contract): when a memory format changed in the release, run `/neuroflow:migrate` on the repo first
    - `mkdocs.yml` → `extra.version` field
-8. Run `python scripts/automation/validate_pr.py --base origin/main` and `python -m unittest discover -s tests -p "test_*.py"` — CI runs both on the PR (`validate.yml`). Run sentinel-dev for the checks that need judgement.
-9. Commit and push to GitHub:
+8. **Make the What's new video** (every release from 0.2.32 on), after the release's features are final and before the merge.
+   - **What:** an English video that covers 100% of the changelog entry, in the style and pipeline of the intro video (the video project kept outside this repo: scenes in the ring style, synthetic narration, synthesized music, a web encode under 20 MB).
+   - **The chapters file:** `docs/assets/video/whats-new-X.Y.Z.json`, with `version`, `duration` (`m:ss`), `size_mb`, and `chapters` (`at`, `title`, and `covers`: the start of the bullet the chapter covers).
+   - **The poster:** `docs/assets/video/whats-new-X.Y.Z.jpg`.
+   - **The player:** paste the output of `python scripts/automation/release_video.py markup --version X.Y.Z` under the entry's In short and Try lines.
+   - **The upload:** `gh release create whats-new-X.Y.Z whats-new-X.Y.Z.mp4` (never commit the mp4).
+   - `release_video.py check` (repo check V18) fails while a bullet has no chapter.
+9. Run `python scripts/automation/validate_pr.py --base origin/main` and `python -m unittest discover -s tests -p "test_*.py"` — CI runs both on the PR (`validate.yml`). Run sentinel-dev for the checks that need judgement.
+10. Commit and push to GitHub:
 
 ```bash
 git add -A
@@ -271,7 +279,7 @@ git commit -m "feat: describe what changed"
 git push
 ```
 
-10. Users update their local install. From a shell:
+11. Users update their local install. From a shell:
 
 ```bash
 claude plugin marketplace update neuroflow

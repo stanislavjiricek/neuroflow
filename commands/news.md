@@ -36,7 +36,8 @@ Run the script from the plugin (`neuroflow:neuroflow-core` → **The plugin's ow
 | `/news --all` | `… news.py --all --mark-seen` |
 
 - **Exit 0:** show the output. Each entry opens with its **In short** line and, when there is one, a **Try** line —
-  keep both first and word for word. Then the bullets, shortened where an entry is long, and the link to the entry on
+  keep both first and word for word. A release with a What's new video has a **Watch** line with its link: keep it
+  right after **In short**. Then the bullets, shortened where an entry is long, and the link to the entry on
   the site. Links already point at the documentation site.
 - **Exit 1:** nothing matched. Say so in one line — "nothing new since 0.2.31" or "the changelog has no 0.1.99" — and
   offer `/neuroflow:news --all`.

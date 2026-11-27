@@ -166,6 +166,17 @@ class ListingTests(Case):
         self.assertIn("https://example.org/neuroflow/changelog/#0210", out)
         self.assertNotIn("0.2.9", out)
 
+    def test_a_release_with_a_video_links_to_it(self):
+        code, out = self.fx.run("--json")
+        self.assertIsNone(json.loads(out)["entries"][0]["video"])
+        video = self.fx.plugin / "docs" / "assets" / "video"
+        video.mkdir(parents=True)
+        (video / "whats-new-0.2.10.json").write_text('{"version": "0.2.10"}', encoding="utf-8")
+        code, out = self.fx.run("--json")
+        self.assertEqual(json.loads(out)["entries"][0]["video"], "https://example.org/neuroflow/changelog/#whats-new-0.2.10")
+        code, out = self.fx.run()
+        self.assertIn("Watch: https://example.org/neuroflow/changelog/#whats-new-0.2.10", out)
+
     def test_default_shows_what_is_newer_than_news_seen(self):
         self.fx.user("name: Alice Example\nnews_seen: 0.2.8\n")
         code, out = self.fx.run("--json")

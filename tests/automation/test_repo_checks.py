@@ -37,7 +37,7 @@ class BaselineTests(RepoCase):
         self.assertEqual(self.run_checks(), [])
 
     def test_ids_are_stable_and_unique(self):
-        self.assertEqual(rc.CHECK_IDS, tuple(f"V{i}" for i in range(1, 18)))
+        self.assertEqual(rc.CHECK_IDS, tuple(f"V{i}" for i in range(1, 19)))
 
 
 def utility_command(writes: list[str], body: str, phase: str = "utility") -> str:

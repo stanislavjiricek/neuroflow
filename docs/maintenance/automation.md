@@ -97,6 +97,7 @@ Change `--discussion-number 167` in the workflow's `run:` step.
 | V15 | No stale flowie/hive paths or legacy field names (warning) |
 | V16 | A utility command that works at a personal or team level (it writes under `~/.neuroflow/`, `user.yaml` aside) never stops because the folder has no `.neuroflow/` |
 | V17 | From 0.2.32 on, the changelog entry for the current version opens with an `**In short:**` line, optionally followed by a `**Try:**` line: [`/news`](../commands/news.md) and the what's-new notice show them |
+| V18 | From 0.2.32 on, the release's What's new video covers every bullet of its changelog entry: chapters file, poster and player present (`release_video.py`) |
 
 ### Auto-fixable issues (will create a PR)
 
@@ -164,7 +165,7 @@ schedule:
 
 **`validate` job:**
 
-1. `python scripts/automation/validate_pr.py --base origin/<base branch>` — all checks V1–V17 from `repo_checks.py`. Findings marked `fail` fail the job; `warn` findings are printed for review. Exit codes: `0` no failures, `1` failures, `2` usage or internal error.
+1. `python scripts/automation/validate_pr.py --base origin/<base branch>` — all checks V1–V18 from `repo_checks.py`. Findings marked `fail` fail the job; `warn` findings are printed for review. Exit codes: `0` no failures, `1` failures, `2` usage or internal error.
 2. `python -m unittest discover -s tests -p "test_*.py" -v` — unit tests for the repo checks, `bump_version.py`, the pre-push hook, a smoke test that feeds simulated tool events into the `hooks/hooks.json` commands, and the skills' portable scripts. Runs even when step 1 failed.
 3. `mkdocs build --strict` — the docs site builds without broken links.
 
@@ -194,6 +195,15 @@ The same validation runs locally from the repo root. To bump the version in all 
 ## 6 — Deploy documentation (`.github/workflows/deploy-docs.yml`)
 
 **Purpose:** Publish the documentation site. On every push to `main` it installs `requirements.txt`, downloads the intro video, runs `mkdocs build --strict` and deploys the result to GitHub Pages.
+
+**The What's new video.** Every release from 0.2.32 on has one, published like the intro video:
+
+- **The mp4** is the asset `whats-new-X.Y.Z.mp4` of the GitHub Release `whats-new-X.Y.Z`, never in git.
+- **Committed:** the poster `docs/assets/video/whats-new-X.Y.Z.jpg` and the chapters file `docs/assets/video/whats-new-X.Y.Z.json`.
+- **The deploy:** the step *Fetch the What's new video* downloads the current version's video when its chapters file exists, and fails like the intro video's step when it cannot.
+- **On the changelog page,** the entry's player (`release_video.py markup`) lists the chapters under the video (`docs/javascripts/nf.js`).
+- **`/news`** links to it ("Watch: …").
+- **The check:** `python scripts/automation/release_video.py check` (repo check V18) fails while any bullet of the entry has no chapter. Exit codes: `0` covered, or no video due; `1` findings; `2` usage error.
 
 **The intro video** plays on the landing page and on the Overview (`overview/#intro-video`). It is the asset `neuroflow-en.mp4` of the GitHub Release `intro-video`, not a file in git, so plugin installs never contain it: `.gitignore` keeps `docs/assets/video/*.mp4` out, and only the poster, `docs/assets/video/poster-en.jpg`, is committed. Before the build, the step *Fetch the intro video* runs `gh release download intro-video --pattern neuroflow-en.mp4 --dir docs/assets/video` with the workflow's own token. If the release or the asset is missing, or the file is under 1 MB, the build job fails with an error annotation, the deploy job is skipped and the live site stays as it was. Pull-request builds (`validate`) never fetch it; their players show the poster, and `tests/automation/test_site_video.py` checks the video markup that strict mode cannot see.
 

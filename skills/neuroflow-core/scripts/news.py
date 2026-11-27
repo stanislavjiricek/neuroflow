@@ -331,10 +331,19 @@ def notice_state(running: str, user: dict[str, str], installed: float | None, no
 
 # ── output ──────────────────────────────────────────────────────────────────────────────────────
 
-def entry_text(entry: dict, site: str | None) -> str:
+def video_url(root: Path, version: str, site: str | None) -> str | None:
+    """The release's What's new video on the site (its chapters file says it exists; scripts/automation/release_video.py)."""
+    if not site or not (root / "docs" / "assets" / "video" / f"whats-new-{version}.json").is_file():
+        return None
+    return f"{site}changelog/#whats-new-{version}"
+
+
+def entry_text(entry: dict, site: str | None, video: str | None = None) -> str:
     lines = [f"## neuroflow {entry['version']}"]
     if entry["in_short"]:
         lines.append(f"In short: {entry['in_short']}")
+    if video:
+        lines.append(f"Watch: {video} (every change, chapter by chapter)")
     if entry["try"]:
         lines.append(f"Try: {entry['try']}")
     if entry["intro"]:
@@ -349,10 +358,11 @@ def entry_text(entry: dict, site: str | None) -> str:
     return absolute_links("\n".join(lines), site)
 
 
-def entry_json(entry: dict, site: str | None) -> dict:
+def entry_json(entry: dict, site: str | None, video: str | None = None) -> dict:
     return {
         "version": entry["version"],
         "in_short": entry["in_short"],
+        "video": video,
         "try": entry["try"],
         "intro": absolute_links(entry["intro"], site),
         "bullets": [absolute_links(bullet, site) for bullet in entry["bullets"]],
@@ -482,10 +492,10 @@ def main(argv: list[str] | None = None) -> int:
             "news_seen": user.get("news_seen") or None,
             "marked_seen": marked,
             "changelog": f"{site}changelog/" if site else None,
-            "entries": [entry_json(entry, site) for entry in shown],
+            "entries": [entry_json(entry, site, video_url(root, entry["version"], site)) for entry in shown],
         }, indent=1, ensure_ascii=False))
     elif shown:
-        print("\n\n".join(entry_text(entry, site) for entry in shown))
+        print("\n\n".join(entry_text(entry, site, video_url(root, entry["version"], site)) for entry in shown))
     elif args.one is not None:
         print(f"the changelog has no entry for {args.one}")
     else:
