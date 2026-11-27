@@ -789,7 +789,7 @@ def plan_instruction_blocks(plan: Plan) -> None:
             tail = text[span[1]:]
             new_block = sc.CLAUDE_BLOCK + ("\n" if tail else "")
             plan.write(claude, text[:span[0]] + new_block + tail,
-                       "replace the neuroflow block that names a phase with the static block",
+                       "replace the older neuroflow block with the current static block",
                        sc.detect_newline(original), diff_from=original)
     for path in (plan.home / ".claude" / "CLAUDE.md",
                  plan.root / ".github" / "copilot-instructions.md",

@@ -395,6 +395,22 @@ class MigrateTest(unittest.TestCase):
             self.assertIn("Active phase", fh.read(), "files outside the project are only reported")
         self.assertIn("Active phase", self.read("AGENTS.md"))
 
+    def test_an_earlier_static_block_becomes_the_current_one_an_edited_block_stays(self) -> None:
+        # 0.2.32 added the finished-task line to the static block: projects with the 0.2.31 block get it.
+        self.write(".neuroflow/project_config.md", "---\nnf_schema: 1\nactive_phase: data\n---\n")
+        earlier = migrate.sc.PREVIOUS_BLOCKS[0]
+        self.assertNotIn("finishes an open task", earlier)
+        self.write(".claude/CLAUDE.md", "# Rules\n\n" + earlier + "\n## Mine\n\nkeep me\n")
+        code, result = self.migrate("--apply")
+        claude = self.read(".claude/CLAUDE.md")
+        self.assertIn(migrate.sc.CLAUDE_BLOCK, claude)
+        self.assertIn("finishes an open task", claude)
+        self.assertTrue(claude.startswith("# Rules\n\n") and claude.endswith("## Mine\n\nkeep me\n"))
+        edited = earlier.replace("- Keep this block static", "- Our lab's extra rule.\n- Keep this block static")
+        self.write(".claude/CLAUDE.md", edited)
+        code, result = self.migrate("--apply")
+        self.assertEqual(self.read(".claude/CLAUDE.md"), edited, "a block the person edited is left as it is")
+
     def test_canonical_phases_come_from_core(self) -> None:
         phases = migrate.canonical_phases()
         self.assertIn("data-analyze", phases)

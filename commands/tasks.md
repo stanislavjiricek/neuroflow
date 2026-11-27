@@ -124,6 +124,14 @@ Before a move: if `~/.neuroflow/workbench/pending.json` lists this task's slug a
 claude.ai workbench waits for it — say so in one line, with the time the file names, and ask whether to move it anyway
 or to run `--apply-web` first (a move here turns that change into a conflict).
 
+Run the move with `python <neuroflow-core skill base dir>/scripts/tasks.py move --level {level} [--hive {org-repo}] --slug {slug} --to {column} --json` (from the project root at project level). It is the one implementation of a move: `/meeting`, the finished-task check and the app use it too. It sets `status` and `updated` in place (keeping line endings and comments), moves the file with `git mv` where the level is a git repository, and at the flowie and hive levels commits it by path. It never pushes.
+
+- **Exit 0:** done. `needs_push: true` means the commit still has to be pushed: at flowie level, run `git -C ~/.neuroflow/flowie pull --rebase --autostash && git -C ~/.neuroflow/flowie push` (the private sync); at hive level, push as in At end, only after the person's yes. `moved: false` with `already in {column}` is nothing to do.
+- **Exit 1:** a finding: no such task or column, two copies, a legacy flat file (`/neuroflow:migrate` first), conflict markers, a rebase in progress. Show it; nothing was changed.
+- **Exit 2:** a usage error, for example no project, no flowie, or several hives without `--hive`. Show it and stop.
+
+Without Python, do the same by hand:
+
 1. Set `status: {column}` and `updated: {today}` in the task file where it is (Edit).
 2. Move the file to `tasks/{column}/` — with `git mv` when the level is a git repo, so history follows it.
 3. Commit the move by path — never `git add -A`:
@@ -207,6 +215,10 @@ every `{wb}` call takes `--json` (exit `0` clean, `1` findings to name, `2` an e
 8. **Report** one line per level: what was applied and where it stands (committed, pushed, in the working tree), each
    conflict with the card's current column, each rejection with its reason, and what waits elsewhere. If `.neuroflow/`
    exists: `## HH:MM — [tasks] applied {n} workbench changes ({levels})`.
+
+## Finished work
+
+When work done in a session finishes an open task, neuroflow proposes the move itself: the finished-task check at the end of every command (`neuroflow:neuroflow-core` → **Command lifecycle**, At end), and the project instruction block's line outside commands. The column it recommends follows the person's `task_finish` (`user.yaml`), by default the habit `tasks.py habits` reads from the level's history: `meeting` when most finished tasks went through it, else `done`.
 
 ## At end
 

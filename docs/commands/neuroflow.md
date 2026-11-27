@@ -97,6 +97,7 @@ This project uses neuroflow, a Claude Code plugin. Project memory is in `.neurof
 
 - Read `.neuroflow/project_config.md` (its frontmatter holds `active_phase` and the other project facts) and `.neuroflow/flow.md` at the start of every session.
 - Record project decisions in `.neuroflow/reasoning/`, not in Claude's auto-memory.
+- When work finishes an open task on a board (project, flowie or hive), propose moving it with `/neuroflow:tasks`; move it only after the person's yes.
 - Keep this block static: no phase or other changing facts here.
 ```
 

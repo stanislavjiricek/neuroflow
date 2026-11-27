@@ -120,6 +120,7 @@ wiki_auto: off                    # optional: ask | off — queue wiki cards fro
 workbench: on                     # optional: on | off — this person's own claude.ai workbench (/dashboard --web); absent means off
 workbench_levels: ["flowie", "hive+example-lab+hive"]   # optional: the levels this person mirrors there (keys: Workbench snapshot)
 workbench_machine: laptop         # optional: a name this person gives this machine, shown on every level it exports
+task_finish: learn                # optional: learn | meeting | done | ask — or per level, {flowie: done, hive: meeting}; where a finished task goes (Command lifecycle, At end); absent means learn
 pii_config: ~/keys/pii_scan.json  # optional: this person's pii_scan.py config (id_patterns, roster), kept outside every repository; every workbench export applies it
 ```
 
@@ -462,6 +463,17 @@ Write to session and reasoning logs broadly — not just at milestones, but afte
 6. **Next step:** if the command's frontmatter lists `next:`, close with `Next: /neuroflow:<name>` for the entry that fits what was done.
 7. **Open checklist items:** if TodoWrite or task items that are real research work (not micro-steps of this session) are still open, offer once to add them with `/tasks --add` — never add them unasked.
 8. **Living paper ledger:** if `paper_auto: on` in the `project_config.md` frontmatter and this command produced paper-relevant facts (`preregistration`, `ethics`, `experiment`, `data`, `data-preprocess`, `data-analyze`, `brain-build`, `brain-optimize`, `brain-run`), append them to `.neuroflow/paper/paper-ledger.md` as rows `| Key | Value | Source | Date | draft |` (`neuroflow:phase-paper` → **Living paper skeleton**). Aggregate counts only, never taken from `sessions/`, never marked `final`, and never a change to `active_phase`.
+9. **Finished task check:** for `full` commands, and `light` ones that wrote something (never `quiet` ones or `/tasks` itself).
+   - **Which tasks:** compare what this command finished with the open tasks of This project at every level (`inbox`, `ready`, `active`, `review`; pointer tasks included). A task counts only when the output its title or notes name was produced in this session; being related is not enough.
+   - **The question:** for at most 3 such tasks, ask once, with one AskUserQuestion that holds one question per task: the recommended column first, the other second, *Leave it* last.
+   - **Which column to recommend:** `task_finish` in `~/.neuroflow/user.yaml`, either one value or one per level (`{flowie: done, hive: meeting}`):
+     - `meeting` or `done`: that column;
+     - `ask`: both columns, without a recommendation;
+     - `learn` (the default): the habit from `python <neuroflow-core base dir>/scripts/tasks.py habits --level {level} --json`, its `recommend` (exit 2: `done`).
+   - **A hive task:** its option names the push (*→ meeting and push to example-lab*), so that one answer is the explicit yes a push needs (**Sharing tiers**).
+   - **The move:** run it as `/tasks` → Moves. When a task goes to `meeting`, propose its `meeting_note`: one line on what was done, for the next meeting's Updates (`/meeting`).
+   - A task answered *Leave it* is not proposed again in this session.
+   - Outside a command, the project instruction block's line asks for the same check.
 
 **What counts as a significant decision:**
 - Analysis approach chosen (e.g. reference scheme, epoch length, statistical test)
@@ -612,10 +624,11 @@ This project uses neuroflow, a Claude Code plugin. Project memory is in `.neurof
 
 - Read `.neuroflow/project_config.md` (its frontmatter holds `active_phase` and the other project facts) and `.neuroflow/flow.md` at the start of every session.
 - Record project decisions in `.neuroflow/reasoning/`, not in Claude's auto-memory.
+- When work finishes an open task on a board (project, flowie or hive), propose moving it with `/neuroflow:tasks`; move it only after the person's yes.
 - Keep this block static: no phase or other changing facts here.
 ```
 
-A phase change never touches this block. An older block that names an active phase is stale; `/neuroflow:migrate` replaces it. A neuroflow block in `~/.claude/CLAUDE.md` leaks one project's state into every session on the machine: offer to remove it, showing the exact block and asking first — never edit that file unasked.
+A phase change never touches this block. An older block is stale: one that names an active phase, or an earlier static block word for word (`scaffold.py` keeps them in `PREVIOUS_BLOCKS`); `/neuroflow:migrate` replaces it. A block the person edited is left as it is. A neuroflow block in `~/.claude/CLAUDE.md` leaks one project's state into every session on the machine: offer to remove it, showing the exact block and asking first — never edit that file unasked.
 
 ### Rule markers
 

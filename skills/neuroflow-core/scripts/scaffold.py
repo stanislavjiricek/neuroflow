@@ -63,8 +63,22 @@ This project uses neuroflow, a Claude Code plugin. Project memory is in `.neurof
 
 - Read `.neuroflow/project_config.md` (its frontmatter holds `active_phase` and the other project facts) and `.neuroflow/flow.md` at the start of every session.
 - Record project decisions in `.neuroflow/reasoning/`, not in Claude's auto-memory.
+- When work finishes an open task on a board (project, flowie or hive), propose moving it with `/neuroflow:tasks`; move it only after the person's yes.
 - Keep this block static: no phase or other changing facts here.
 """
+
+# Earlier static blocks, word for word: one of them is replaced by the current block like a block that names a
+# phase. A block the person edited is neither, and is left as it is.
+PREVIOUS_BLOCKS = (
+    """## neuroflow
+
+This project uses neuroflow, a Claude Code plugin. Project memory is in `.neuroflow/`.
+
+- Read `.neuroflow/project_config.md` (its frontmatter holds `active_phase` and the other project facts) and `.neuroflow/flow.md` at the start of every session.
+- Record project decisions in `.neuroflow/reasoning/`, not in Claude's auto-memory.
+- Keep this block static: no phase or other changing facts here.
+""",
+)
 
 NEUROFLOW_BLOCK_RE = re.compile(r"^##\s+neuroflow\s*$", re.IGNORECASE | re.MULTILINE)
 STALE_BLOCK_RE = re.compile(r"^\s*[-*]?\s*(\*\*)?active[ _]phase(\*\*)?\s*:", re.IGNORECASE | re.MULTILINE)
@@ -175,8 +189,12 @@ def neuroflow_block_span(text: str) -> tuple[int, int] | None:
 
 
 def block_is_stale(block: str) -> bool:
-    """An older neuroflow block names an active phase, a volatile fact the static block never holds."""
-    return STALE_BLOCK_RE.search(block) is not None
+    """An older neuroflow block: one that names an active phase (a volatile fact the static block never holds), or an
+    earlier static block word for word. A block the person edited is not stale and is never replaced."""
+    if STALE_BLOCK_RE.search(block) is not None:
+        return True
+    text = block.replace("\r\n", "\n").rstrip("\n") + "\n"
+    return any(text == previous for previous in PREVIOUS_BLOCKS)
 
 
 def split_frontmatter(text: str) -> tuple[list[str], str] | None:
@@ -362,7 +380,7 @@ def scaffold(root: Path, home: Path, project_name: str | None, plugin_version: s
             else:
                 report["existing"].append(rel)
                 if block_is_stale(text[span[0]:span[1]]):
-                    report["notes"].append(".claude/CLAUDE.md has an older neuroflow block that names a phase; "
+                    report["notes"].append(".claude/CLAUDE.md has an older neuroflow block; "
                                            "left untouched. Offer /neuroflow:migrate, which replaces it.")
     except OSError as exc:
         return refuse(f"write failed: {exc}")
