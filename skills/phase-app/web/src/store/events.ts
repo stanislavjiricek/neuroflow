@@ -57,6 +57,12 @@ export function applyEvent(event: AppEvent): void {
     case 'settings':
       api.settings().invalidate()
       break
+    case 'meeting':
+      invalidate('/api/meetings')
+      break
+    case 'presence':
+      invalidate('/api/presence')
+      break
     case 'job':
       if (event.state === 'done') {
         const failed = (event.code ?? 0) !== 0

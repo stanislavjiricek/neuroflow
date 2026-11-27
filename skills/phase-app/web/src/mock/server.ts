@@ -10,6 +10,7 @@
 import type { ApiError, Card, CommandInfo } from '../api/types'
 import type { WriteSync } from '../api/wire'
 import { CONTEXT_ID, makeFixtures, type Fixtures } from './fixtures'
+import { MeetingsMock } from './meetings'
 
 export interface MockResponse {
   status: number
@@ -60,6 +61,8 @@ export class MockApi {
   readonly visibility = new Map<string, boolean>()
   readonly today: string
   private readonly commands: CommandInfo[] | undefined
+  /** the meetings area (app_area_meetings.py) */
+  readonly meetings = new MeetingsMock(this)
 
   constructor(options: MockOptions = {}) {
     this.today = options.today ?? new Date().toISOString().slice(0, 10)
@@ -207,7 +210,7 @@ export class MockApi {
       case 'POST /api/claude/ask':
         return ok({ job: `j-${String(++this.counter).padStart(12, '0')}`, thread: null, stream: '/api/jobs/x/stream' })
       default:
-        return err(404, `no route ${path}`)
+        return this.meetings.handle(method, path, q, data, screen) ?? err(404, `no route ${path}`)
     }
   }
 

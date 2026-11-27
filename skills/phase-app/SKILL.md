@@ -129,3 +129,30 @@ JSON; errors are `{error, finding?}` with a 4xx or 5xx status. Levels are `proje
 - Keep productivity statistics: presence (`refs/presence/{handle}`, opt-in with `app_presence: on`) is one commit
   replaced each time, with no history.
 - Listen on anything but `127.0.0.1`.
+
+## Meetings and presence (area A4)
+
+`scripts/app_area_meetings.py` adds the meetings view; every write goes through `tasks.py`, `meeting_close.py` or the
+sync engine, and the prose of `/meeting` (`neuroflow:phase-meeting`) stays the source of truth.
+
+| Route | What |
+|---|---|
+| `GET /api/meetings/all` | every meeting this window may see, each with `state` (`now`, `next`, `upcoming`, `not-closed`, `closed`, `undated`), `start` (local wall time), `minutes`, `starts_in` |
+| `GET /api/meetings/detail?level=&file=` | the agenda as stops (`u{line}` updates, `t{line}` tensions, `a{line}` open action items) read with `meeting_close.py`'s parsers, each named task with its column now; notes, decisions, the level's open tensions |
+| `GET /api/meetings/live?level=&file=` | a hive meeting's live events, merged: who is in it (`here`), the `presenter` and their `position`, notes, actions (with the task made from each), decisions, tensions, and the live-sync consent |
+| `POST /api/meetings/live` `{level, file, kind, text?, item?, on?}` | one event (`join`, `leave`, `note`, `action`, `decision`, `tension`, `goto`, `present`, `start`, `end`) in the person's own `app/live/{meeting}/{handle}.jsonl`, through the sync engine (category `live`) |
+| `POST /api/meetings/task` `{level, file, item?, task_level, title, owner?, due?, meeting_item?, meeting_note?}` | a task from a meeting item, through `tasks.py add`; a new hive task waits for the push |
+| `POST /api/meetings/close` `{level, file, write?, done?, back?, decisions?, project?}` | a dry run by default. With `write: true`: the live events go into the file, `meeting_close.py` writes the action items as tasks and stamps `closed:`, `tasks.py` moves the reported tasks the person picked (`done`, `back` to active), and with `decisions: true` the decisions become new lines of the project's `reasoning/general.jsonl`. It never pushes: `push` lists the levels whose files wait for `POST /api/push` with `confirm: true` |
+| `GET /api/presence` | per hive, the newest `refs/presence/{handle}` the sync engine fetched (a GET never fetches): `online`, `away` or `offline`; the consents and whether the person opted in |
+
+- **Live meetings are hive meetings.** Each person writes only their own file; the app merges everyone's. Under the
+  live-sync consent the events leave on their own; without it they wait in the pending list like any other hive change.
+- **The close is one push.** Tasks written during the meeting, the meeting file and the moves wait together; the push
+  dialog lists exactly those files and pushes only on the person's yes (EGRESS-CONFIRM).
+- **Projector and curtain.** The projector shows one item in large type; follow-me moves everyone who opted in (`f`)
+  with the presenter's `goto` events. The privacy curtain (`p`) hides the person's own items (a flowie task named in a
+  team meeting) and starts closed; on a shared screen (`--screen`) the server never sends them.
+- **Presence** is opt-in (`app_presence: on`), one commit replaced each time, never history or statistics. The tab
+  title counts down a meeting that starts within ten minutes.
+- **Import from a meeting-notes connector** (Claude Meetings) stays in the prose (`/meeting --notes`): the app has no
+  connector of its own.

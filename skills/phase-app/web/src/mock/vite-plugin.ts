@@ -5,7 +5,7 @@
 // Test hooks: POST /__mock/reset restores the fixtures, POST /__mock/emit sends its body as one SSE
 // event, POST /__mock/sync changes a repository's sync state (and says so on the stream),
 // GET /__mock/clients counts the open event streams and reports their visibility and the last
-// X-NF-Context seen.
+// X-NF-Context seen; POST /__mock/live appends a live-meeting event as another person ({as, level, file, kind, …}).
 
 import { readFileSync, readdirSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -111,6 +111,12 @@ export function mockApiPlugin(options: { repo: string; today?: string; latency?:
         }
         if (path === '/__mock/clients') {
           return send(res, 200, { clients: api.listenerCount, visibility: Object.fromEntries(api.visibility), context: api.lastContext })
+        }
+        if (path === '/__mock/live') {
+          // another person's live-meeting event, as their clone would push it: {as, level, file, kind, …}
+          const event = JSON.parse(body || '{}') as Record<string, unknown>
+          const answer = api.meetings.postLive(event, false, String(event['as'] ?? 'alex'))
+          return send(res, answer.status, answer.json)
         }
         if (path === '/__mock/sync') {
           // another machine's change: a repository's state as the sync engine would report it

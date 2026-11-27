@@ -16,6 +16,7 @@ import { runLatestAction } from './store/toasts'
 import { PushDialog } from './views/PushDialog'
 import { TaskDrawer } from './views/TaskDrawer'
 import { ViewFor } from './views/ViewFor'
+import { MeetingCountdown } from './views/meetings/Countdown'
 
 export function globalBindings() {
   const free = () => !dialogOpen.value
@@ -66,6 +67,7 @@ export function App() {
       <Peek />
       <TaskDrawer />
       <PushDialog />
+      <MeetingCountdown />
     </div>
   )
 }
