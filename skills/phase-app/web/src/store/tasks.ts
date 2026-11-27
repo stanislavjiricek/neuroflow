@@ -53,6 +53,20 @@ function title(level: string, slug: string): string {
   return boardQuery(level).data.value?.cards.find(c => c.slug === slug)?.title ?? slug
 }
 
+/**
+ * Whether a write waits for the person's yes before it leaves: the server says `sync: pending`
+ * (a hive write outside live sync). `local` (a project), `private` (the flowie) and `live` (a hive
+ * under the person's and the team's consent) need no dialog. Without `sync`, `needs_push` decides.
+ */
+export function asksForPush(result: { sync?: string; needs_push?: boolean }): boolean {
+  return result.sync !== undefined ? result.sync === 'pending' : !!result.needs_push
+}
+
+function afterWrite(level: string, result: { sync?: string; needs_push?: boolean }): void {
+  api.sync().invalidate()
+  if (asksForPush(result)) requestPush(level)
+}
+
 // ── move ──────────────────────────────────────────────────────────────────────────────────────
 export function moveCard(level: string, slug: string, to: string, options: { undo?: boolean } = {}): Promise<MoveResult | null> {
   const q = boardQuery(level)
@@ -73,15 +87,15 @@ export function moveCard(level: string, slug: string, to: string, options: { und
     request: () => postJson<MoveResult>('/api/tasks/move', { level, slug, to }),
     done: result => {
       const ctx = api.context().data.value
-      if (result.needs_push) requestPush(level)
-      if (result.pointer) {
-        const hive = hiveLevel(ctx, pointerHive ?? result.pointer.hive.level)
+      afterWrite(level, result)
+      if (result.pointer || result.hive_sync) {
+        const hive = hiveLevel(ctx, pointerHive ?? result.pointer?.hive.level ?? '')
         boardQuery(hive).invalidate()
-        if (result.pointer.hive.needs_push) requestPush(hive)
+        if (result.hive_sync ? asksForPush(result.hive_sync) : result.pointer?.hive.needs_push) requestPush(hive)
       }
       api.home().invalidate()
       if (options.undo === false) return
-      toast(`Moved “${name}” to ${to}`, {
+      toast(`Moved “${name}” to ${to}${result.sync === 'live' ? ': shared live' : ''}`, {
         action: { label: 'Undo', key: 'Ctrl+Z', run: () => void moveCard(level, slug, from, { undo: false }).then(r => r && toast(`Moved “${name}” back to ${from}`)) },
       })
     },
@@ -92,10 +106,11 @@ export function moveCard(level: string, slug: string, to: string, options: { und
 export interface NewTask {
   title: string
   due?: string | null
-  due_time?: string | null
   tags?: string[]
   owner?: string | null
   column?: string
+  /** the task file's body; quick capture puts a time of day here ("at 14:00"), as a due is a date */
+  notes?: string
 }
 
 export function addTask(level: string, task: NewTask): Promise<WriteResult | null> {
@@ -116,7 +131,7 @@ export function addTask(level: string, task: NewTask): Promise<WriteResult | nul
       q.update(b => removeLocal(b, temp))
       if (result.card) q.update(b => upsertLocal(b, result.card!))
       else q.invalidate()
-      if (result.needs_push) requestPush(level)
+      afterWrite(level, result)
       api.home().invalidate()
       const slug = result.slug ?? result.card?.slug
       toast(`Added “${task.title}”`, slug ? { action: { label: 'Open', run: () => openTask.value = { level, slug } } } : {})
@@ -141,7 +156,7 @@ export function editTask(level: string, slug: string, fields: Partial<Pick<Card,
     request: () => postJson<WriteResult>('/api/tasks/edit', { level, slug, fields }),
     done: result => {
       if (result.card) q.update(b => upsertLocal(b, result.card!))
-      if (result.needs_push) requestPush(level)
+      afterWrite(level, result)
       if (options.undo === false) return
       toast(`Saved “${card.title}”`, {
         action: { label: 'Undo', key: 'Ctrl+Z', run: () => void editTask(level, slug, previous, { undo: false }) },
@@ -155,7 +170,7 @@ export async function takeTask(hiveKey: string, slug: string): Promise<void> {
   try {
     const result = await postJson<WriteResult & { ref: string }>('/api/tasks/take', { hive: hiveKey, slug })
     boardQuery('flowie').invalidate()
-    if (result.needs_push) requestPush('flowie')
+    afterWrite('flowie', result)
     toast('Taken: it is on your flowie board as a team task')
   } catch (error) {
     toast(`Could not take the task: ${error instanceof Error ? error.message : String(error)}`, { kind: 'error' })

@@ -35,7 +35,7 @@ export function score(item: Pick<PaletteItem, 'title' | 'detail'>, q: string): n
   return total
 }
 
-export function rank(items: PaletteItem[], q: string, limit = 50): PaletteItem[] {
+export function rank(items: PaletteItem[], q: string, limit = 200): PaletteItem[] {
   return items
     .map((item, order) => ({ item, order, s: score(item, q) }))
     .filter((x): x is { item: PaletteItem; order: number; s: number } => x.s !== null)

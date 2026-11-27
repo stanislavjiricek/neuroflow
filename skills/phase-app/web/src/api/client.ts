@@ -19,10 +19,29 @@ export function isScreen(loc: Location = location): boolean {
   return new URLSearchParams(loc.search).get('screen') === '1'
 }
 
-/** The API path with ?screen=1 added on a shared screen. */
-export function apiUrl(path: string, screen = isScreen()): string {
-  if (!screen) return path
-  return `${path}${path.includes('?') ? '&' : '?'}screen=1`
+/**
+ * The window's context id: the server opens the app at /?ctx={id} (after /auth), one per folder
+ * /app was opened in. Every API call names it (the X-NF-Context header; a query on the event
+ * stream, which cannot carry headers). App links keep it in the URL, so a reload keeps the context.
+ */
+export function contextId(loc: Location = location): string | null {
+  const id = new URLSearchParams(loc.search).get('ctx')
+  return id && /^[\w.-]{1,80}$/.test(id) ? id : null
+}
+
+/** The API path with ?screen=1 added on a shared screen, and ?ctx= when asked (the event stream). */
+export function apiUrl(path: string, screen = isScreen(), withContext = false): string {
+  const params: string[] = []
+  if (screen) params.push('screen=1')
+  const ctx = withContext ? contextId() : null
+  if (ctx) params.push(`ctx=${encodeURIComponent(ctx)}`)
+  if (!params.length) return path
+  return `${path}${path.includes('?') ? '&' : '?'}${params.join('&')}`
+}
+
+function headers(extra: Record<string, string>): Record<string, string> {
+  const ctx = contextId()
+  return ctx ? { ...extra, 'X-NF-Context': ctx } : extra
 }
 
 async function parse<T>(response: Response): Promise<T> {
@@ -38,7 +57,7 @@ async function parse<T>(response: Response): Promise<T> {
 }
 
 export async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(apiUrl(path), { credentials: 'same-origin', headers: { Accept: 'application/json' }, signal })
+  const response = await fetch(apiUrl(path), { credentials: 'same-origin', headers: headers({ Accept: 'application/json' }), signal })
   return parse<T>(response)
 }
 
@@ -46,7 +65,7 @@ export async function postJson<T>(path: string, body: unknown): Promise<T> {
   const response = await fetch(apiUrl(path), {
     method: 'POST',
     credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    headers: headers({ 'Content-Type': 'application/json', Accept: 'application/json' }),
     body: JSON.stringify(body),
   })
   return parse<T>(response)

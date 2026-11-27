@@ -16,6 +16,8 @@ export interface PeekState {
 export const peek = signal<PeekState | null>(null)
 
 export function openPeek(to: string, from?: HTMLElement | null): void {
+  // the opener takes the focus first, so the dialog gives it back there when Peek closes
+  from?.focus({ preventScroll: true })
   peek.value = { to, returnFocus: from ?? (document.activeElement as HTMLElement | null), scroll: window.scrollY }
 }
 

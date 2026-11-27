@@ -23,7 +23,7 @@ export class Query<T> {
     if (!force && !this.stale && this.data.value !== undefined) return Promise.resolve(this.data.value)
     const generation = ++this.generation
     this.loading.value = true
-    this.inflight = this.fetcher<unknown>(this.url)
+    const request: Promise<T | undefined> = this.fetcher<unknown>(this.url)
       .then(raw => {
         const value = this.parse(raw)
         // a local write after the request started wins over the older answer
@@ -35,14 +35,17 @@ export class Query<T> {
         return value
       })
       .catch((error: unknown) => {
-        this.error.value = describeError(error)
+        if (generation === this.generation) this.error.value = describeError(error)
         return undefined
       })
       .finally(() => {
-        this.loading.value = false
-        this.inflight = null
+        if (this.inflight === request) {
+          this.loading.value = false
+          this.inflight = null
+        }
       })
-    return this.inflight
+    this.inflight = request
+    return request
   }
 
   /** Replaces the cached value (an optimistic write or an SSE event); in-flight answers are dropped. */
@@ -56,9 +59,12 @@ export class Query<T> {
     if (this.data.value !== undefined) this.set(fn(this.data.value))
   }
 
+  /** Marks the cache stale and rereads it: a request already on the way may predate the change, so a new one starts. */
   invalidate(reload = true): void {
     this.stale = true
-    if (reload && this.data.value !== undefined) void this.load()
+    if (!reload || this.data.value === undefined) return
+    this.inflight = null
+    void this.load()
   }
 }
 

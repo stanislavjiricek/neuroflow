@@ -3,7 +3,7 @@
 // focus as in the mod. ◆ marks a card of this project on another level, ⬡ a team task on the flowie
 // board with its team column. Filters and "group by" narrow and split the board.
 
-import { useEffect, useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import type { Board as BoardData, Card, Context } from '../api/types'
 import { columnsOf, levelName } from '../api/normalize'
 import { Glyph } from '../design/Glyph'
@@ -37,6 +37,7 @@ function CardView({ card, level, ctx, board, today, focused, onFocus }: {
       draggable
       tabIndex={focused ? 0 : -1}
       onFocus={onFocus}
+      onMouseDown={e => { if (e.shiftKey) e.preventDefault() }}
       onClick={e => {
         if (e.shiftKey) openPeek(href('/board', { level, task: card.slug }), e.currentTarget as HTMLElement)
         else open()
@@ -141,25 +142,37 @@ export function Board({ peek = false }: { peek?: boolean }) {
   const byColumn = (col: string) => visible.filter(c => c.column === col)
   const grid = columns.map(byColumn).map(list => list.map(c => c.slug))
 
+  // The keys read the board as it is now (a ref), so keys pressed faster than a render still land.
+  const live = useRef({ grid, columns, board, level, focus })
+  live.current = { grid, columns, board, level, focus }
+
   useEffect(() => {
     if (peek) return
     const active = () => !dialogOpen.value && route.value.name === 'board'
+    const focused = () => (document.activeElement as HTMLElement | null)?.dataset?.['card'] ?? live.current.focus
+    const focusCard = (slug: string) => {
+      setFocus(slug)
+      document.querySelector<HTMLElement>(`[data-card="${CSS.escape(slug)}"]`)?.focus()
+    }
     const step = (key: 'h' | 'j' | 'k' | 'l') => () => {
-      const at = focus ? { col: grid.findIndex(g => g.includes(focus)), row: 0 } : { col: 0, row: 0 }
-      if (at.col < 0) at.col = 0
-      at.row = focus ? Math.max(0, grid[at.col]!.indexOf(focus)) : 0
-      const next = focus ? moveFocus(grid, at, key) : moveFocus(grid, { col: Math.max(0, grid.findIndex(g => g.length)), row: 0 }, 'j')
-      const slug = grid[next.col]?.[next.row]
-      if (slug) {
-        setFocus(slug)
-        document.querySelector<HTMLElement>(`[data-card="${CSS.escape(slug)}"]`)?.focus()
-      }
+      const { grid: g } = live.current
+      const current = focused()
+      const col = current ? g.findIndex(list => list.includes(current)) : -1
+      const next = col < 0
+        ? { col: Math.max(0, g.findIndex(list => list.length)), row: 0 }
+        : moveFocus(g, { col, row: g[col]!.indexOf(current!) }, key)
+      const slug = g[next.col]?.[next.row]
+      if (slug) focusCard(slug)
     }
     const shift = (dir: 1 | -1) => () => {
-      const card = board?.cards.find(c => c.slug === focus)
+      const { board: b, columns: cols, level: lvl } = live.current
+      const card = b?.cards.find(c => c.slug === focused())
       if (!card) return false
-      const to = neighbourColumn(columns, card.column, dir)
-      if (to) void moveCard(level, card.slug, to).then(() => requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-card="${CSS.escape(card.slug)}"]`)?.focus()))
+      const to = neighbourColumn(cols, card.column, dir)
+      if (to) {
+        void moveCard(lvl, card.slug, to)
+        requestAnimationFrame(() => focusCard(card.slug))
+      }
       return true
     }
     return register([
@@ -170,13 +183,13 @@ export function Board({ peek = false }: { peek?: boolean }) {
       { id: 'board.H', keys: 'shift+h', label: 'Move the card one column left', group: 'Board', when: active, run: shift(-1) },
       { id: 'board.L', keys: 'shift+l', label: 'Move the card one column right', group: 'Board', when: active, run: shift(1) },
       { id: 'board.filter', keys: 'f', label: 'Filter the board', group: 'Board', when: active, run: () => document.getElementById('ap-board-filter')?.focus() },
-      { id: 'board.r', keys: 'r', label: 'Reread the board', group: 'Board', when: active, run: () => void q.load(true) },
+      { id: 'board.r', keys: 'r', label: 'Reread the board', group: 'Board', when: active, run: () => void api.board(live.current.level).load(true) },
       ...levels.slice(0, 9).map((l, i) => ({
         id: `board.level${i + 1}`, keys: String(i + 1), label: `Board: ${levelName(l, ctx?.hives)}`, group: 'Board' as const, when: active,
         run: () => navigate(href('/board', { level: l }), { replace: true }),
       })),
     ])
-  }, [focus, level, board, showArchive, filter, levels.join(',')])
+  }, [levels.join(',')])
 
   const owners = board ? [...new Set(board.cards.map(c => c.owner).filter((o): o is string => !!o))].sort() : []
   const tags = board ? [...new Set(board.cards.flatMap(c => c.tags ?? []))].sort() : []

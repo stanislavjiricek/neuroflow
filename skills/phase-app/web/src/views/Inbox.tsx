@@ -2,7 +2,7 @@
 // move, E marks done, H snoozes until tomorrow morning, Enter opens. Both are saved to the flowie's
 // app settings, so the inbox is the same in every window and on every machine.
 
-import { useEffect, useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import type { InboxItem, InboxKind } from '../api/types'
 import { levelName } from '../api/normalize'
 import { Glyph } from '../design/Glyph'
@@ -53,7 +53,7 @@ function Row({ item, active, onFocus }: { item: InboxItem; active: boolean; onFo
     <div class={`ap-irow${active ? ' is-active' : ''}`} data-item={item.id}>
       <button type="button" class="ap-irow__main" tabIndex={active ? 0 : -1} onFocus={onFocus} onClick={() => openItem(item)}>
         <span class={`ap-irow__kind is-${item.kind}`}>{KIND_WORD[item.kind]}</span>
-        <span class="ap-irow__title">{item.title}</span>
+        <span class="ap-irow__title" id={`ap-it-${item.id}`}>{item.title}</span>
         <span class="ap-irow__meta">
           {item.due && <Due date={item.due} withWord />}
           {item.from && <span>@{item.from}</span>}
@@ -63,8 +63,8 @@ function Row({ item, active, onFocus }: { item: InboxItem; active: boolean; onFo
         {item.detail && <span class="ap-irow__detail">{item.detail}</span>}
       </button>
       <span class="ap-irow__acts">
-        <button type="button" class="ap-btn is-small is-quiet" onClick={() => markDone(item)} aria-label={`Done: ${item.title}`}>Done <Kbd keys="e" /></button>
-        <button type="button" class="ap-btn is-small is-quiet" onClick={() => snooze(item)} aria-label={`Snooze: ${item.title}`}>Snooze <Kbd keys="h" /></button>
+        <button type="button" class="ap-btn is-small is-quiet" onClick={() => markDone(item)} aria-describedby={`ap-it-${item.id}`}>Done <Kbd keys="e" /></button>
+        <button type="button" class="ap-btn is-small is-quiet" onClick={() => snooze(item)} aria-describedby={`ap-it-${item.id}`}>Snooze <Kbd keys="h" /></button>
       </span>
     </div>
   )
@@ -88,25 +88,37 @@ export function Inbox(_: { peek?: boolean }) {
     for (const level of boardLevels(ctx, project)) void api.board(level).load()
   }, [ctx?.handle])
 
+  // The keys read the inbox as it is now (the signal and a ref), so keys pressed faster than a
+  // render still act on the right item.
+  const activeRef = useRef<string | null>(null)
+  activeRef.current = active?.id ?? null
+
   useEffect(() => {
     const on = () => !dialogOpen.value && route.value.name === 'inbox'
+    const now = () => {
+      const t = todayIso()
+      const all = inboxItems.value
+      const list = [...all.filter(i => isPriority(i, t)), ...all.filter(i => !isPriority(i, t))]
+      const at = Math.max(0, list.findIndex(x => x.id === activeRef.current))
+      return { list, at }
+    }
+    const focusItem = (id: string) => {
+      activeRef.current = id
+      setActive(id)
+      requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-item="${CSS.escape(id)}"] .ap-irow__main`)?.focus())
+    }
     const move = (step: 1 | -1) => () => {
-      const i = Math.max(0, ordered.findIndex(x => x.id === active?.id))
-      const next = ordered[Math.min(ordered.length - 1, Math.max(0, i + step))]
-      if (next) {
-        setActive(next.id)
-        document.querySelector<HTMLElement>(`[data-item="${CSS.escape(next.id)}"] .ap-irow__main`)?.focus()
-      }
+      const { list, at } = now()
+      const next = list[Math.min(list.length - 1, Math.max(0, at + step))]
+      if (next) focusItem(next.id)
     }
     const act = (fn: (item: InboxItem) => void) => () => {
-      if (!active) return false
-      const i = ordered.findIndex(x => x.id === active.id)
-      const after = ordered[i + 1] ?? ordered[i - 1]
-      fn(active)
-      if (after) {
-        setActive(after.id)
-        requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-item="${CSS.escape(after.id)}"] .ap-irow__main`)?.focus())
-      }
+      const { list, at } = now()
+      const item = list[at]
+      if (!item) return false
+      const after = list[at + 1] ?? list[at - 1]
+      fn(item)
+      if (after) focusItem(after.id)
       return true
     }
     return register([
@@ -115,7 +127,7 @@ export function Inbox(_: { peek?: boolean }) {
       { id: 'inbox.e', keys: 'e', label: 'Done', group: 'Inbox', when: on, run: act(markDone) },
       { id: 'inbox.h', keys: 'h', label: 'Snooze until tomorrow 08:00', group: 'Inbox', when: on, run: act(snooze) },
     ])
-  }, [ordered.map(i => i.id).join('|'), active?.id])
+  }, [])
 
   if (ctx?.screen) {
     return <div class="ap-view"><PageHead title="Inbox" /><p class="ap-empty">The inbox is private: it stays hidden on a shared screen.</p></div>

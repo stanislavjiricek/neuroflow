@@ -31,6 +31,10 @@ export function Link({ to, children, class: cls, peek = true, ...rest }: Props) 
         if (e.shiftKey && peek) openPeek(target, e.currentTarget as HTMLElement)
         else navigate(target)
       }}
+      onMouseDown={e => {
+        // Shift+mousedown would extend the text selection and scroll the page to its start
+        if (e.shiftKey && peek) e.preventDefault()
+      }}
       onPointerEnter={() => prefetchRoute(target)}
       onFocus={() => prefetchRoute(target)}
     >

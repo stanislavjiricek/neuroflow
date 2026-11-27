@@ -1,23 +1,25 @@
-// Live updates: one EventSource on /api/events. An event that carries its change (a card, a repo's
-// sync state) is applied in place; one that only names what changed reloads that part. The browser
-// reconnects by itself; `live` says whether the stream is open (Health shows it).
+// Live updates: one EventSource on /api/events. The server names what changed; the app applies what
+// it can in place (a removed card, a repository's whole sync state) and rereads the rest. The stream
+// opens with `ready`, which gives this window its client id for POST /api/visibility. The browser
+// reconnects by itself (the server replays from Last-Event-ID); `live` says whether it is open.
 
 import { signal } from '@preact/signals'
-import { apiUrl } from '../api/client'
-import { boardOf } from '../api/normalize'
+import { apiUrl, postJson } from '../api/client'
+import { repoOf } from '../api/normalize'
 import type { AppEvent, Board, InboxItem, RepoSync } from '../api/types'
 import { api, boardUrl } from './data'
 import { invalidate, query } from './query'
-import { removeLocal, upsertLocal } from './tasks'
+import { removeLocal } from './tasks'
 
 export const live = signal<'connecting' | 'open' | 'closed'>('connecting')
 /** Finished background jobs seen in this window, for the inbox. */
 export const jobItems = signal<InboxItem[]>([])
 
+/** Removes what the event says was removed; null when cards changed and the board must be reread. */
 export function applyBoardEvent(board: Board, event: AppEvent & { type: 'board' }): Board | null {
-  if ('card' in event && event.card) return upsertLocal(board, boardOf({ cards: [event.card] }).cards[0]!)
-  if (event.op === 'remove' && 'slug' in event) return removeLocal(board, event.slug)
-  return null
+  let next = board
+  for (const slug of event.removed ?? []) next = removeLocal(next, slug)
+  return event.changed?.length ? null : next
 }
 
 export function applySyncEvent(repos: RepoSync[], repo: RepoSync): RepoSync[] {
@@ -41,7 +43,7 @@ export function applyEvent(event: AppEvent): void {
     }
     case 'sync': {
       const q = api.sync()
-      if (event.repo && q.data.value) q.set(applySyncEvent(q.data.value, event.repo))
+      if (q.data.value && event.state) q.set(applySyncEvent(q.data.value, repoOf(event as RepoSync)))
       else q.invalidate()
       break
     }
@@ -52,14 +54,18 @@ export function applyEvent(event: AppEvent): void {
     case 'glia':
       api.glia().invalidate()
       break
+    case 'settings':
+      api.settings().invalidate()
+      break
     case 'job':
-      if (event.state !== 'running') {
+      if (event.state === 'done') {
+        const failed = (event.code ?? 0) !== 0
         jobItems.value = [
-          ...jobItems.value.filter(i => i.id !== `job-${event.id}`),
+          ...jobItems.value.filter(i => i.id !== `job-${event.job}`),
           {
-            id: `job-${event.id}`, kind: 'job', at: new Date().toISOString(), level: event.level,
-            title: `${event.state === 'done' ? 'Finished' : 'Failed'}: ${event.title ?? event.id}`,
-            priority: event.state === 'failed',
+            id: `job-${event.job}`, kind: 'job', at: new Date().toISOString(),
+            title: `${failed ? 'A background run failed' : 'A background run finished'}${event.thread ? `: ${event.thread}` : ''}`,
+            priority: failed,
           },
         ]
       }
@@ -73,18 +79,42 @@ let source: EventSource | null = null
 
 export function connectEvents(): void {
   if (source || typeof EventSource === 'undefined') return
-  source = new EventSource(apiUrl('/api/events'))
+  const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden'
+  const base = apiUrl('/api/events', undefined, true)
+  source = new EventSource(hidden ? `${base}${base.includes('?') ? '&' : '?'}visible=0` : base)
   source.onopen = () => {
     live.value = 'open'
   }
   source.onerror = () => {
     live.value = source?.readyState === EventSource.CLOSED ? 'closed' : 'connecting'
   }
-  source.onmessage = message => {
+  const onData = (message: MessageEvent) => {
+    let event: AppEvent | { type: 'ready'; client: string }
     try {
-      applyEvent(JSON.parse(message.data as string) as AppEvent)
+      event = JSON.parse(message.data as string) as AppEvent | { type: 'ready'; client: string }
     } catch {
-      // a line the app does not understand changes nothing
+      return // a line the app does not understand changes nothing
     }
+    if (event.type === 'ready') {
+      clientId = (event as { client: string }).client
+      reportVisibility()
+      return
+    }
+    applyEvent(event as AppEvent)
   }
+  // the server names its events (`event: ready`, `event: board`, …); unnamed ones arrive as messages
+  source.onmessage = onData
+  for (const type of EVENT_TYPES) source.addEventListener(type, onData as EventListener)
+  document.addEventListener('visibilitychange', reportVisibility)
+}
+
+const EVENT_TYPES = ['ready', 'board', 'meeting', 'wiki', 'glia', 'project', 'sync', 'presence', 'chat', 'job', 'settings', 'news'] as const
+
+/** This window's id on the event stream, from its `ready` event. */
+let clientId: string | null = null
+
+/** Tells the server whether this window is visible, so the sync engine polls fast only then. */
+export function reportVisibility(): void {
+  if (!clientId) return
+  void postJson('/api/visibility', { client: clientId, visible: document.visibilityState !== 'hidden' }).catch(() => undefined)
 }

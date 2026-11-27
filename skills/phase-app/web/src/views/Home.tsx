@@ -1,7 +1,9 @@
 // Home: the projects on this machine, each with its mini ring, phase, next deadline, open tasks and
 // glia state; then the flowie and the hives.
 
-import type { GliaState, HomeLevel, HomeProject } from '../api/types'
+import { useEffect } from 'preact/hooks'
+import { CLOSED, columnsOf } from '../api/normalize'
+import type { Board, GliaState, HomeLevel, HomeProject } from '../api/types'
 import { MiniRing } from '../design/rings'
 import { phaseIndex } from '../design/phases'
 import { href } from '../router'
@@ -17,7 +19,7 @@ function ProjectCard({ p, peek }: { p: HomeProject; peek: boolean }) {
   const to = p.here ? href('/project') : href('/board', { level: 'flowie', project: p.card })
   return (
     <li class={`ap-pcard${p.here ? ' is-here' : ''}`}>
-      <Link to={to} class="ap-pcard__link" peek={!peek} aria-label={`${p.name}, phase ${p.phase}${p.here ? ', this folder' : ''}`}>
+      <Link to={to} class="ap-pcard__link" peek={!peek}>
         <MiniRing phase={p.phase} visited={p.visited} size={56} label={`${p.phase}, phase ${phaseIndex(p.phase) + 1} of 19`} />
         <div class="ap-pcard__main">
           <div class="ap-pcard__name">{p.name}{p.here && <span class="ap-chip">this folder</span>}</div>
@@ -47,9 +49,24 @@ function LevelRow({ level, levelKey, kind }: { level: HomeLevel; levelKey: strin
   )
 }
 
+/** A level's row from its board when the server sends no summary: open tasks and the nearest due date. */
+export function levelSummary(key: string, name: string, board: Board | undefined): HomeLevel | null {
+  if (!board) return null
+  const closed = new Set(columnsOf(board).filter(c => c.archive || c.closed || CLOSED.includes(c.id)).map(c => c.id))
+  const open = board.cards.filter(c => !closed.has(c.column))
+  const next = open.filter(c => c.due).sort((a, b) => a.due!.localeCompare(b.due!))[0]
+  return { key, name, open_tasks: open.length, next_deadline: next ? { date: next.due!, title: next.title } : null }
+}
+
 export function Home({ peek = false }: { peek?: boolean }) {
   const q = api.home()
   const ctx = api.context().data.value
+  useEffect(() => {
+    if (ctx?.flowie && !ctx.screen) void api.board('flowie').load()
+    for (const h of ctx?.hives ?? []) void api.board(`hive:${h.key}`).load()
+  }, [ctx?.context])
+  const flowie = !ctx?.screen && ctx?.flowie ? levelSummary('flowie', 'flowie', api.board('flowie').data.value) : null
+  const hives = (ctx?.hives ?? []).map(h => levelSummary(h.key, h.name, api.board(`hive:${h.key}`).data.value)).filter((h): h is HomeLevel => !!h)
   return (
     <div class="ap-view ap-home">
       <PageHead title="Home" sub={ctx?.project ? `Opened in ${ctx.project.name}` : 'Opened outside a project'} />
@@ -63,9 +80,9 @@ export function Home({ peek = false }: { peek?: boolean }) {
             </Section>
             <Section label="flowie and hives">
               <ul class="ap-lrows">
-                {home.flowie && !ctx?.screen && <LevelRow level={home.flowie} levelKey="flowie" kind="flowie" />}
-                {(home.hives ?? []).map(h => <LevelRow key={h.key} level={h} levelKey={`hive:${h.key}`} kind="hive" />)}
-                {!home.flowie && !(home.hives ?? []).length && <li class="ap-quiet">No flowie or hive linked. /neuroflow:flowie --link connects yours.</li>}
+                {(home.flowie ?? flowie) && !ctx?.screen && <LevelRow level={(home.flowie ?? flowie)!} levelKey="flowie" kind="flowie" />}
+                {(home.hives ?? hives).map(h => <LevelRow key={h.key} level={h} levelKey={`hive:${h.key}`} kind="hive" />)}
+                {!ctx?.flowie && !ctx?.hives.length && <li class="ap-quiet">No flowie or hive linked. /neuroflow:flowie --link connects yours.</li>}
               </ul>
             </Section>
           </>

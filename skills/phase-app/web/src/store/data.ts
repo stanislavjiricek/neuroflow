@@ -1,11 +1,19 @@
 // The app's read model: one typed query per contract endpoint, with the reader each one needs.
 
-import { boardOf, commandsOf, inboxOf, syncOf } from '../api/normalize'
+import {
+  boardOf, commandsOf, contextOf, homeOf, inboxOf, newsOf, projectOf, reasoningOf, settingsOf, syncOf,
+} from '../api/normalize'
 import type {
   Board, CommandInfo, Context, GliaStatus, Home, InboxItem, News, Project, Reasoning, RepoSync, Settings, Card,
 } from '../api/types'
 import { query, registerParser, type Query } from './query'
 
+registerParser('/api/context', contextOf)
+registerParser('/api/home', homeOf)
+registerParser('/api/project', raw => projectOf(raw))
+registerParser('/api/reasoning', reasoningOf)
+registerParser('/api/news', newsOf)
+registerParser('/api/settings', settingsOf)
 registerParser('/api/board', boardOf)
 registerParser('/api/sync', syncOf)
 registerParser('/api/commands', commandsOf)
@@ -13,6 +21,7 @@ registerParser('/api/inbox', inboxOf)
 
 const enc = encodeURIComponent
 
+/** beyond the server: a task's notes and history (GET /api/task); the drawer does without it */
 export interface TaskDetail {
   card: Card
   notes?: string

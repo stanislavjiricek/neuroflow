@@ -12,16 +12,18 @@ import { Loading, PageHead, Section } from './parts'
 
 /** user.yaml keys the app knows: what each is, whether it is a consent, and how to change it. */
 export const USER_KEYS: Record<string, { label: string; consent?: boolean; how: string }> = {
+  default_mode: { label: 'Personality mode', how: 'start a message with mode: teacher, executor or critic, or edit ~/.neuroflow/user.yaml' },
+  task_finish: { label: 'Where a finished task goes', how: 'edit task_finish in ~/.neuroflow/user.yaml' },
+  wiki_auto: { label: 'Wiki cards from sessions', consent: true, how: '/neuroflow:wiki --auto' },
+  app_presence: { label: 'Show that you are online', consent: true, how: '/neuroflow:app asks before presence is shared' },
+  app_live: { label: 'Live sync with these hives', consent: true, how: '/neuroflow:app asks per hive; the team must turn it on too' },
   name: { label: 'Name', how: '/neuroflow:flowie (profile)' },
   flowie_handle: { label: 'flowie handle', how: '/neuroflow:setup' },
   flowie_repo: { label: 'flowie repository', how: '/neuroflow:flowie --link' },
   hives: { label: 'Hives', how: '/neuroflow:hive --init' },
-  default_mode: { label: 'Personality mode', how: 'start a message with mode: teacher, executor or critic' },
   writing_style: { label: 'Writing style', how: '/neuroflow:flowie (profile)' },
   auto_issue_reporting: { label: 'Draft issue reports', consent: true, how: '/neuroflow:fails asks; or edit ~/.neuroflow/user.yaml' },
-  live_sync: { label: 'Live sync with hives', consent: true, how: '/neuroflow:app asks per hive the first time' },
   glia: { label: 'glia on this machine', consent: true, how: '/neuroflow:glia' },
-  wiki_auto: { label: 'Wiki cards from sessions', consent: true, how: '/neuroflow:wiki --auto' },
   wiki_consolidate: { label: 'Wiki consolidation', how: '/neuroflow:wiki --consolidate' },
   news_seen: { label: 'News seen up to', how: '/neuroflow:news' },
   zotero: { label: 'Zotero', how: '/neuroflow:ideation asks once' },
@@ -108,7 +110,7 @@ export function Settings(_: { peek?: boolean }) {
               {list.map(k => (
                 <div key={k} class="ap-prefs__row">
                   <dt>{USER_KEYS[k]?.label ?? k}<span class="ap-mono ap-quiet"> {k}</span></dt>
-                  <dd class="ap-prefs__value">{show(settings.user[k])}</dd>
+                  <dd class="ap-prefs__value">{show(settings.user[k])}{Array.isArray(settings.userKeys?.[k]) && <span class="ap-quiet"> of {(settings.userKeys![k] as string[]).join(', ')}</span>}</dd>
                   <dd class="ap-prefs__how">Change: <span class="ap-mono">{USER_KEYS[k]?.how ?? 'edit ~/.neuroflow/user.yaml'}</span></dd>
                 </div>
               ))}

@@ -3,7 +3,9 @@
 // Node only; the app never imports this file.
 //
 // Test hooks: POST /__mock/reset restores the fixtures, POST /__mock/emit sends its body as one SSE
-// event, GET /__mock/clients counts the open event streams.
+// event, POST /__mock/sync changes a repository's sync state (and says so on the stream),
+// GET /__mock/clients counts the open event streams and reports their visibility and the last
+// X-NF-Context seen.
 
 import { readFileSync, readdirSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -80,12 +82,19 @@ export function mockApiPlugin(options: { repo: string; today?: string; latency?:
       return
     }
     if (path === '/api/events') {
+      // as the server: retry, then `event: ready` with this window's client id, then named events
+      // with ids; a keep-alive comment every 15 s
+      const query = new URL(url, 'http://127.0.0.1').searchParams
+      const client = api.newClient()
+      api.visibility.set(client, !['0', 'false'].includes(query.get('visible') ?? '1'))
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' })
-      res.write(': connected\n\n')
-      const off = api.subscribe(event => res.write(`data: ${JSON.stringify(event)}\n\n`))
+      res.write('retry: 3000\n\n')
+      res.write(`event: ready\ndata: ${JSON.stringify({ type: 'ready', client, context: query.get('ctx') ?? 'mock' })}\n\n`)
+      const off = api.subscribe(event => res.write(`event: ${String(event['type'])}\nid: ${String(event['id'])}\ndata: ${JSON.stringify(event)}\n\n`))
       const ping = setInterval(() => res.write(': ping\n\n'), 15000)
       req.on('close', () => {
         clearInterval(ping)
+        api.visibility.delete(client)
         off()
       })
       return
@@ -100,7 +109,18 @@ export function mockApiPlugin(options: { repo: string; today?: string; latency?:
           api.emit(JSON.parse(body || '{}') as Record<string, unknown>)
           return send(res, 200, { sent: api.listenerCount })
         }
-        if (path === '/__mock/clients') return send(res, 200, { clients: api.listenerCount })
+        if (path === '/__mock/clients') {
+          return send(res, 200, { clients: api.listenerCount, visibility: Object.fromEntries(api.visibility), context: api.lastContext })
+        }
+        if (path === '/__mock/sync') {
+          // another machine's change: a repository's state as the sync engine would report it
+          const patch = JSON.parse(body || '{}') as Record<string, unknown>
+          const repo = api.fixtures.sync.find(r => r.level === patch['level'])
+          if (!repo) return send(res, 404, { error: 'no such repository' })
+          Object.assign(repo, patch)
+          api.emit({ type: 'sync', ...repo })
+          return send(res, 200, repo)
+        }
         return send(res, 404, { error: 'no such hook' })
       })
       return
@@ -108,7 +128,7 @@ export function mockApiPlugin(options: { repo: string; today?: string; latency?:
     if (!path.startsWith('/api/')) return next()
     void readBody(req).then(body => {
       const answer = () => {
-        const response = api.handle(req.method ?? 'GET', url, body)
+        const response = api.handle(req.method ?? 'GET', url, body, { 'x-nf-context': req.headers['x-nf-context'] as string | undefined })
         send(res, response.status, response.json)
       }
       if (latency > 0) setTimeout(answer, latency)

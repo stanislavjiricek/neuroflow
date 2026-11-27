@@ -1,5 +1,8 @@
 /* The frame, the overlays and the rings. */
 
+/* On raised surfaces the quietest text steps up one tone, so small type keeps AA contrast. */
+.ap-dialog, .ap-col, .ap-pcard, .ap-next, .ap-toast, .ap-search, .ap-irow.is-active, .ap-palette__item.is-active { --ap-quieter: var(--nf-mute); }
+
 /* ── frame ──────────────────────────────────────────────────────────────────────────────── */
 .ap-app { min-height: 100vh; display: flex; flex-direction: column; }
 .ap-header {

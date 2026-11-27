@@ -34,16 +34,22 @@ export function applyLook(app: AppSettings, doc: Document = document): void {
   doc.documentElement.setAttribute('data-density', app.density ?? 'comfortable')
 }
 
-export function saveApp(patch: Partial<AppSettings>): Promise<Settings | null> {
+/**
+ * Saves the app settings: POST /api/settings {settings} with the whole object (the server answers
+ * `{settings: true}`, not the settings), so the screen keeps the optimistic value.
+ */
+export function saveApp(patch: Partial<AppSettings>): Promise<unknown> {
   const q = api.settings()
-  return optimistic<Settings>({
+  let next: Settings | null = null
+  return optimistic<unknown>({
     failure: 'Could not save the setting',
     apply: () => {
       const before = q.data.value
-      const next: Settings = { app: { ...(before?.app ?? readLocal()), ...patch }, user: before?.user ?? {} }
-      q.set(next)
-      writeLocal(next.app)
-      applyLook(next.app)
+      const value: Settings = { app: { ...(before?.app ?? readLocal()), ...patch }, user: before?.user ?? {}, userKeys: before?.userKeys }
+      next = value
+      q.set(value)
+      writeLocal(value.app)
+      applyLook(value.app)
       return () => {
         if (before) {
           q.set(before)
@@ -52,8 +58,7 @@ export function saveApp(patch: Partial<AppSettings>): Promise<Settings | null> {
         }
       }
     },
-    request: () => postJson<Settings>('/api/settings', { app: patch }),
-    done: saved => q.set(saved),
+    request: () => postJson<unknown>('/api/settings', { settings: next?.app ?? patch }),
   })
 }
 

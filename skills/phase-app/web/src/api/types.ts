@@ -1,6 +1,7 @@
-// The /app contract v1 (.neuroflow/plan-0.2.32.md → 10a), as the frontend reads it. Shapes that come
-// from a script keep that script's keys (tasks.py board and move, news.py, glia.py status, recall.py).
-// Fields marked "beyond v1" are what this frontend uses on top of the contract; it works without them.
+// The views' types: the /app contract v1 (.neuroflow/plan-0.2.32.md → 10a) as the views read it.
+// What the server sends is in wire.ts; normalize.ts turns one into the other. Shapes that come from a
+// script keep that script's keys (tasks.py board and move, news.py, glia.py status). Fields marked
+// "beyond v1" are optional extras the views use when a server sends them and do without otherwise.
 
 import type { PhaseState } from '../design/phases'
 
@@ -14,11 +15,16 @@ export interface ApiError {
 // ── GET /api/context ──────────────────────────────────────────────────────────────────────────
 export interface Context {
   version: string
+  /** the server's context id (the folder /app was opened in) */
+  context?: string
   project: { name: string; card: string | null; phase: string; glia: boolean } | null
   flowie: boolean
+  /** `key` without the `hive:` prefix: the level is `hive:{key}` */
   hives: { key: string; name: string; repo: string }[]
   handle: string
   screen: boolean
+  /** the view the server says to open first */
+  start?: 'glia' | 'project' | 'home'
 }
 
 // ── GET /api/home ─────────────────────────────────────────────────────────────────────────────
@@ -159,6 +165,7 @@ export interface Card {
 export interface ColumnSpec {
   id: string
   label?: string
+  closed?: boolean
   archive?: boolean
 }
 
@@ -184,9 +191,14 @@ export interface MoveResult {
   needs_push: boolean
   notes: string[]
   pointer: { ref: string; hive: MoveResult } | null
+  /** where the write went: local, private (flowie), live (consented hive), pending (asks for a push) */
+  sync?: 'local' | 'private' | 'live' | 'pending' | 'none'
+  /** a pointer's hive task, moved first */
+  hive_sync?: { sync: string; needs_push: boolean; committed?: string | null }
 }
 
 export interface WriteResult {
+  sync?: 'local' | 'private' | 'live' | 'pending' | 'none'
   level?: string
   slug?: string
   path?: string
@@ -198,24 +210,27 @@ export interface WriteResult {
 }
 
 // ── push (EGRESS-CONFIRM) ─────────────────────────────────────────────────────────────────────
-/** beyond v1: GET /api/push?level= — what a push would send, so the dialog can list it */
+/** What a push would send: the level's repository from /api/sync, its `pending` files and how far it is ahead. */
 export interface PendingPush {
   level: string
   remote: string
-  commits: { sha: string; subject: string }[]
+  ahead: number
   files: string[]
 }
 
+/** POST /api/push: the commit pushed, or an error (a git failure answers 200 with `error`). */
 export interface PushResult {
-  pushed: boolean
-  level: string
-  commits?: number
+  pushed: string | null
+  files: string[]
+  error?: string
+  note?: string
 }
 
 // ── GET /api/sync ─────────────────────────────────────────────────────────────────────────────
 export type SyncState = 'synced' | 'syncing' | 'behind' | 'resolving' | 'needs-you' | 'offline' | 'auth'
 
 export interface RepoSync {
+  /** the level key (`project`, `flowie`, `hive:{folder}`) */
   key: string
   name?: string
   level?: string
@@ -223,6 +238,11 @@ export interface RepoSync {
   ahead: number
   behind: number
   last: string | null
+  /** files committed here and waiting for a push: exactly what POST /api/push must name */
+  pending?: string[]
+  error?: string | null
+  conflict?: { files: string[]; reason: string; tier: string; at: string } | null
+  remote?: boolean
 }
 
 // ── GET /api/news (news.py --json) ────────────────────────────────────────────────────────────
@@ -238,8 +258,8 @@ export interface NewsEntry {
 export interface News {
   running: string
   news_seen: string | null
-  marked_seen?: boolean
-  changelog: string | null
+  /** the versions not seen yet (news.py's unseen), newest first */
+  unseen: string[]
   entries: NewsEntry[]
 }
 
@@ -282,6 +302,8 @@ export interface Settings {
   app: AppSettings
   /** known user.yaml keys only; consents are shown read-only */
   user: Record<string, string | number | boolean | string[] | null>
+  /** the user.yaml keys the server accepts, with their allowed values */
+  userKeys?: Record<string, string[] | 'list'>
 }
 
 // ── beyond v1: GET /api/inbox (flowie/app/inbox.jsonl) ────────────────────────────────────────
@@ -301,15 +323,17 @@ export interface InboxItem {
 }
 
 // ── GET /api/events (SSE) ─────────────────────────────────────────────────────────────────────
+/**
+ * The server names what changed; the app rereads it. `board` lists changed and removed slugs; `sync`
+ * carries the whole repository (as in /api/sync); `job` reports a background run.
+ */
 export type AppEvent =
-  | { type: 'board'; level: string; op?: 'upsert'; card: Card }
-  | { type: 'board'; level: string; op: 'remove'; slug: string }
-  | { type: 'board'; level: string; op?: undefined }
-  | { type: 'sync'; level?: string; repo?: RepoSync }
-  | { type: 'project'; level?: string }
-  | { type: 'glia'; level?: string }
-  | { type: 'job'; level?: string; id: string; state: 'running' | 'done' | 'failed'; title?: string }
-  | { type: 'meeting' | 'wiki' | 'presence' | 'chat'; level?: string }
+  | { type: 'board'; level: string; changed?: string[]; removed?: string[] }
+  | ({ type: 'sync' } & Partial<RepoSync> & { level: string })
+  | { type: 'project' | 'glia' | 'wiki'; level?: string; changed?: string[]; removed?: string[] }
+  | { type: 'settings'; level?: string }
+  | { type: 'job'; job: string; state: 'running' | 'done'; thread?: string; code?: number }
+  | { type: 'meeting' | 'presence' | 'chat'; level?: string }
 
 // ── POST /api/bridge ──────────────────────────────────────────────────────────────────────────
 export interface BridgeResult {

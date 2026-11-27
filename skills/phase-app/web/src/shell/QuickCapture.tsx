@@ -41,7 +41,10 @@ function CaptureBody({ close }: { close: () => void }) {
   const save = () => {
     if (!parsed.title.trim()) return
     close()
-    void addTask(level, { title: parsed.title, due: parsed.due, due_time: parsed.time, tags: parsed.tags, owner: parsed.owner })
+    void addTask(level, {
+      title: parsed.title, due: parsed.due, tags: parsed.tags, owner: parsed.owner,
+      ...(parsed.time ? { notes: `at ${parsed.time}` } : {}),
+    })
   }
 
   return (

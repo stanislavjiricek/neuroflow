@@ -1,12 +1,15 @@
-// The mock API: the whole contract v1 (plan 10a) in memory, for development, unit tests and the
-// end-to-end tests. It runs in Node (the Vite dev and preview servers mount it, see vite-plugin.ts)
-// and has no browser code. Writes behave like the scripts: a project-level move never commits; a
-// flowie or hive move commits and needs a push, which only POST /api/push {confirm: true} sends.
+// The mock API: the app server's routes and shapes (skills/phase-app/scripts/app_server.py, see
+// api/wire.ts) in memory, for development, unit tests and the end-to-end tests. It runs in Node (the
+// Vite dev and preview servers mount it, see vite-plugin.ts) and has no browser code.
+//
+// Writes behave like the server: a project write is `local`, a flowie write `private`, a hive write
+// `pending` (needs_push) until POST /api/push {level, confirm: true, files} names exactly the
+// repository's pending files. Two routes go beyond the server, and the app does without them:
+// GET /api/inbox (flowie app/inbox.jsonl) and GET /api/task (a task's notes and history).
 
-import type {
-  ApiError, Card, CommandInfo, MoveResult, PendingPush, PushResult, Settings, WriteResult,
-} from '../api/types'
-import { makeFixtures, type Fixtures } from './fixtures'
+import type { ApiError, Card, CommandInfo } from '../api/types'
+import type { WriteSync } from '../api/wire'
+import { CONTEXT_ID, makeFixtures, type Fixtures } from './fixtures'
 
 export interface MockResponse {
   status: number
@@ -20,17 +23,19 @@ export interface MockOptions {
   commands?: CommandInfo[]
 }
 
-const MAX_BODY = 64 * 1024
-/** user.yaml consents: the app shows them and never writes them. */
-export const CONSENT_KEYS = ['auto_issue_reporting', 'live_sync', 'glia', 'wiki_auto']
+const MAX_BODY = 1024 * 1024
+/** user.yaml keys the server accepts (app_data.USER_KEYS); the app shows them and never writes them. */
+export const USER_KEYS = ['default_mode', 'task_finish', 'wiki_auto', 'app_presence', 'app_live']
+const EDITABLE = ['title', 'owner', 'due', 'tags', 'phase', 'meeting_item', 'meeting_note', 'blocked_by']
 
 function err(status: number, error: string, finding?: string): MockResponse {
   const body: ApiError = finding ? { error, finding } : { error }
   return { status, json: body }
 }
 
+/** A copy, as the server serializes: an answer never shares objects with the mock's state. */
 function ok(json: unknown): MockResponse {
-  return { status: 200, json }
+  return { status: 200, json: JSON.parse(JSON.stringify(json)) as unknown }
 }
 
 function slugify(title: string): string {
@@ -47,9 +52,12 @@ export function safePath(path: string): boolean {
 
 export class MockApi {
   private fx!: Fixtures
-  private pending: Record<string, PendingPush> = {}
   private listeners = new Set<Listener>()
-  private shaCounter = 0
+  private counter = 0
+  private eventId = 0
+  /** the X-NF-Context of the last API call, for the tests */
+  lastContext: string | null = null
+  readonly visibility = new Map<string, boolean>()
   readonly today: string
   private readonly commands: CommandInfo[] | undefined
 
@@ -61,8 +69,8 @@ export class MockApi {
 
   reset(): void {
     this.fx = makeFixtures(this.today, this.commands)
-    this.pending = {}
-    this.shaCounter = 0
+    this.counter = 0
+    this.lastContext = null
   }
 
   get fixtures(): Fixtures {
@@ -74,19 +82,26 @@ export class MockApi {
     return () => this.listeners.delete(listener)
   }
 
+  /** Sends one event to every stream, with the server's `id` and `at`. */
   emit(event: Record<string, unknown>): void {
-    for (const listener of this.listeners) listener(event)
+    const full = { ...event, id: ++this.eventId, at: new Date().toISOString() }
+    for (const listener of this.listeners) listener(full)
   }
 
   get listenerCount(): number {
     return this.listeners.size
   }
 
+  newClient(): string {
+    return `c-${(++this.counter).toString(16).padStart(12, '0')}`
+  }
+
   /** One request. `url` is a path with its query; `body` the raw request body, if any. */
-  handle(method: string, url: string, body?: string): MockResponse {
+  handle(method: string, url: string, body?: string, headers: Record<string, string | undefined> = {}): MockResponse {
     const parsed = new URL(url, 'http://127.0.0.1')
     const path = parsed.pathname
     const q = parsed.searchParams
+    this.lastContext = headers['x-nf-context'] ?? q.get('ctx') ?? this.lastContext
     let data: Record<string, unknown> = {}
     if (method === 'POST') {
       if ((body ?? '').length > MAX_BODY) return err(413, 'the request body is too large')
@@ -97,15 +112,17 @@ export class MockApi {
       }
       if (typeof data !== 'object' || data === null || Array.isArray(data)) return err(400, 'the request body must be a JSON object')
     }
-    const screen = q.get('screen') === '1'
+    const screen = q.get('screen') === '1' || q.get('screen') === 'true'
     const route = `${method} ${path}`
     switch (route) {
+      case 'GET /api/health':
+        return ok({ ok: true, pid: 4242, port: 47820, version: this.fx.context.version, clients: this.listenerCount })
       case 'GET /api/context':
-        return ok({ ...this.fx.context, screen })
+        return ok({ ...this.fx.context, screen, context: screen ? `${CONTEXT_ID}-s` : CONTEXT_ID })
       case 'GET /api/home':
-        return ok(screen ? { ...this.fx.home, flowie: null } : this.fx.home)
+        return ok(this.fx.home)
       case 'GET /api/project':
-        return ok(this.fx.project)
+        return ok(screen ? { ...this.fx.project, sessions: [] } : this.fx.project)
       case 'GET /api/reasoning': {
         const phase = q.get('phase') ?? ''
         if (!/^[a-z-]{1,40}$/.test(phase)) return err(400, 'unknown phase')
@@ -115,7 +132,7 @@ export class MockApi {
         const level = q.get('level') ?? 'project'
         if (screen && level === 'flowie') return err(403, 'the flowie is private on a shared screen')
         const board = this.fx.boards[level]
-        return board ? ok(board) : err(404, `no board for level ${level}`)
+        return board ? ok(board) : err(404, `no level ${level}`)
       }
       case 'GET /api/task': {
         const level = q.get('level') ?? ''
@@ -124,12 +141,8 @@ export class MockApi {
         if (!found) return err(404, 'no such task')
         return ok({
           card: found,
-          notes: found.slug === 'ica-remaining'
-            ? 'Use the 1 Hz copy for fitting.\n\nLabel components with the lab’s checklist before removing any.'
-            : '',
-          history: [
-            { sha: 'a1b2c3d', at: `${found.updated ?? this.today}T09:00:00Z`, subject: `tasks: move ${found.slug} → ${found.column}`, author: found.owner ?? 'jana' },
-          ],
+          notes: this.fx.notes[slug] ?? '',
+          history: [{ sha: 'a1b2c3d', at: `${this.today}T09:00:00Z`, subject: `tasks: move ${found.slug} → ${found.column}`, author: found.owner ?? 'jana' }],
         })
       }
       case 'POST /api/tasks/move':
@@ -140,10 +153,6 @@ export class MockApi {
         return this.add(data)
       case 'POST /api/tasks/edit':
         return this.edit(data)
-      case 'GET /api/push': {
-        const level = q.get('level') ?? ''
-        return ok(this.pending[level] ?? { level, remote: this.remoteOf(level), commits: [], files: [] })
-      }
       case 'POST /api/push':
         return this.push(data)
       case 'GET /api/meetings':
@@ -152,57 +161,72 @@ export class MockApi {
       case 'GET /api/wiki/page': {
         const p = q.get('file') ?? q.get('path') ?? ''
         if (!safePath(p)) return err(400, 'the path leaves the level')
-        return err(404, 'not in this release of the mock')
+        return err(404, 'not found')
       }
       case 'GET /api/wiki':
         return ok({ level: q.get('level') ?? 'project', pages: [] })
       case 'GET /api/search':
-        return ok({ command: 'query', query: q.get('q') ?? '', scope: q.get('scope') ?? 'all', backend: 'fts', hits: [], ms: 3 })
+        return ok({ query: q.get('q') ?? '', scope: q.get('scope') ?? 'all', hits: [], ms: 3 })
       case 'GET /api/glia':
         return ok(this.fx.glia)
       case 'GET /api/commands':
-        return ok(this.fx.commands)
+        return ok({ commands: this.fx.commands })
       case 'GET /api/news':
         return ok(this.fx.news)
       case 'GET /api/settings':
-        return ok(this.fx.settings)
+        return screen ? err(403, 'settings are private on a shared screen') : ok(this.fx.settings)
       case 'POST /api/settings':
         return this.saveSettings(data)
       case 'GET /api/sync':
-        return ok({ repos: this.fx.sync })
+        return ok({ repos: this.fx.sync.filter(r => !(screen && r.level === 'flowie')) })
       case 'GET /api/inbox':
-        return ok({ items: screen ? [] : this.fx.inbox })
+        return screen ? err(403, 'the inbox is private on a shared screen') : ok({ items: this.fx.inbox })
       case 'POST /api/bridge': {
         const command = data['command']
+        if (screen) return err(403, 'not on a shared screen')
         if (typeof command !== 'string' || !command.startsWith('/')) return err(400, 'a command starts with /')
-        return ok({ queued: true, id: `r-${++this.shaCounter}` })
+        return ok({ id: `r-${++this.counter}`, queued: true })
       }
+      case 'POST /api/visibility': {
+        const client = String(data['client'] ?? '')
+        const known = this.visibility.has(client)
+        if (known) this.visibility.set(client, !!data['visible'])
+        return ok({ ok: known })
+      }
+      case 'POST /api/sync/retry': {
+        const level = data['level']
+        if (typeof level !== 'string') return err(400, 'name the level')
+        const repo = this.fx.sync.find(r => r.level === level)
+        if (!repo) return err(404, `no level ${level}`)
+        Object.assign(repo, { state: 'synced', behind: 0, error: null, last: new Date().toISOString() })
+        this.emit({ type: 'sync', ...repo })
+        return ok({ ok: true })
+      }
+      case 'POST /api/stop':
+        return ok({ ok: true, stopping: true })
       case 'POST /api/claude/ask':
-        return ok({ job: `job-${++this.shaCounter}` })
+        return ok({ job: `j-${String(++this.counter).padStart(12, '0')}`, thread: null, stream: '/api/jobs/x/stream' })
       default:
-        return err(404, `no route ${route}`)
+        return err(404, `no route ${path}`)
     }
   }
 
-  private remoteOf(level: string): string {
-    if (level === 'flowie') return 'jana/flowie'
-    if (level.startsWith('hive:')) return this.fx.context.hives.find(h => `hive:${h.key}` === level)?.repo ?? level
-    return 'origin'
+  private syncOf(level: string): WriteSync {
+    if (level === 'flowie') return 'private'
+    if (level.startsWith('hive:')) return 'pending'
+    return 'local'
   }
 
-  private sha(): string {
-    this.shaCounter += 1
-    return (0x5a17c0 + this.shaCounter * 4099).toString(16).padStart(7, '0').slice(0, 7)
-  }
-
-  private commit(level: string, subject: string, file: string): string | null {
-    if (level === 'project' || level.startsWith('repo:')) return null
-    const sha = this.sha()
-    const pending = this.pending[level] ?? { level, remote: this.remoteOf(level), commits: [], files: [] }
-    pending.commits.push({ sha, subject })
-    if (!pending.files.includes(file)) pending.files.push(file)
-    this.pending[level] = pending
-    return sha
+  /** Commits a hive write: its files join the repository's pending list. */
+  private commit(level: string, files: string[]): { sync: WriteSync; needs_push: boolean; committed: string | null } {
+    const sync = this.syncOf(level)
+    if (sync !== 'pending') return { sync, needs_push: false, committed: null }
+    const repo = this.fx.sync.find(r => r.level === level)
+    if (repo) {
+      repo.pending = [...new Set([...repo.pending, ...files])].sort()
+      repo.ahead += 1
+    }
+    return { sync, needs_push: true, committed: (0x5a17c0 + (++this.counter) * 4099).toString(16) }
   }
 
   private board(level: unknown): Card[] | null {
@@ -210,147 +234,142 @@ export class MockApi {
     return this.fx.boards[level]?.cards ?? null
   }
 
+  private kind(level: string): string {
+    return level.startsWith('hive:') ? 'hive' : level
+  }
+
   private move(data: Record<string, unknown>): MockResponse {
     const { level, slug, to } = data as { level: string; slug: string; to: string }
+    if (typeof level !== 'string') return err(400, 'name the level')
     const cards = this.board(level)
-    if (!cards) return err(400, 'unknown level')
-    const columns = (this.fx.boards[level]!.columns).map(c => (typeof c === 'string' ? c : c.id))
+    if (!cards) return err(404, `no level ${level}`)
+    const columns = this.fx.boards[level]!.columns.map(c => (typeof c === 'string' ? c : c.id))
     if (!columns.includes(to)) return err(400, `unknown column ${String(to)}`)
     const found = cards.find(c => c.slug === slug)
-    if (!found) return { status: 422, json: { error: 'no such task', finding: `no task ${String(slug)} at ${level}` } }
+    if (!found) return err(409, `no task ${String(slug)}`, `no task ${String(slug)}`)
     if (found.column === to) {
-      const same: MoveResult = { level, slug, source: to, to, moved: false, committed: null, needs_push: false, notes: [`already in ${to}`], pointer: null }
-      return ok(same)
+      return ok({ level: this.kind(level), slug, source: to, to, moved: false, committed: null, needs_push: false, notes: [`already in ${to}`], pointer: null, sync: 'none' })
     }
     const source = found.column
-    const pathFrom = `tasks/${source}/${slug}.md`
-    const pathTo = `tasks/${to}/${slug}.md`
-    let pointer: MoveResult['pointer'] = null
+    let hiveSync: Record<string, unknown> | undefined
+    let pointer: Record<string, unknown> | null = null
     if (found.pointer && found.pointer.state === 'ok') {
-      const hiveLevel = `hive:${found.pointer.hive.split('/')[0]}`
-      const hiveCard = this.board(hiveLevel)?.find(c => c.slug === found.pointer!.hive_slug)
-      if (hiveCard) {
-        const hiveSource = hiveCard.column
+      const hive = this.fx.context.hives.find(h => h.repo === found.pointer!.hive)
+      const hiveCard = hive ? this.board(hive.key)?.find(c => c.slug === found.pointer!.hive_slug) : undefined
+      if (hive && hiveCard) {
+        const from = hiveCard.column
         hiveCard.column = to
         hiveCard.folder = to
-        const committed = this.commit(hiveLevel, `tasks: move ${hiveCard.slug} → ${to}`, `tasks/${to}/${hiveCard.slug}.md`)
-        this.addFile(hiveLevel, `tasks/${hiveSource}/${hiveCard.slug}.md`)
-        pointer = {
-          ref: found.pointer.ref,
-          hive: { level: hiveLevel, slug: hiveCard.slug, source: hiveSource, to, moved: true, committed, needs_push: true, notes: [], pointer: null },
-        }
+        hiveSync = this.commit(hive.key, [`tasks/${to}/${hiveCard.slug}.md`, `tasks/${from}/${hiveCard.slug}.md`])
+        pointer = { ref: found.pointer.ref, hive: { level: 'hive', slug: hiveCard.slug, source: from, to, moved: true, ...hiveSync, notes: [], pointer: null } }
         found.pointer = { ...found.pointer, column: to }
-        found.team_state = to
+        this.emit({ type: 'board', level: hive.key, changed: [hiveCard.slug], removed: [] })
       }
     }
     found.column = to
     found.folder = to
-    found.updated = this.today
-    const committed = this.commit(level, `tasks: move ${slug} → ${to}`, pathTo)
-    if (committed) this.addFile(level, pathFrom)
-    const result: MoveResult = {
-      level, slug, source, to, path_from: pathFrom, path_to: pathTo, moved: true,
-      committed, needs_push: committed !== null, notes: [], pointer,
-    }
-    this.emit({ type: 'board', level, op: 'upsert', card: found })
-    return ok(result)
-  }
-
-  private addFile(level: string, file: string): void {
-    const pending = this.pending[level]
-    if (pending && !pending.files.includes(file)) pending.files.push(file)
+    const pathFrom = `tasks/${source}/${slug}.md`
+    const pathTo = `tasks/${to}/${slug}.md`
+    const written = this.commit(level, [pathTo, pathFrom])
+    this.emit({ type: 'board', level, changed: [slug], removed: [] })
+    return ok({
+      level: this.kind(level), slug, source, to, path_from: pathFrom, path_to: pathTo, moved: true, notes: [], pointer,
+      ...(hiveSync ? { hive_sync: hiveSync } : {}), ...written,
+    })
   }
 
   private take(data: Record<string, unknown>): MockResponse {
-    const { hive, slug } = data as { hive: string; slug: string }
-    const level = `hive:${hive}`
+    const raw = String(data['hive'] ?? '')
+    const level = raw.startsWith('hive:') ? raw : `hive:${raw}`
+    const slug = String(data['slug'] ?? '')
     const hiveCard = this.board(level)?.find(c => c.slug === slug)
-    if (!hiveCard) return err(422, 'no such hive task')
+    if (!hiveCard) return err(409, 'no such hive task', 'no such hive task')
+    const repo = this.fx.context.hives.find(h => h.key === level)?.repo ?? level
     const flowie = this.fx.boards['flowie']!.cards
-    const repo = this.remoteOf(level)
     if (!flowie.some(c => c.pointer?.hive_slug === slug)) {
       flowie.push({
-        slug, folder: hiveCard.column, column: hiveCard.column, title: hiveCard.title, owner: hiveCard.owner,
-        due: hiveCard.due, project: hiveCard.project, team_state: hiveCard.column,
+        slug, folder: hiveCard.column, column: hiveCard.column, title: hiveCard.title, owner: hiveCard.owner, due: hiveCard.due, project: hiveCard.project,
         pointer: { ref: `hive:${repo}#${slug}`, hive: repo, hive_slug: slug, state: 'ok', column: hiveCard.column, title: hiveCard.title, owner: hiveCard.owner, due: hiveCard.due, project: hiveCard.project },
       })
     }
+    this.emit({ type: 'board', level: 'flowie', changed: [slug], removed: [] })
     const path = `tasks/${hiveCard.column}/${slug}.md`
-    const committed = this.commit('flowie', `tasks: take ${slug}`, path)
-    return ok({ ref: `hive:${repo}#${slug}`, path, column: hiveCard.column, committed, needs_push: true, notes: [] })
+    return ok({ ref: `hive:${repo}#${slug}`, path, column: hiveCard.column, notes: [], ...this.commit('flowie', [path]) })
   }
 
   private add(data: Record<string, unknown>): MockResponse {
     const level = data['level']
     const title = data['title']
+    if (typeof level !== 'string') return err(400, 'name the level')
     const cards = this.board(level)
-    if (!cards || typeof level !== 'string') return err(400, 'unknown level')
+    if (!cards) return err(404, `no level ${level}`)
     if (typeof title !== 'string' || !title.trim()) return err(400, 'a task needs a title')
+    for (const key of Object.keys(data)) {
+      if (!['level', 'column', 'notes', 'ctx', ...EDITABLE].includes(key)) return err(400, `the field ${key} cannot be set here`)
+    }
     let slug = slugify(title)
     for (let i = 2; cards.some(c => c.slug === slug); i++) slug = `${slugify(title)}-${i}`
     const column = typeof data['column'] === 'string' ? data['column'] : 'inbox'
-    const newCard: Card = {
+    cards.push({
       slug, folder: column, column, title: title.trim(),
       owner: typeof data['owner'] === 'string' ? data['owner'] : null,
       due: typeof data['due'] === 'string' ? data['due'] : null,
       project: level === 'project' ? this.fx.context.project?.card ?? null : null,
       tags: Array.isArray(data['tags']) ? (data['tags'] as unknown[]).filter((t): t is string => typeof t === 'string') : [],
-      created: this.today, updated: this.today,
-    }
-    cards.push(newCard)
+    })
+    if (typeof data['notes'] === 'string') this.fx.notes[slug] = data['notes']
     const path = `tasks/${column}/${slug}.md`
-    const committed = this.commit(level, `tasks: add ${slug}`, path)
-    const result: WriteResult = { level, slug, path, column, committed, needs_push: committed !== null, card: newCard }
-    this.emit({ type: 'board', level, op: 'upsert', card: newCard })
-    return ok(result)
+    this.emit({ type: 'board', level, changed: [slug], removed: [] })
+    return ok({ path, slug, notes: [], ...this.commit(level, [path]) })
   }
 
   private edit(data: Record<string, unknown>): MockResponse {
     const level = data['level']
+    if (typeof level !== 'string') return err(400, 'name the level')
     const cards = this.board(level)
-    if (!cards || typeof level !== 'string') return err(400, 'unknown level')
+    if (!cards) return err(404, `no level ${level}`)
     const found = cards.find(c => c.slug === data['slug'])
-    if (!found) return err(422, 'no such task')
+    if (!found) return err(409, 'no such task', 'no such task')
     const fields = (data['fields'] ?? {}) as Record<string, unknown>
-    const allowed = ['title', 'owner', 'due', 'tags', 'meeting_item', 'meeting_note', 'phase'] as const
     for (const key of Object.keys(fields)) {
-      if (!(allowed as readonly string[]).includes(key)) return err(400, `the field ${key} cannot be edited here`)
+      if (!EDITABLE.includes(key)) return err(400, `the field ${key} cannot be edited here`)
     }
-    Object.assign(found, fields, { updated: this.today })
+    const changed = Object.keys(fields).some(k => JSON.stringify((found as unknown as Record<string, unknown>)[k] ?? null) !== JSON.stringify(fields[k] ?? null))
     const path = `tasks/${found.column}/${found.slug}.md`
-    const committed = this.commit(level, `tasks: edit ${found.slug}`, path)
-    const result: WriteResult = { level, slug: found.slug, path, committed, needs_push: committed !== null, card: found }
-    this.emit({ type: 'board', level, op: 'upsert', card: found })
-    return ok(result)
+    if (!changed) return ok({ path, slug: found.slug, notes: [], owner: found.owner, sync: 'none', needs_push: false })
+    Object.assign(found, fields)
+    this.emit({ type: 'board', level, changed: [found.slug], removed: [] })
+    return ok({ path, slug: found.slug, notes: [], owner: found.owner, ...this.commit(level, [path]) })
   }
 
   private push(data: Record<string, unknown>): MockResponse {
-    if (data['confirm'] !== true) return err(400, 'a push needs confirm: true', 'EGRESS-CONFIRM: the person has not said yes')
+    if (data['confirm'] !== true) return err(400, 'a push needs confirm: true from the person', 'confirm')
     const level = data['level']
-    if (typeof level !== 'string') return err(400, 'unknown level')
-    const pending = this.pending[level]
-    const files = Array.isArray(data['files']) ? [...(data['files'] as string[])].sort() : null
-    if (!pending || pending.commits.length === 0) return err(409, 'nothing to push')
-    if (!files || JSON.stringify(files) !== JSON.stringify([...pending.files].sort())) {
-      return err(409, 'the files differ from what is pending', 'reopen the dialog: something changed since it opened')
+    if (typeof level !== 'string') return err(400, 'name the level')
+    const repo = this.fx.sync.find(r => r.level === level)
+    if (!repo) return err(404, `no level ${level}`)
+    if (repo.pending.length === 0) return ok({ pushed: null, files: [], note: 'nothing is pending' })
+    const files = Array.isArray(data['files']) ? [...new Set((data['files'] as unknown[]).map(String))].sort() : null
+    if (!files || JSON.stringify(files) !== JSON.stringify([...repo.pending].sort())) {
+      return err(409, 'the files differ from what is pending', 'pending-mismatch')
     }
-    const result: PushResult = { pushed: true, level, commits: pending.commits.length }
-    delete this.pending[level]
-    this.emit({ type: 'sync', level, repo: { ...(this.fx.sync.find(s => s.level === level) ?? { key: level, state: 'synced', ahead: 0, behind: 0, last: null }), state: 'synced', ahead: 0 } })
-    return ok(result)
+    const pushed = (0xc0ffee + (++this.counter) * 7919).toString(16)
+    Object.assign(repo, { pending: [], ahead: 0, state: 'synced', last: new Date().toISOString() })
+    this.emit({ type: 'sync', ...repo })
+    return ok({ pushed, files })
   }
 
   private saveSettings(data: Record<string, unknown>): MockResponse {
-    const app = data['app'] as Settings['app'] | undefined
-    const user = data['user'] as Settings['user'] | undefined
+    const settings = data['settings'] as Record<string, unknown> | undefined
+    const user = data['user'] as Record<string, string | string[] | null> | undefined
+    const written: string[] = []
     if (user) {
-      for (const key of Object.keys(user)) {
-        if (CONSENT_KEYS.includes(key)) return err(403, `${key} is a consent: change it in Claude Code`)
-        if (!(key in this.fx.settings.user)) return err(400, `unknown user.yaml key ${key}`)
-      }
-      this.fx.settings.user = { ...this.fx.settings.user, ...user }
+      for (const key of Object.keys(user)) if (!USER_KEYS.includes(key)) return err(400, `unknown user.yaml key ${key}`)
+      Object.assign(this.fx.settings.user, user)
+      written.push(...Object.keys(user))
     }
-    if (app) this.fx.settings.app = { ...this.fx.settings.app, ...app }
-    return ok(this.fx.settings)
+    if (settings) this.fx.settings.settings = { ...this.fx.settings.settings, ...settings }
+    this.emit({ type: 'settings', level: 'flowie' })
+    return ok({ settings: !!settings, user: written })
   }
 }

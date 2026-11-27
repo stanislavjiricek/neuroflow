@@ -42,6 +42,24 @@ describe('Query', () => {
   })
 })
 
+describe('Query races', () => {
+  it('rereads after an invalidate even while an older request is on the way', async () => {
+    const answers: ((v: unknown) => void)[] = []
+    const fetcher = (() => new Promise(r => { answers.push(r) })) as unknown as <T>(url: string) => Promise<T>
+    const q = new Query<string>('/api/z', raw => raw as string, fetcher)
+    q.set('first')
+    q.invalidate() // a live event: request 1
+    q.set('local') // an optimistic write lands meanwhile, so request 1's answer is stale
+    q.invalidate() // the write's answer: request 2
+    expect(answers).toHaveLength(2)
+    answers[0]!('old')
+    answers[1]!('new')
+    await new Promise(r => setTimeout(r, 0))
+    expect(q.data.value).toBe('new')
+    expect(q.loading.value).toBe(false)
+  })
+})
+
 describe('optimistic writes', () => {
   beforeEach(() => { toasts.value = [] })
   afterEach(() => { toasts.value = [] })
@@ -71,9 +89,9 @@ describe('board edits and events', () => {
 
   it('moves, upserts and removes', () => {
     expect(moveLocal(board, 'a', 'active').cards[0]!.column).toBe('active')
-    expect(applyBoardEvent(board, { type: 'board', level: 'project', op: 'upsert', card: card({ slug: 'c', column: 'ready' }) })!.cards).toHaveLength(3)
-    expect(applyBoardEvent(board, { type: 'board', level: 'project', op: 'remove', slug: 'a' })!.cards).toHaveLength(1)
-    expect(applyBoardEvent(board, { type: 'board', level: 'project' })).toBeNull()
+    // the server names changed and removed slugs: removed ones go at once, changed ones mean a reread
+    expect(applyBoardEvent(board, { type: 'board', level: 'project', changed: [], removed: ['a'] })!.cards.map(c => c.slug)).toEqual(['b'])
+    expect(applyBoardEvent(board, { type: 'board', level: 'project', changed: ['c'], removed: [] })).toBeNull()
   })
 
   it('merges a repository sync event', () => {

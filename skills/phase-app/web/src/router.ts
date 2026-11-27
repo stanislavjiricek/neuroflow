@@ -51,12 +51,15 @@ export function routeFor(pathname: string, search: string): Route {
 
 export const route = signal<Route>(routeFor(location.pathname, location.search))
 
-/** A URL inside the app, keeping ?screen=1 on a shared screen. */
+/** A URL inside the app, keeping ?screen=1 on a shared screen and the window's ?ctx= context. */
 export function href(path: string, params: Record<string, string | null | undefined> = {}): string {
   const [base, existing] = path.split('?')
   const query = new URLSearchParams(existing)
   for (const [k, v] of Object.entries(params)) if (v) query.set(k, v)
-  if (new URLSearchParams(location.search).get('screen') === '1') query.set('screen', '1')
+  const here = new URLSearchParams(location.search)
+  if (here.get('screen') === '1') query.set('screen', '1')
+  const ctx = here.get('ctx')
+  if (ctx && !query.has('ctx')) query.set('ctx', ctx)
   const qs = query.toString()
   return qs ? `${base}?${qs}` : base!
 }

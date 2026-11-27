@@ -1,4 +1,4 @@
-// Project: the big phase ring (pick a dot to read that phase's outputs, decisions and sessions), what
+// Project: the big phase ring (pick a dot to read that phase's decisions and sessions), what
 // needs attention, the deadlines on a timeline, recent decisions and the suggested next step, which
 // goes to Claude Code through the bridge.
 
@@ -94,8 +94,7 @@ function PhasePanel({ project, phase }: { project: ProjectData; phase: string })
         <span class={`ap-state is-${state}`}><Glyph name={state === 'not-started' ? 'not-started' : state} /> {STATE_WORD[state]}</span>
       </div>
       <button type="button" class="ap-btn is-quiet" onClick={() => void sendToClaude(phaseCommand(phase))}>Run {phaseCommand(phase)} in Claude Code</button>
-      <h3 class="ap-label">Outputs</h3>
-      {info?.outputs?.length ? <ul class="ap-files">{info.outputs.map(o => <li key={o}>{o}</li>)}</ul> : <p class="ap-quiet">No outputs in .neuroflow/{phase}/ yet.</p>}
+      {info?.outputs?.length ? <><h3 class="ap-label">Outputs</h3><ul class="ap-files">{info.outputs.map(o => <li key={o}>{o}</li>)}</ul></> : null}
       <h3 class="ap-label">Decisions</h3>
       <Decisions items={decisions} empty="No decisions logged for this phase." />
       <h3 class="ap-label">Sessions</h3>
@@ -129,7 +128,7 @@ export function Project({ peek = false }: { peek?: boolean }) {
           const recent = [...project.decisions].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 4)
           return (
             <>
-              <PageHead title={project.name} sub={<>Card <span class="ap-mono">{project.card ?? 'none'}</span> · current phase <span class="ap-mono">{project.phase}</span></>} />
+              <PageHead title={project.name} sub={<>Card <span class="ap-mono">{project.card ?? ctx?.project?.card ?? 'none'}</span> · current phase <span class="ap-mono">{project.phase}</span></>} />
               <div class="ap-project__top">
                 <div class="ap-project__ring">
                   <PhaseRing
@@ -138,8 +137,8 @@ export function Project({ peek = false }: { peek?: boolean }) {
                     onSelect={select}
                     caption={p => {
                       const n = project.phases.find(x => x.id === p.id)
-                      const count = (n?.outputs?.length ?? 0)
-                      return count ? `${count} ${count === 1 ? 'output' : 'outputs'}` : 'no outputs'
+                      const count = n?.sessions?.length ?? 0
+                      return count ? `${count} ${count === 1 ? 'session' : 'sessions'}` : 'no sessions'
                     }}
                   />
                   <p class="ap-ring__hint"><Kbd keys="h" /> <Kbd keys="l" /> or the arrows move round the ring once a dot has the focus</p>
