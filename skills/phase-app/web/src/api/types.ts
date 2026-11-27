@@ -175,6 +175,13 @@ export interface Board {
   cards: Card[]
   /** beyond v1: tasks/config.json archive_after_days (default 90) */
   archive_after_days?: number
+  /** a `repo:` board (another repository on the card): read-only, from a local copy or the board cache */
+  read_only?: boolean
+  source?: 'local copy' | 'cache'
+  /** when the cache was fetched (ISO), or null */
+  fetched?: string | null
+  /** why the cache could not be fetched */
+  error?: string
 }
 
 // ── task writes (tasks.py) ────────────────────────────────────────────────────────────────────
@@ -243,6 +250,9 @@ export interface RepoSync {
   error?: string | null
   conflict?: { files: string[]; reason: string; tier: string; at: string } | null
   remote?: boolean
+  /** the newest commits waiting to be pulled and to be pushed, newest first */
+  incoming?: { sha: string; subject: string; author: string; at: string }[]
+  outgoing?: { sha: string; subject: string; author: string; at: string }[]
 }
 
 // ── GET /api/news (news.py --json) ────────────────────────────────────────────────────────────
@@ -306,7 +316,7 @@ export interface Settings {
   userKeys?: Record<string, string[] | 'list'>
 }
 
-// ── beyond v1: GET /api/inbox (flowie/app/inbox.jsonl) ────────────────────────────────────────
+// ── beyond v1: GET /api/inbox (flowie/app/inbox.jsonl, {items}) ───────────────────────────────
 export type InboxKind = 'assignment' | 'mention' | 'job' | 'conflict'
 
 export interface InboxItem {

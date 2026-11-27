@@ -3,8 +3,8 @@
 // level, bodies are bounded), and the adapters turn every answer into the views' types.
 
 import { describe, expect, it } from 'vitest'
-import { boardOf, contextOf, homeOf, newsOf, projectOf, reasoningOf, settingsOf, syncOf } from '../api/normalize'
-import type { WireContext, WireProject, WireRepo, WireSettings } from '../api/wire'
+import { boardOf, contextOf, homeOf, inboxOf, newsOf, projectOf, reasoningOf, settingsOf, syncOf } from '../api/normalize'
+import type { WireContext, WireProject, WireRepo, WireSettings, WireTask } from '../api/wire'
 import { PHASE_IDS } from '../design/phases'
 import { pendingFor } from '../views/PushDialog'
 import { MockApi, safePath } from './server'
@@ -147,5 +147,38 @@ describe('mock API: writes as the server makes them', () => {
     expect(api().handle('GET', '/api/wiki/page?level=project&path=../../etc/passwd').status).toBe(400)
     expect(safePath('wiki/ica.md')).toBe(true)
     for (const bad of ['../x', '/etc/passwd', 'C:/x', 'a/../../b', 'a\\..\\b', '']) expect(safePath(bad)).toBe(false)
+  })
+})
+
+describe('mock API: the core views\' routes beyond v1, as app_data answers them', () => {
+  it('serves the inbox items and keeps them off a shared screen', () => {
+    const items = inboxOf(json(api().handle('GET', '/api/inbox')))
+    expect(items.map(i => i.kind)).toEqual(['mention', 'job', 'conflict'])
+    expect(api().handle('GET', '/api/inbox?screen=1').status).toBe(403)
+  })
+
+  it('serves a task with its card, notes and history; refuses bad slugs', () => {
+    const task = json<WireTask>(api().handle('GET', '/api/task?level=project&slug=ica-remaining'))
+    expect(Object.keys(task).sort()).toEqual(['card', 'history', 'level', 'notes'])
+    expect(task.notes).toContain('1 Hz copy')
+    expect(Object.keys(task.history[0]!).sort()).toEqual(['at', 'author', 'sha', 'subject'])
+    expect(api().handle('GET', '/api/task?level=project&slug=../x').status).toBe(400)
+    expect(api().handle('GET', '/api/task?level=project&slug=nothing').status).toBe(404)
+    expect(api().handle('GET', '/api/task?level=flowie&slug=qc-report&screen=1').status).toBe(403)
+  })
+
+  it('sends the visited phases, the task fields, the card repos and the commit subjects', () => {
+    const m = api()
+    const home = homeOf(json(m.handle('GET', '/api/home')))
+    expect(home.projects[0]!.visited).toContain('ideation')
+    const cards = boardOf(json(m.handle('GET', '/api/board?level=project'))).cards
+    for (const card of cards) expect(Array.isArray(card.tags) && Array.isArray(card.blocked_by)).toBe(true)
+    expect(cards.find(c => c.slug === 'ica-remaining')).toMatchObject({ tags: ['eeg', 'ica'], phase: 'data-preprocess' })
+    const hiveCards = boardOf(json(m.handle('GET', '/api/board?level=hive:example-lab'))).cards
+    expect(hiveCards.find(c => c.meeting_item)?.meeting_item).toBe('tension')
+    expect(projectOf(json(m.handle('GET', '/api/project'))).repos).toEqual([])
+    const hive = syncOf(json(m.handle('GET', '/api/sync'))).find(r => r.key === 'hive:example-lab')!
+    expect(hive.incoming!.map(c => c.subject)).toHaveLength(hive.behind)
+    expect(hive.outgoing).toEqual([])
   })
 })
