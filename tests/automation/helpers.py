@@ -111,7 +111,7 @@ FILES = {
     "commands/alpha.md": COMMAND,
     "agents/helper.md": "---\nname: helper\ndescription: A helper agent\n---\n\n# helper\n",
     "docs/index.md": "---\ntemplate: home.html\n---\n\n# neuroflow\n",
-    "docs/changelog.md": "# Changelog\n\n## 1.2.3\n\n- x\n",
+    "docs/changelog.md": "# Changelog\n\n## 1.2.3\n\n**In short:** x\n\n- x\n",
     "docs/commands/alpha.md": "# /alpha\n",
     "docs/assets/logo.svg": '<svg xmlns="http://www.w3.org/2000/svg"/>\n',
     "docs/assets/logo-dark.svg": '<svg xmlns="http://www.w3.org/2000/svg"/>\n',

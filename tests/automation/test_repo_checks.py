@@ -37,7 +37,7 @@ class BaselineTests(RepoCase):
         self.assertEqual(self.run_checks(), [])
 
     def test_ids_are_stable_and_unique(self):
-        self.assertEqual(rc.CHECK_IDS, tuple(f"V{i}" for i in range(1, 17)))
+        self.assertEqual(rc.CHECK_IDS, tuple(f"V{i}" for i in range(1, 18)))
 
 
 def utility_command(writes: list[str], body: str, phase: str = "utility") -> str:
@@ -393,6 +393,43 @@ class ReleaseNotesTests(RepoCase):
         write(self.root, {"docs/changelog.md": "# Changelog\n\n## 1.2.2\n\n- x\n"})
         found = self.run_checks("V12")
         self.assertEqual([(f.severity, f.message) for f in found], [(rc.WARN, "docs/changelog.md has no `## 1.2.3` entry")])
+
+
+class InShortTests(RepoCase):
+    """V17: from 0.2.32 on, the changelog entry for plugin.json's version opens with an In short line."""
+
+    def changelog(self, version: str, entry: str) -> list:
+        rc.set_site_version(self.root, rc.PLUGIN_JSON, version)
+        write(self.root, {"docs/changelog.md": f"# Changelog\n\n## {version}\n\n{entry}\n\n## 0.2.0\n\n- older, no In short\n"})
+        return self.run_checks("V17")
+
+    def test_an_entry_without_in_short_fails(self):
+        found = self.changelog("0.2.32", "- a change")
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0].severity, rc.FAIL)
+        self.assertIn("docs/changelog.md `## 0.2.32`: its first line is not `**In short:** …`", found[0].message)
+
+    def test_in_short_with_or_without_try_passes(self):
+        self.assertEqual(self.changelog("0.2.32", "**In short:** the news come to you.\n\n- a change"), [])
+        self.assertEqual(self.changelog("0.3.0", "**In short:** the news come to you.\n**Try:** `/neuroflow:news`\n\n- a change"), [])
+
+    def test_an_empty_line_or_a_late_try_fails(self):
+        self.assertIn("is empty", self.changelog("0.2.32", "**In short:**\n\n- a change")[0].message)
+        self.assertIn("Try", self.changelog("0.2.32", "**In short:** x\n\n- a change\n\n**Try:** y")[0].message)
+
+    def test_versions_before_0_2_32_are_not_checked(self):
+        # The rule starts with 0.2.32; 0.2.31 and older entries have no In short line. Numbers, not text: 0.2.4 < 0.2.32.
+        self.assertEqual(self.changelog("0.2.31", "- a change"), [])
+        self.assertEqual(self.changelog("0.2.4", "- a change"), [])
+        self.assertEqual(len(self.changelog("0.2.100", "- a change")), 1)
+
+    def test_a_missing_entry_is_left_to_v12(self):
+        rc.set_site_version(self.root, rc.PLUGIN_JSON, "0.2.32")
+        self.assertEqual(self.run_checks("V17"), [])
+        self.assertEqual([f.check for f in self.run_checks("V12", "V17") if "changelog" in f.message], ["V12"])
+
+    def test_the_repo_itself_passes(self):
+        self.assertEqual(rc.run(rc.ROOT, only={"V17"}), [])
 
 
 class HygieneTests(RepoCase):
