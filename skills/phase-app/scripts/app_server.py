@@ -45,6 +45,7 @@ PLUGIN = app_data.PLUGIN
 ASSETS = Path(__file__).resolve().parents[1] / "assets" / "app"
 COOKIE = "nf_app"
 MAX_BODY = 1024 * 1024
+DRAIN_BODY = 8 * 1024 * 1024  # an oversized body up to this is read and dropped before the 413
 IDLE_SECONDS = 2 * 3600
 DEFAULT_PORT = 47820
 EVENT_BUFFER = 500
@@ -654,6 +655,15 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error_json(400, "a bad Content-Length")
             return None
         if size > MAX_BODY:
+            # Read and drop a body of up to DRAIN_BODY first: a client still sending when the connection closes sees a
+            # reset (Windows: WSAECONNABORTED) instead of the 413. Anything larger is cut off unread.
+            if size <= DRAIN_BODY:
+                remaining = size
+                while remaining > 0:
+                    chunk = self.rfile.read(min(65536, remaining))
+                    if not chunk:
+                        break
+                    remaining -= len(chunk)
             self.send_error_json(413, "the body is larger than 1 MiB")
             self.close_connection = True
             return None
