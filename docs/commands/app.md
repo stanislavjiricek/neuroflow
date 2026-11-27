@@ -65,3 +65,16 @@ Claude, and what Claude cannot settle comes to you as a conflict card; your work
 - [`/tasks`](tasks.md), [`/meeting`](meeting.md), [`/hive`](hive.md), [`/flowie`](flowie.md) — what the app shows,
   as commands
 - The [`phase-app` skill](../skills/phase-app/SKILL.md) — the API, the sync rules and the conflict tiers in full
+
+## Claude in the app
+
+- **Ask, anywhere:** the Ask button (or `a`) takes a question about what you are looking at. Claude answers either in
+  the background, streamed into the app, or in your live Claude Code session, where the request waits for you to
+  start it. Every question and answer is kept as a thread in your flowie; the AI view lists them.
+- **Fix this:** a finding on the project page or a sync conflict goes to your live session in one click.
+- **Triage and health drafts:** Claude suggests what to do with each inbox item, and drafts a short health update
+  for the project. You decide what to apply or share.
+- **Give a task to Claude:** from the board (`Shift+A` on a card), the task drawer, or quick capture with `@agent`.
+  Claude works on its own branch, never on yours, never pushes, and stays within the limits you set and what your
+  project's `ai_processing` allows. When it is done, the task waits in review with a summary, the diff and its open
+  questions: accept (merged into your branch), ask for changes, or reject. See [`/tasks`](tasks.md#claude-as-the-assignee).

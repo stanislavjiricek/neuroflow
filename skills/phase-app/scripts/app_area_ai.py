@@ -1,0 +1,1275 @@
+#!/usr/bin/env python3
+"""app_area_ai.py: the app's AI area (commands/app.md → The AI area; commands/tasks.md → The agent as an assignee).
+
+As an area (app_areas.py) it adds these routes:
+
+    GET  /api/ai/threads                      the Claude threads in flowie/app/threads/ (one file per thread)
+    GET  /api/ai/thread?id=                   one thread's rows
+    POST /api/ai/session {prompt, context?, thread?}    ask the live Claude Code session through the bridge
+    POST /api/ai/fix {kind, text, files?, level?}       "fix this": a finding or conflict handed to the live session
+    POST /api/ai/triage {items}               suggestions for the inbox, from a background claude -p run
+    GET  /api/ai/triage                       the latest suggestions
+    POST /api/ai/health-draft {}              a drafted project health update (a background run, kept as a thread)
+    GET  /api/ai/agent                        the agent's queue for this project
+    POST /api/ai/agent/assign {slug | title, mode?, tools?, limits?, data?, notes?}
+    POST /api/ai/agent/{accept|changes|reject|cancel|retry} {slug, comments?}
+    POST /api/ai/agent/settings {parallel}
+    GET  /api/ai/agent/diff?slug=             the run's diff against where it started
+    GET  /api/ai/agent/log?slug=              the last run's stream lines
+
+A background answer streams on the server's own /api/jobs/{id}/stream (its Job objects, in app.jobs). Every question
+for the live session goes through the bridge (requests.jsonl, app_server.append_request) as a slash command the
+person starts there: `/neuroflow:app --ask {thread}` or `/neuroflow:tasks --agent {slug}`.
+
+The agent as an assignee: a project task with `owner: agent` and its `agent:` block (tasks.py checks both) waits in a
+machine-local queue (~/.neuroflow/app/ai/queue.json) and runs one at a time unless the person allows more. A run
+works in a git worktree outside the project on the branch `agent/{slug}`, never on the person's branch; the model
+never commits or pushes (glia's tool rules), the app commits the worktree to that branch after the run. Limits are
+glia's limit model, counted in ~/.neuroflow/app/ai/runs.jsonl. `ai_processing` gates the block's `data` before a
+run starts. The task moves to `active` while it runs and to `review` after, with a summary and open questions
+appended to its notes; accept merges the branch into the person's current branch.
+
+As a script, for the live session (the prose of /tasks --agent and /app --ask):
+
+    python app_area_ai.py agent-start --root DIR --slug SLUG [--json]
+    python app_area_ai.py agent-done --root DIR --slug SLUG --summary TEXT [--question TEXT ...] [--json]
+    python app_area_ai.py reply --thread ID (--text TEXT | --text-file FILE) [--json]
+
+Exit codes: 0 done; 1 a finding (no such task, not the agent's, not a git repository, ai_processing refuses the data,
+no such thread), nothing changed; 2 usage or runtime error. Standard library only; Python 3.10+.
+"""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import hashlib
+import json
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Callable
+
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+import app_data  # noqa: E402
+from app_data import DataError, script  # noqa: E402
+
+THREAD_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,80}$")
+MAX_PROMPT = 20000
+MAX_COMMENTS = 4000
+PATCH_MAX = 200_000
+MAX_PARALLEL = 3
+TICK_SECONDS = 20.0
+AGENT_NAME = "neuroflow agent"
+AGENT_EMAIL = "agent@neuroflow.invalid"
+OPEN_STATES = ("queued", "running", "waiting", "sent", "review")
+TRIAGE_ACTIONS = ("now", "snooze", "done", "board", "agent")
+READ_ONLY = ["Read", "Glob", "Grep"]
+NO_TOOLS_DENIED = ["Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch"]
+_queue_lock = threading.RLock()
+
+
+# ── small helpers ───────────────────────────────────────────────────────────────────────────────
+
+def utc_iso(ts: float | None = None) -> str:
+    return datetime.fromtimestamp(ts if ts is not None else time.time(), timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def ai_dir(home: Path) -> Path:
+    return home / ".neuroflow" / "app" / "ai"
+
+
+def root_id(root: Path) -> str:
+    return hashlib.sha256(str(root).lower().encode("utf-8")).hexdigest()[:12]
+
+
+def git(cwd: Path, *args: str, timeout: float = 120) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, encoding="utf-8",
+                          errors="replace", stdin=subprocess.DEVNULL, timeout=timeout)
+
+
+def one_line(value, name: str, limit: int) -> str:
+    if not isinstance(value, str) or not value.strip() or len(value) > limit:
+        raise DataError(400, f"{name} must be 1-{limit} characters")
+    return value.strip()
+
+
+def checked_slug(value) -> str:
+    if not isinstance(value, str) or not SLUG_RE.match(value):
+        raise DataError(400, "slug must be a task slug (a-z, 0-9, -)")
+    return value
+
+
+def append_jsonl(path: Path, row: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "ab") as fh:
+        fh.write((json.dumps(row, ensure_ascii=False) + "\n").encode("utf-8"))
+
+
+def read_jsonl(path: Path) -> list[dict]:
+    rows = []
+    for line in (app_data.read_text(path) or "").splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+    return rows
+
+
+def server_module():
+    """app_server, as the running server imported it (Job, append_request)."""
+    module = sys.modules.get("app_server")
+    if module is None:
+        import app_server as module  # noqa: PLC0415
+    return module
+
+
+# ── threads: flowie/app/threads/{id}.jsonl ──────────────────────────────────────────────────────
+
+def threads_dir(home: Path) -> Path:
+    return home / ".neuroflow" / "flowie" / "app" / "threads"
+
+
+def new_thread_id() -> str:
+    return datetime.now().strftime("t-%Y%m%d-") + secrets.token_hex(3)
+
+
+def thread_rows(home: Path, tid: str) -> list[dict]:
+    return read_jsonl(threads_dir(home) / f"{tid}.jsonl")
+
+
+def thread_text(row: dict) -> str:
+    value = row.get("prompt") if row.get("role") == "user" else row.get("text")
+    return value if isinstance(value, str) else ""
+
+
+def list_threads(home: Path, limit: int = 200) -> list[dict]:
+    folder = threads_dir(home)
+    out = []
+    if not folder.is_dir():
+        return out
+    for path in folder.glob("*.jsonl"):
+        if not THREAD_RE.match(path.stem):
+            continue
+        rows = read_jsonl(path)
+        if not rows:
+            continue
+        first = next((r for r in rows if r.get("role") == "user"), rows[0])
+        last = rows[-1]
+        out.append({"id": path.stem, "title": " ".join(thread_text(first).split())[:120] or path.stem,
+                    "at": str(first.get("at") or ""), "updated": str(last.get("at") or ""), "turns": len(rows),
+                    "kind": str(first.get("kind") or "ask"), "via": str(first.get("via") or "background"),
+                    "waiting": last.get("role") == "user"})
+    out.sort(key=lambda t: t["updated"], reverse=True)
+    return out[:limit]
+
+
+def public_row(row: dict) -> dict:
+    out = {"at": str(row.get("at") or ""), "role": "user" if row.get("role") == "user" else "assistant",
+           "text": thread_text(row), "via": str(row.get("via") or "background")}
+    for key in ("job", "code", "kind", "request"):
+        if row.get(key) is not None:
+            out[key] = row[key]
+    return out
+
+
+# ── the queue: ~/.neuroflow/app/ai/queue.json (machine-local) ───────────────────────────────────
+
+def load_queue(home: Path) -> dict:
+    data = app_data.read_json(ai_dir(home) / "queue.json", {}) or {}
+    items = data.get("items") if isinstance(data.get("items"), list) else []
+    parallel = data.get("parallel") if isinstance(data.get("parallel"), int) else 1
+    return {"parallel": max(1, min(MAX_PARALLEL, parallel)), "items": [i for i in items if isinstance(i, dict)]}
+
+
+def save_queue(home: Path, queue: dict) -> None:
+    app_data.write_json_atomic(ai_dir(home) / "queue.json", queue)
+
+
+def item_key(root: Path, slug: str) -> str:
+    return f"{root_id(root)}:{slug}"
+
+
+def find_item(queue: dict, key: str) -> dict | None:
+    return next((i for i in queue["items"] if i.get("key") == key), None)
+
+
+def update_item(home: Path, key: str, **fields) -> dict | None:
+    with _queue_lock:
+        queue = load_queue(home)
+        item = find_item(queue, key)
+        if item is None:
+            return None
+        item.update(fields)
+        item["updated"] = utc_iso()
+        save_queue(home, queue)
+        return dict(item)
+
+
+def public_item(item: dict) -> dict:
+    keep = ("slug", "title", "state", "mode", "run", "job", "branch", "created", "updated", "summary", "questions",
+            "files", "error", "until", "reason", "request", "status", "from_column")
+    return {k: item.get(k) for k in keep if k in item}
+
+
+# ── the task, through tasks.py ──────────────────────────────────────────────────────────────────
+
+def tasks_root(root: Path) -> Path:
+    return root / ".neuroflow"
+
+
+def read_task(root: Path, slug: str) -> tuple[Path, str]:
+    tk = script("tasks")
+    try:
+        path = tk.locate(tasks_root(root) / "tasks", slug)
+    except tk.Finding as exc:
+        raise DataError(409, str(exc), str(exc)) from exc
+    return path, app_data.read_text(path) or ""
+
+
+def notes_of(text: str) -> str:
+    lines = text.lstrip("﻿").replace("\r\n", "\n").split("\n")
+    if lines and lines[0].strip() == "---":
+        end = next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), None)
+        lines = lines[end + 1:] if end is not None else []
+    return "\n".join(lines).strip("\n")
+
+
+def today_iso() -> str:
+    return datetime.now().astimezone().date().isoformat()
+
+
+def task_call(fn: Callable, *args, **kwargs):
+    tk = script("tasks")
+    try:
+        return fn(*args, **kwargs)
+    except tk.Finding as exc:
+        raise DataError(409, str(exc), str(exc)) from exc
+    except tk.UsageError as exc:
+        raise DataError(400, str(exc)) from exc
+
+
+def move_task(root: Path, slug: str, to: str) -> None:
+    tk = script("tasks")
+    path, _ = read_task(root, slug)
+    if path.parent.name != to:
+        task_call(tk.move, "project", tasks_root(root), slug, to, today_iso(), commit=False)
+
+
+def append_notes(root: Path, slug: str, section: str) -> None:
+    tk = script("tasks")
+    _, text = read_task(root, slug)
+    notes = notes_of(text).rstrip()
+    task_call(tk.edit, "project", tasks_root(root), slug, {}, today_iso(), (notes + "\n\n" if notes else "") + section.strip(),
+              commit=False)
+
+
+def project_name(root: Path) -> str:
+    fm, _, _ = script("nf_check").split_frontmatter(app_data.read_text(root / ".neuroflow" / "project_config.md") or "")
+    return str((fm or {}).get("project_name") or root.name) if isinstance(fm, dict) else root.name
+
+
+# ── the run's place: a worktree on agent/{slug} ─────────────────────────────────────────────────
+
+def is_repo(root: Path) -> bool:
+    return shutil.which("git") is not None and git(root, "rev-parse", "--is-inside-work-tree").stdout.strip() == "true"
+
+
+def worktree_dir(home: Path, root: Path, slug: str) -> Path:
+    return ai_dir(home) / "worktrees" / root_id(root) / slug
+
+
+def ensure_worktree(home: Path, root: Path, slug: str) -> tuple[Path, str, str]:
+    """(worktree, branch, base): the run's own folder on `agent/{slug}`, made from the person's HEAD the first time."""
+    if not is_repo(root):
+        raise DataError(409, "the project is not a git repository: the agent works on a branch of one", "not-a-repo")
+    branch = f"agent/{slug}"
+    wt = worktree_dir(home, root, slug)
+    git(root, "worktree", "prune")
+    exists = git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}").returncode == 0
+    base = ""
+    if exists:
+        base = git(root, "merge-base", "HEAD", branch).stdout.strip()
+    if not (wt / ".git").exists():
+        wt.parent.mkdir(parents=True, exist_ok=True)
+        if exists:
+            done = git(root, "worktree", "add", "-q", str(wt), branch)
+        else:
+            head = git(root, "rev-parse", "--verify", "--quiet", "HEAD")
+            if head.returncode != 0:
+                raise DataError(409, "the project has no commit yet: commit once, then assign again", "no-commit")
+            base = head.stdout.strip()
+            done = git(root, "worktree", "add", "-q", "-b", branch, str(wt), base)
+        if done.returncode != 0:
+            raise DataError(409, f"could not make the agent's worktree: {done.stderr.strip()[:200]}", "worktree")
+    current = git(wt, "symbolic-ref", "--short", "HEAD").stdout.strip()
+    if current != branch:  # never anything but the agent's own branch
+        raise DataError(409, f"the agent's worktree is on {current or 'no branch'}, not {branch}", "wrong-branch")
+    return wt, branch, base
+
+
+def remove_worktree(home: Path, root: Path, slug: str, delete_branch: str | None) -> None:
+    wt = worktree_dir(home, root, slug)
+    if wt.exists():
+        git(root, "worktree", "remove", "--force", str(wt))
+        shutil.rmtree(wt, ignore_errors=True)
+    git(root, "worktree", "prune")
+    if delete_branch:
+        git(root, "branch", delete_branch, f"agent/{slug}")
+
+
+def commit_worktree(wt: Path, message: str) -> str | None:
+    git(wt, "add", "-A")
+    if not git(wt, "status", "--porcelain").stdout.strip():
+        return None
+    done = git(wt, "-c", f"user.name={AGENT_NAME}", "-c", f"user.email={AGENT_EMAIL}", "-c", "commit.gpgsign=false",
+               "commit", "-q", "--no-verify", "-m", message)
+    return git(wt, "rev-parse", "HEAD").stdout.strip() if done.returncode == 0 else None
+
+
+def diff_files(root: Path, base: str, branch: str) -> list[dict]:
+    if not base:
+        return []
+    out = []
+    for line in git(root, "diff", "--numstat", base, branch).stdout.splitlines():
+        parts = line.split("\t")
+        if len(parts) == 3:
+            added, removed, path = parts
+            out.append({"path": path, "added": int(added) if added.isdigit() else None,
+                        "removed": int(removed) if removed.isdigit() else None})
+    return out
+
+
+# ── what the agent is told ──────────────────────────────────────────────────────────────────────
+
+def gate(root: Path, data: str) -> tuple[bool, str]:
+    """ai_processing, the way glia gates a command rule (neuroflow-core → Participant data)."""
+    return script("glia").ai_gate(root, {"run": {"command": "agent"}, "data": data})
+
+
+def raw_denials(root: Path, data: str) -> list[str]:
+    """Read rules that keep the run out of the project's raw data folders unless ai_processing allows it."""
+    if gate(root, "participant")[0]:  # identifiable, or ethics: not-applicable
+        return []
+    fm, _, _ = script("nf_check").split_frontmatter(app_data.read_text(root / ".neuroflow" / "project_config.md") or "")
+    raw = (fm or {}).get("raw_roots") if isinstance(fm, dict) else None
+    raw = raw if isinstance(raw, list) else [raw] if isinstance(raw, str) and raw else []
+    out = []
+    for item in raw:
+        rel = str(item).replace("\\", "/").strip("/")
+        if rel and ".." not in rel.split("/"):
+            out.append(f"Read(/{(root / rel).as_posix().lstrip('/')}/**)".replace("Read(/", "Read(//", 1))
+    return out
+
+
+def agent_prompt(root: Path, wt: Path, slug: str, text: str, block: dict, run: int, comments: str | None,
+                 previous: str | None) -> str:
+    tk = script("tasks")
+    fm = tk.frontmatter(text)
+    phase = fm.get("phase") or ""
+    lines = [
+        f"You are the neuroflow agent, working on one task of the project {project_name(root)!r}.",
+        f"Task: {fm.get('title') or slug} (slug {slug}{', phase ' + phase if phase else ''}).",
+        "",
+        "Rules:",
+        f"- Work only in this folder: {wt.as_posix()}. It is a git worktree on the branch agent/{slug}.",
+        "- Never commit, never push, never switch branches: the app commits your changes to agent/" + slug + " after the run.",
+        "- Never write ~/.neuroflow (the person's flowie and team hives) or any shared place.",
+        f"- Data you may read: {block.get('data', 'none')}. Never read participant-level data beyond what the project's "
+        "ai_processing allows (neuroflow-core → Participant data); write a script for the person instead.",
+        f"- Follow the neuroflow command that fits the task{f' (/neuroflow:{phase})' if phase else ''}: its rules and "
+        "file layout, as the neuroflow-core skill describes them.",
+        "- Be honest about what you could not do.",
+        "",
+        "End your answer with exactly these two sections:",
+        "## Summary",
+        "(what you did, in a few lines)",
+        "## Open questions",
+        "- (one line per question the person must answer; `- none` when there is none)",
+    ]
+    notes = notes_of(text).strip()
+    if notes:
+        lines += ["", "The task's notes (the person's instructions):", notes[:8000]]
+    if run > 1:
+        lines += ["", f"This is run {run}. Your previous summary:", (previous or "(none)")[:4000],
+                  "", "The person asked for these changes:", (comments or "(no comments)")[:MAX_COMMENTS]]
+    return "\n".join(lines)
+
+
+def parse_report(text: str) -> tuple[str, list[str]]:
+    """(summary, open questions) from the run's final text."""
+    text = (text or "").replace("\r\n", "\n")
+    parts = re.split(r"(?im)^#{1,6}\s*open questions\s*$", text, maxsplit=1)
+    summary = re.sub(r"\n{3,}", "\n\n", re.sub(r"(?im)^#{1,6}\s*summary\s*$", "", parts[0])).strip()
+    questions = []
+    if len(parts) == 2:
+        for line in parts[1].splitlines():
+            m = re.match(r"^\s*[-*]\s+(.*\S)\s*$", line)
+            if m and m.group(1).strip("().").lower() not in ("none", "no questions", "nothing"):
+                questions.append(m.group(1)[:500])
+    return summary[:6000], questions[:20]
+
+
+def result_of(lines: list[dict]) -> dict:
+    """turns, tokens, usd, the final text and whether it ended well, from stream-json lines."""
+    row = next((r for r in reversed(lines) if r.get("type") == "result"), None)
+    if row is None:
+        error = next((str(r.get("error")) for r in reversed(lines) if r.get("type") == "error"), "")
+        return {"ok": False, "turns": 0, "tokens": 0, "usd": 0.0, "text": "", "subtype": "no-result", "error": error}
+    usage = row.get("usage") if isinstance(row.get("usage"), dict) else {}
+    tokens = sum(int(usage.get(k) or 0) for k in ("input_tokens", "output_tokens", "cache_creation_input_tokens",
+                                                   "cache_read_input_tokens"))
+    return {"ok": not row.get("is_error") and str(row.get("subtype") or "success") == "success",
+            "turns": int(row.get("num_turns") or 0), "tokens": tokens, "usd": float(row.get("total_cost_usd") or 0.0),
+            "text": str(row.get("result") or ""), "subtype": str(row.get("subtype") or ""), "error": ""}
+
+
+def limits_of(block: dict, key: str) -> list:
+    glia = script("glia")
+    out = []
+    for item in block.get("limits") or []:
+        scope = item.get("scope", "rule")
+        out.append(glia.Limit(item["metric"], float(item["max"]), item["per"], scope, item.get("on_hit", "wait"),
+                              "agent block", key if scope == "rule" else None))
+    return out
+
+
+def ledgers(home: Path, root: Path) -> tuple[list[dict], list[dict]]:
+    machine = read_jsonl(ai_dir(home) / "runs.jsonl")
+    return [e for e in machine if e.get("project") == root_id(root)], machine
+
+
+# ── the agent, in the app: a queue served by one runner per App ─────────────────────────────────
+
+_agents: dict[int, "Agents"] = {}
+_agents_lock = threading.Lock()
+
+
+def agents(app) -> "Agents":
+    with _agents_lock:
+        found = _agents.get(id(app))
+        if found is None or found.app is not app:
+            found = _agents[id(app)] = Agents(app)
+        return found
+
+
+class Agents:
+    def __init__(self, app) -> None:
+        self.app = app
+        self.home: Path = app.home
+        self.lock = threading.RLock()
+        self.running: dict[str, str] = {}  # queue key → job id
+        self.timer: threading.Thread | None = None
+        with _queue_lock:  # a run the last server left behind did not finish
+            queue = load_queue(self.home)
+            for item in queue["items"]:
+                if item.get("state") == "running" and item.get("mode") == "background":
+                    item.update(state="waiting", until=None, reason="the app stopped during the run: retry it")
+            save_queue(self.home, queue)
+
+    # ── the clock ──
+
+    def ensure_timer(self) -> None:
+        if self.timer is not None and self.timer.is_alive():
+            return
+
+        def loop() -> None:
+            while not self.app.stopping.wait(TICK_SECONDS):
+                try:
+                    self.pump()
+                except Exception:  # noqa: BLE001 - one failed tick must not stop the queue
+                    pass
+
+        self.timer = threading.Thread(target=loop, name="nf-app-agent", daemon=True)
+        self.timer.start()
+
+    def pump(self) -> None:
+        """Start what may run now: queued background tasks in assignment order, up to `parallel` at a time."""
+        starts = []
+        with self.lock, _queue_lock:
+            queue = load_queue(self.home)
+            now = self.app.clock()
+            busy = len(self.running)
+            for item in sorted(queue["items"], key=lambda i: str(i.get("created") or "")):
+                if item.get("state") == "waiting" and isinstance(item.get("until"), (int, float)) and item["until"] <= now:
+                    item.update(state="queued", until=None, reason=None)
+                if busy >= queue["parallel"]:
+                    continue
+                if item.get("state") == "queued" and item.get("mode") == "background" and item["key"] not in self.running:
+                    jid = "j-" + secrets.token_hex(6)
+                    item.update(state="running", job=jid, error=None, reason=None, updated=utc_iso())
+                    self.running[item["key"]] = jid
+                    starts.append(dict(item))
+                    busy += 1
+            save_queue(self.home, queue)
+        for item in starts:
+            threading.Thread(target=self.run, args=(item,), name=f"nf-app-agent-{item['slug']}", daemon=True).start()
+        if any(i.get("state") in ("queued", "waiting") for i in load_queue(self.home)["items"]):
+            self.ensure_timer()
+
+    def publish(self, item: dict, state: str, **extra) -> None:
+        self.app.hub.publish({"type": "job", "job": item.get("job"), "state": state, "agent": item["slug"],
+                              "agent_state": extra.pop("agent_state", None), **extra})
+
+    def refresh(self, root: Path) -> None:
+        lv = app_data.Level(f"project:{root}", "project", root / ".neuroflow", root, root.name)
+        self.app.data.invalidate(lv)
+        try:
+            self.app.poll([lv])
+        except Exception:  # noqa: BLE001
+            pass
+
+    def locked(self, root: Path):
+        return self.app.engine.locked(f"project:{root}")
+
+    # ── one background run ──
+
+    def run(self, item: dict) -> None:
+        key, slug, root = item["key"], item["slug"], Path(item["root"])
+        jid = item["job"]
+        server = server_module()
+        job = server.Job(jid, None)
+        self.app.jobs[jid] = job
+        try:
+            self._run(item, root, slug, job)
+        except DataError as exc:
+            update_item(self.home, key, state="waiting", until=None, reason=exc.message)
+            job.add(json.dumps({"type": "error", "error": exc.message}))
+            job.finish(1)
+        except Exception as exc:  # noqa: BLE001 - a run never takes the server down
+            update_item(self.home, key, state="waiting", until=None, reason=f"the run failed to start: {exc}")
+            job.add(json.dumps({"type": "error", "error": str(exc)}))
+            job.finish(1)
+        finally:
+            with self.lock:
+                self.running.pop(key, None)
+            self.publish(item, "done", code=job.code, agent_state=(find_item(load_queue(self.home), key) or {}).get("state"))
+            self.pump()
+
+    def _run(self, item: dict, root: Path, slug: str, job) -> None:
+        tk = script("tasks")
+        key = item["key"]
+        _, text = read_task(root, slug)
+        if tk.frontmatter(text).get("owner") != tk.AGENT:
+            update_item(self.home, key, state="cancelled", reason="the task is no longer the agent's")
+            job.finish(0)
+            return
+        block = task_call(tk.agent_block, tk.agent_of(text))
+        ok, why = gate(root, block["data"])
+        if not ok:
+            raise DataError(409, why, "ai-processing")
+        glia = script("glia")
+        limits = limits_of(block, key)
+        project_runs, machine_runs = ledgers(self.home, root)
+        verdict = glia.check_limits(limits, project_runs, machine_runs, key, 1, self.app.clock())
+        if not verdict.go:
+            limit, until = verdict.hits[0]
+            reason = f"limit {limit.metric} {limit.max:g} per {limit.per} reached"
+            update_item(self.home, key, state="waiting", until=until if limit.on_hit == "wait" else None,
+                        reason=reason + (" — waiting" if limit.on_hit == "wait" else " — paused: retry when ready"))
+            job.finish(0)
+            return
+        with self.locked(root):
+            wt, branch, base = ensure_worktree(self.home, root, slug)
+            move_task(root, slug, "active")
+        self.refresh(root)
+        if item.get("base"):
+            base = str(item["base"])
+        elif base:
+            update_item(self.home, key, base=base)
+        run = int(item.get("run") or 1)
+        prompt = agent_prompt(root, wt, slug, text, block, run, item.get("comments"), item.get("summary"))
+        claude = self.app.claude or shutil.which("claude") or "claude"
+        argv = glia.claude_argv(claude, prompt, block["tools"], verdict.caps.get("turns"), verdict.caps.get("usd"), False)
+        at = argv.index("--output-format")
+        argv[at + 1:at + 2] = ["stream-json", "--verbose"]
+        denied = raw_denials(root, block["data"])
+        if denied:
+            argv += ["--disallowedTools", *denied]
+        self.publish({**item, "job": job.id}, "running", agent_state="running")
+        stopper = None
+        if verdict.caps.get("minutes"):
+            stopper = threading.Timer(float(verdict.caps["minutes"]) * 60, job.stop.set)
+            stopper.daemon = True
+            stopper.start()
+        started = time.monotonic()
+        try:
+            code = self.app.runner(argv, wt, job.add, job.stop)
+        except Exception as exc:  # noqa: BLE001
+            job.add(json.dumps({"type": "error", "error": str(exc)}))
+            code = 1
+        finally:
+            if stopper is not None:
+                stopper.cancel()
+        job.finish(code)
+        minutes = round((time.monotonic() - started) / 60, 3)
+        logs = ai_dir(self.home) / "logs" / f"{root_id(root)}-{slug}.jsonl"
+        logs.parent.mkdir(parents=True, exist_ok=True)
+        logs.write_bytes("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in job.lines[-2000:]).encode("utf-8"))
+        result = result_of(job.lines)
+        stopped = job.stop.is_set()
+        cancelled = (find_item(load_queue(self.home), key) or {}).get("state") == "cancelled"
+        status = "done" if result["ok"] and code == 0 else "limit" if stopped or result["subtype"].startswith("error_max") else "failed"
+        reset = glia.usage_limit_reset(result["text"] + "\n" + result["error"], self.app.clock()) if status == "failed" else None
+        append_jsonl(ai_dir(self.home) / "runs.jsonl", {
+            "ts": self.app.clock(), "at": utc_iso(), "project": root_id(root), "rule": key, "turns": result["turns"],
+            "tokens": result["tokens"], "usd": round(result["usd"], 4), "minutes": minutes, "files": 1, "status": status})
+        if cancelled:  # the person took the task back while it ran: nothing of the run stays
+            with self.locked(root):
+                remove_worktree(self.home, root, slug, "-D")
+            return
+        if reset is not None:
+            with self.locked(root):
+                move_task(root, slug, item.get("from_column") or "ready")
+            update_item(self.home, key, state="waiting", until=reset, reason="the plan's usage limit: waiting for its reset")
+            self.refresh(root)
+            return
+        sha = commit_worktree(wt, f"agent: {item.get('title') or slug} ({slug}, run {run})")
+        summary, questions = parse_report(result["text"])
+        if status != "done":
+            why = result["error"] or ("stopped at its limit" if status == "limit" else f"exit code {code}")
+            summary = (summary + "\n\n" if summary else "") + f"The run did not finish: {why}."
+        files = diff_files(root, base, branch)
+        section = [f"## Agent run {run} — {today_iso()}", "", summary or "(no summary)"]
+        if questions:
+            section += ["", "Open questions:", *[f"- {q}" for q in questions]]
+        with self.locked(root):
+            move_task(root, slug, "review")
+            append_notes(root, slug, "\n".join(section))
+        update_item(self.home, key, state="review", summary=summary, questions=questions, files=files, status=status,
+                    commit=sha, error=None if status == "done" else summary.rsplit("\n", 1)[-1])
+        self.refresh(root)
+
+
+# ── route helpers ───────────────────────────────────────────────────────────────────────────────
+
+def private(ctx) -> None:
+    if ctx.screen:
+        raise DataError(403, "not on a shared screen")
+
+
+def project_root(ctx) -> Path:
+    if ctx.root is None:
+        raise DataError(404, "no project here: the agent works on project tasks; open the app in the project")
+    return ctx.root
+
+
+def bridge(app, ctx, command: str) -> str:
+    rid = "r-" + secrets.token_hex(6)
+    server_module().append_request(app.home, {"id": rid, "at": utc_iso(), "command": command, "context": ctx.id,
+                                              "project": str(ctx.root) if ctx.root else None, "status": "pending"})
+    return rid
+
+
+def thread_append(app, tid: str, row: dict) -> None:
+    flowie = app.data.flowie_root()
+    if not flowie.is_dir():
+        raise DataError(409, "no flowie on this machine: threads are kept there (/neuroflow:flowie)")
+    path = threads_dir(app.home) / f"{tid}.jsonl"
+    append_jsonl(path, row)
+    if "flowie" in app.engine.repos:
+        try:
+            app.engine.record("flowie", [path.relative_to(flowie).as_posix()], f"app: thread {tid}", None)
+        except Exception:  # noqa: BLE001 - the thread is written; the sync catches up
+            pass
+
+
+def context_text(context) -> str | None:
+    if isinstance(context, dict) and context:
+        return json.dumps(context, ensure_ascii=False)[:4000]
+    if isinstance(context, str) and context.strip():
+        return context.strip()[:4000]
+    return None
+
+
+def start_job(app, ctx, prompt: str, on_done: Callable[[object], None] | None = None, thread: str | None = None,
+              jid: str | None = None) -> dict:
+    """A read-only background claude -p run whose lines stream on /api/jobs/{id}/stream."""
+    server = server_module()
+    jid = jid or "j-" + secrets.token_hex(6)
+    job = server.Job(jid, thread)
+    app.jobs[jid] = job
+    claude = app.claude or shutil.which("claude") or "claude"
+    argv = [claude, "-p", prompt, "--output-format", "stream-json", "--verbose", "--max-turns", "4",
+            "--allowedTools", *READ_ONLY, "--disallowedTools", *NO_TOOLS_DENIED]
+    cwd = ctx.root or (app.data.flowie_root() if app.data.flowie_root().is_dir() else app.home)
+
+    def work() -> None:
+        app.hub.publish({"type": "job", "job": jid, "state": "running", "thread": thread})
+        try:
+            code = app.runner(argv, Path(cwd), job.add, job.stop)
+        except Exception as exc:  # noqa: BLE001
+            job.add(json.dumps({"type": "error", "error": str(exc)}))
+            code = 1
+        job.finish(code)
+        if on_done is not None:
+            try:
+                on_done(job)
+            except Exception:  # noqa: BLE001
+                pass
+        app.hub.publish({"type": "job", "job": jid, "state": "done", "code": code, "thread": thread})
+
+    threading.Thread(target=work, name=f"nf-app-{jid}", daemon=True).start()
+    return {"job": jid, "stream": f"/api/jobs/{jid}/stream", "thread": thread}
+
+
+# ── routes: threads, the live session, fix this ─────────────────────────────────────────────────
+
+def get_threads(app, ctx, query, body) -> dict:
+    private(ctx)
+    return {"threads": list_threads(app.home)}
+
+
+def get_thread(app, ctx, query, body) -> dict:
+    private(ctx)
+    tid = (query.get("id") or [""])[0]
+    if not THREAD_RE.match(tid):
+        raise DataError(400, "id must be a thread id (a-z, 0-9, -)")
+    rows = thread_rows(app.home, tid)
+    if not rows:
+        raise DataError(404, "no such thread")
+    return {"id": tid, "rows": [public_row(r) for r in rows]}
+
+
+def ask_session(app, ctx, prompt: str, context, thread: str | None, kind: str = "ask") -> dict:
+    tid = thread or new_thread_id()
+    rid = bridge(app, ctx, f"/neuroflow:app --ask {tid}")
+    thread_append(app, tid, {"at": utc_iso(), "role": "user", "prompt": prompt, "context": context, "via": "session",
+                             "kind": kind, "request": rid})
+    return {"thread": tid, "request": rid, "queued": True}
+
+
+def post_session(app, ctx, query, body) -> dict:
+    private(ctx)
+    prompt = one_line(body.get("prompt"), "prompt", MAX_PROMPT)
+    thread = body.get("thread")
+    if thread is not None and (not isinstance(thread, str) or not THREAD_RE.match(thread)):
+        raise DataError(400, "thread must be a thread id (a-z, 0-9, -)")
+    return ask_session(app, ctx, prompt, context_text(body.get("context")), thread)
+
+
+def post_fix(app, ctx, query, body) -> dict:
+    private(ctx)
+    kind = body.get("kind")
+    if kind not in ("finding", "conflict", "attention", "sync", "glia"):
+        raise DataError(400, "kind is finding, conflict, attention, sync or glia")
+    text = one_line(body.get("text"), "text", 2000)
+    files = body.get("files") or []
+    if not isinstance(files, list) or len(files) > 50 or any(not isinstance(f, str) or len(f) > 300 for f in files):
+        raise DataError(400, "files must list at most 50 paths")
+    level = body.get("level") if isinstance(body.get("level"), str) else None
+    lines = [f"Fix this ({kind}{', ' + level if level else ''}): {text}"]
+    if files:
+        lines.append("Files: " + ", ".join(files))
+    lines.append("Find the cause, fix it the way neuroflow's rules say, and tell me what you changed. Anything that "
+                 "leaves this machine (a push, an upload) waits for my yes.")
+    return ask_session(app, ctx, "\n".join(lines), json.dumps({"kind": kind, "level": level, "files": files}), None, "fix")
+
+
+# ── routes: triage suggestions and health drafts ────────────────────────────────────────────────
+
+def triage_path(home: Path) -> Path:
+    return ai_dir(home) / "triage.json"
+
+
+def parse_triage(text: str, ids: set[str]) -> list[dict]:
+    out = []
+    match = re.search(r"\[.*\]", text or "", re.S)
+    try:
+        data = json.loads(match.group(0)) if match else []
+    except ValueError:
+        data = []
+    for row in data if isinstance(data, list) else []:
+        if not isinstance(row, dict) or row.get("id") not in ids or row.get("action") not in TRIAGE_ACTIONS:
+            continue
+        out.append({"id": row["id"], "action": row["action"], "why": " ".join(str(row.get("why") or "").split())[:300]})
+    return out
+
+
+def post_triage(app, ctx, query, body) -> dict:
+    private(ctx)
+    items = body.get("items")
+    if not isinstance(items, list) or not items or len(items) > 100:
+        raise DataError(400, "items must list 1-100 inbox items")
+    clean = []
+    for item in items:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str) or not isinstance(item.get("title"), str):
+            raise DataError(400, "each item needs an id and a title")
+        clean.append({k: str(item[k])[:300] for k in ("id", "kind", "title", "detail", "due", "level") if item.get(k)})
+    ids = {i["id"] for i in clean}
+    prompt = ("Suggest how to triage this inbox. For each item choose one action: now (start it today), snooze (not "
+              "today), done (nothing left to do), board (it is a task: plan it on a board), agent (Claude can do it "
+              "alone as a project task). Answer with only a JSON array of {\"id\", \"action\", \"why\"}, `why` one short "
+              "line. Today is " + today_iso() + ".\n\nItems:\n" + json.dumps(clean, ensure_ascii=False))
+
+    def done(job) -> None:
+        rows = parse_triage(job.result or "", ids)
+        app_data.write_json_atomic(triage_path(app.home), {"at": utc_iso(), "job": job.id, "suggestions": rows})
+
+    jid = "j-" + secrets.token_hex(6)
+    app_data.write_json_atomic(triage_path(app.home), {**(app_data.read_json(triage_path(app.home), {}) or {}), "running": jid})
+    return start_job(app, ctx, prompt, done, jid=jid)
+
+
+def get_triage(app, ctx, query, body) -> dict:
+    private(ctx)
+    data = app_data.read_json(triage_path(app.home), {}) or {}
+    running = data.get("running")
+    job = app.jobs.get(running) if isinstance(running, str) else None
+    return {"at": data.get("at"), "suggestions": data.get("suggestions") or [],
+            "running": running if job is not None and not job.done else None}
+
+
+def post_health_draft(app, ctx, query, body) -> dict:
+    private(ctx)
+    root = project_root(ctx)
+    view = app.data.project_view(ctx)
+    board = script("tasks").board("project", root / ".neuroflow", app.home)
+    counts: dict[str, int] = {}
+    for card in board["cards"]:
+        counts[card["column"]] = counts.get(card["column"], 0) + 1
+    facts = {"project": view.get("name"), "phase": view.get("phase"), "deadlines": view.get("deadlines", [])[:5],
+             "needs_attention": [a.get("text") for a in view.get("needs_attention", [])][:10],
+             "recent_sessions": [f"{s.get('date')} {s.get('text')}" for s in view.get("sessions", [])][:8],
+             "tasks_by_column": counts}
+    prompt = ("Draft a short health update for this research project, for the team: first line `Status: on track`, "
+              "`Status: at risk` or `Status: blocked`, then at most four lines on progress, what is next and what "
+              "blocks it. Use only these facts; say what you do not know. No names of participants.\n\n"
+              + json.dumps(facts, ensure_ascii=False, default=str))
+    tid = new_thread_id()
+    thread_append(app, tid, {"at": utc_iso(), "role": "user", "prompt": "Draft a health update for " + str(view.get("name")),
+                             "kind": "health", "via": "background"})
+
+    def done(job) -> None:
+        thread_append(app, tid, {"at": utc_iso(), "role": "assistant", "text": job.result, "job": job.id,
+                                 "code": job.code, "kind": "health", "via": "background"})
+
+    return start_job(app, ctx, prompt, done, thread=tid)
+
+
+# ── routes: the agent ───────────────────────────────────────────────────────────────────────────
+
+def get_agent(app, ctx, query, body) -> dict:
+    private(ctx)
+    queue = load_queue(app.home)
+    if ctx.root is None:
+        return {"project": False, "parallel": queue["parallel"], "items": []}
+    runner = _agents.get(id(app))
+    live = set(runner.running) if runner is not None and runner.app is app else set()
+    rid = root_id(ctx.root)
+    items = []
+    for item in queue["items"]:
+        if not str(item.get("key", "")).startswith(rid + ":"):
+            continue
+        view = public_item(item)
+        if item.get("state") == "running" and item.get("mode") == "background" and item["key"] not in live:
+            view.update(state="waiting", reason="the app stopped during the run: retry it")  # read only: GET writes nothing
+        items.append(view)
+    return {"project": True, "parallel": queue["parallel"], "items": items}
+
+
+def assign(app, ctx, query, body) -> dict:
+    private(ctx)
+    root = project_root(ctx)
+    tk = script("tasks")
+    given = {k: body[k] for k in ("mode", "tools", "limits", "data") if k in body}
+    block = task_call(tk.agent_block, given)
+    ok, why = gate(root, block["data"])
+    if not ok:
+        raise DataError(409, why, "ai-processing")
+    runner = agents(app)
+    if body.get("slug") is not None:
+        earlier = find_item(load_queue(app.home), item_key(root, checked_slug(body.get("slug"))))
+        if earlier is not None and earlier.get("state") in OPEN_STATES:
+            raise DataError(409, f"{earlier['slug']} is the agent's already ({earlier.get('state')})", "queued")
+    with runner.locked(root):
+        if body.get("slug") is not None:
+            slug = checked_slug(body.get("slug"))
+            path, _ = read_task(root, slug)
+            from_column = path.parent.name if path.parent.name not in ("active", "review", "done", "archive") else "ready"
+            notes = body.get("notes")
+            change = task_call(tk.edit, "project", tasks_root(root), slug, {"owner": tk.AGENT, "agent": block}, today_iso(),
+                               None, commit=False)
+            if isinstance(notes, str) and notes.strip():
+                append_notes(root, slug, notes.strip()[:MAX_PROMPT])
+            title = tk.frontmatter(read_task(root, slug)[1]).get("title") or slug
+        else:
+            title = one_line(body.get("title"), "title", 200)
+            notes = body.get("notes") if isinstance(body.get("notes"), str) else ""
+            fields = {"title": title, "owner": tk.AGENT, "agent": block}
+            for key in ("due", "tags", "phase"):
+                if body.get(key):
+                    fields[key] = body[key]
+            change = task_call(tk.add, "project", tasks_root(root), fields, today_iso(), body.get("column") or "inbox",
+                               notes[:MAX_PROMPT], commit=False)
+            slug, from_column = change.slug, change.column
+    runner.refresh(root)
+    key = item_key(root, slug)
+    with _queue_lock:
+        queue = load_queue(app.home)
+        item = find_item(queue, key)
+        if item is not None and item.get("state") in OPEN_STATES:
+            raise DataError(409, f"{slug} is the agent's already ({item.get('state')})", "queued")
+        if item is not None:
+            queue["items"].remove(item)
+        item = {"key": key, "root": str(root), "slug": slug, "title": title, "mode": block["mode"], "run": 1,
+                "state": "queued", "from_column": from_column, "branch": f"agent/{slug}", "created": utc_iso(),
+                "updated": utc_iso()}
+        if block["mode"] == "session":
+            item.update(state="sent", request=bridge(app, ctx, f"/neuroflow:tasks --agent {slug}"))
+        queue["items"].append(item)
+        save_queue(app.home, queue)
+    runner.pump()
+    app.hub.publish({"type": "job", "job": None, "state": "queued", "agent": slug, "agent_state": item["state"]})
+    return {"slug": slug, "state": item["state"], "mode": block["mode"], "request": item.get("request"),
+            "sync": "local", "needs_push": False}
+
+
+def agent_item(app, ctx, body) -> tuple[Path, dict]:
+    root = project_root(ctx)
+    slug = checked_slug(body.get("slug"))
+    item = find_item(load_queue(app.home), item_key(root, slug))
+    if item is None:
+        raise DataError(404, f"{slug} is not in the agent's queue here")
+    return root, item
+
+
+def unassign(root: Path, slug: str, to: str) -> None:
+    tk = script("tasks")
+    try:
+        _, text = read_task(root, slug)
+    except DataError:
+        return
+    if tk.frontmatter(text).get("owner") == tk.AGENT:
+        task_call(tk.edit, "project", tasks_root(root), slug, {"owner": None}, today_iso(), None, commit=False)
+    move_task(root, slug, to)
+
+
+def merge_branch(root: Path, branch: str, target: str, message: str) -> str:
+    """Merge `branch` into the checked-out branch without touching the person's other changes: the merge commit is
+    built from trees (git merge-tree), then the working tree and index move from HEAD to it with a two-way read-tree,
+    which keeps every staged or unstaged change to a file the merge does not touch (the board's own moves are staged
+    in the project). Anything in the way, or a conflict, changes nothing."""
+    def refuse(why: str) -> DataError:
+        return DataError(409, f"the merge into {target} did not go through, so nothing changed: {why} — merge it by hand "
+                              f"with git merge {branch}", "merge")
+
+    old = git(root, "rev-parse", "HEAD").stdout.strip()
+    tree = git(root, "merge-tree", "--write-tree", "HEAD", branch)
+    if tree.returncode == 1:
+        raise refuse("the branch conflicts with your branch")
+    if tree.returncode != 0:  # a git older than 2.38: the plain merge, which needs a clean index
+        merged = git(root, "-c", "commit.gpgsign=false", "merge", "--no-ff", "--no-edit", "-m", message, branch)
+        if merged.returncode != 0:
+            git(root, "merge", "--abort")
+            raise refuse((merged.stdout + merged.stderr).strip()[-200:])
+        return git(root, "rev-parse", "HEAD").stdout.strip()
+    made = git(root, "-c", "commit.gpgsign=false", "commit-tree", tree.stdout.split()[0], "-p", old, "-p", branch, "-m", message)
+    if made.returncode != 0:
+        raise refuse(made.stderr.strip()[-200:] or "git could not write the merge commit")
+    commit = made.stdout.strip()
+    moved = git(root, "read-tree", "-m", "-u", old, commit)
+    if moved.returncode != 0:
+        raise refuse("you changed a file the agent changed too: commit or undo that change first "
+                     f"({moved.stderr.strip()[-160:]})")
+    git(root, "update-ref", "-m", f"agent: merge {branch}", "HEAD", commit, old)
+    return commit
+
+
+def accept(app, ctx, query, body) -> dict:
+    private(ctx)
+    root, item = agent_item(app, ctx, body)
+    if item.get("state") != "review":
+        raise DataError(409, f"{item['slug']} is not waiting for review", "state")
+    runner = agents(app)
+    branch = f"agent/{item['slug']}"
+    with runner.locked(root):
+        if git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}").returncode != 0:
+            raise DataError(409, f"the branch {branch} is gone", "no-branch")
+        target = git(root, "symbolic-ref", "--short", "HEAD").stdout.strip()
+        if not target:
+            raise DataError(409, "your checkout is on no branch: check one out, then accept", "detached")
+        merge_branch(root, branch, target, f"agent: merge {branch} ({item.get('title') or item['slug']})")
+        remove_worktree(app.home, root, item["slug"], "-d")
+        move_task(root, item["slug"], "done")
+    update_item(app.home, item["key"], state="accepted", merged_into=target)
+    runner.refresh(root)
+    return {"slug": item["slug"], "state": "accepted", "merged_into": target, "sync": "local", "needs_push": False}
+
+
+def changes(app, ctx, query, body) -> dict:
+    private(ctx)
+    root, item = agent_item(app, ctx, body)
+    if item.get("state") != "review":
+        raise DataError(409, f"{item['slug']} is not waiting for review", "state")
+    comments = one_line(body.get("comments"), "comments", MAX_COMMENTS)
+    runner = agents(app)
+    with runner.locked(root):
+        append_notes(root, item["slug"], f"## Changes asked — {today_iso()}\n\n{comments}")
+    run = int(item.get("run") or 1) + 1
+    if item.get("mode") == "session":
+        update_item(app.home, item["key"], state="sent", run=run, comments=comments,
+                    request=bridge(app, ctx, f"/neuroflow:tasks --agent {item['slug']}"))
+    else:
+        update_item(app.home, item["key"], state="queued", run=run, comments=comments)
+    runner.refresh(root)
+    runner.pump()
+    return {"slug": item["slug"], "state": "queued" if item.get("mode") != "session" else "sent", "run": run}
+
+
+def reject(app, ctx, query, body) -> dict:
+    private(ctx)
+    root, item = agent_item(app, ctx, body)
+    if item.get("state") not in ("review", "waiting"):
+        raise DataError(409, f"{item['slug']} is not waiting for review", "state")
+    runner = agents(app)
+    with runner.locked(root):
+        remove_worktree(app.home, root, item["slug"], "-D")
+        unassign(root, item["slug"], item.get("from_column") or "ready")
+    update_item(app.home, item["key"], state="rejected")
+    runner.refresh(root)
+    return {"slug": item["slug"], "state": "rejected"}
+
+
+def cancel(app, ctx, query, body) -> dict:
+    private(ctx)
+    root, item = agent_item(app, ctx, body)
+    if item.get("state") not in ("queued", "running", "waiting", "sent"):
+        raise DataError(409, f"{item['slug']} is not waiting or running", "state")
+    runner = agents(app)
+    update_item(app.home, item["key"], state="cancelled")
+    job = app.jobs.get(item.get("job") or "")
+    running = job is not None and not job.done and item.get("state") == "running"
+    if running:
+        job.stop.set()  # the run's thread removes its worktree when it ends
+    with runner.locked(root):
+        if not running:
+            remove_worktree(app.home, root, item["slug"], "-D")
+        unassign(root, item["slug"], item.get("from_column") or "ready")
+    runner.refresh(root)
+    return {"slug": item["slug"], "state": "cancelled"}
+
+
+def retry(app, ctx, query, body) -> dict:
+    private(ctx)
+    root, item = agent_item(app, ctx, body)
+    runner = agents(app)  # a run a stopped server left behind shows as waiting from here on
+    item = find_item(load_queue(app.home), item["key"]) or item
+    if item.get("state") not in ("waiting", "queued"):
+        raise DataError(409, f"{item['slug']} is not waiting", "state")
+    update_item(app.home, item["key"], state="queued", until=None, reason=None)
+    runner.pump()
+    return {"slug": item["slug"], "state": "queued"}
+
+
+def settings(app, ctx, query, body) -> dict:
+    private(ctx)
+    parallel = body.get("parallel")
+    if isinstance(parallel, bool) or not isinstance(parallel, int) or not 1 <= parallel <= MAX_PARALLEL:
+        raise DataError(400, f"parallel is 1-{MAX_PARALLEL}")
+    with _queue_lock:
+        queue = load_queue(app.home)
+        queue["parallel"] = parallel
+        save_queue(app.home, queue)
+    agents(app).pump()
+    return {"parallel": parallel}
+
+
+def get_diff(app, ctx, query, body) -> dict:
+    private(ctx)
+    root, item = agent_item(app, ctx, {"slug": (query.get("slug") or [""])[0]})
+    base, branch = str(item.get("base") or ""), f"agent/{item['slug']}"
+    if not base or git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}").returncode != 0:
+        return {"slug": item["slug"], "branch": branch, "files": [], "patch": "", "truncated": False}
+    patch = git(root, "diff", base, branch).stdout
+    return {"slug": item["slug"], "branch": branch, "base": base[:12], "files": diff_files(root, base, branch),
+            "patch": patch[:PATCH_MAX], "truncated": len(patch) > PATCH_MAX}
+
+
+def get_log(app, ctx, query, body) -> dict:
+    private(ctx)
+    root, item = agent_item(app, ctx, {"slug": (query.get("slug") or [""])[0]})
+    job = app.jobs.get(item.get("job") or "")
+    rows = list(job.lines) if job is not None else read_jsonl(ai_dir(app.home) / "logs" / f"{root_id(root)}-{item['slug']}.jsonl")
+    return {"slug": item["slug"], "job": item.get("job"), "running": job is not None and not job.done, "lines": rows[-500:]}
+
+
+ROUTES = {
+    ("GET", "/api/ai/threads"): get_threads,
+    ("GET", "/api/ai/thread"): get_thread,
+    ("POST", "/api/ai/session"): post_session,
+    ("POST", "/api/ai/fix"): post_fix,
+    ("POST", "/api/ai/triage"): post_triage,
+    ("GET", "/api/ai/triage"): get_triage,
+    ("POST", "/api/ai/health-draft"): post_health_draft,
+    ("GET", "/api/ai/agent"): get_agent,
+    ("POST", "/api/ai/agent/assign"): assign,
+    ("POST", "/api/ai/agent/accept"): accept,
+    ("POST", "/api/ai/agent/changes"): changes,
+    ("POST", "/api/ai/agent/reject"): reject,
+    ("POST", "/api/ai/agent/cancel"): cancel,
+    ("POST", "/api/ai/agent/retry"): retry,
+    ("POST", "/api/ai/agent/settings"): settings,
+    ("GET", "/api/ai/agent/diff"): get_diff,
+    ("GET", "/api/ai/agent/log"): get_log,
+}
+
+
+# ── the command line: the live session's side ───────────────────────────────────────────────────
+
+class Finding(Exception):
+    """Exit 1: nothing changed."""
+
+
+def cli_root(args, home: Path) -> Path:
+    root = app_data.find_project(Path(args.root or "."), home)
+    if root is None:
+        raise Finding("no .neuroflow/ here or above: run it in the project")
+    return root
+
+
+def cmd_agent_start(args, home: Path) -> dict:
+    tk = script("tasks")
+    root = cli_root(args, home)
+    slug = checked_slug(args.slug)
+    _, text = read_task(root, slug)
+    if tk.frontmatter(text).get("owner") != tk.AGENT:
+        raise Finding(f"{slug} is not assigned to the agent (owner: agent)")
+    block = task_call(tk.agent_block, tk.agent_of(text))
+    ok, why = gate(root, block["data"])
+    if not ok:
+        raise Finding(why)
+    key = item_key(root, slug)
+    item = find_item(load_queue(home), key) or {}
+    if item.get("state") == "running" and item.get("mode") == "background":
+        raise Finding(f"{slug} is running in the background already")
+    path, _ = read_task(root, slug)
+    from_column = item.get("from_column") or path.parent.name
+    wt, branch, base = ensure_worktree(home, root, slug)
+    move_task(root, slug, "active")
+    run = int(item.get("run") or 1)
+    with _queue_lock:
+        queue = load_queue(home)
+        found = find_item(queue, key)
+        if found is None:
+            found = {"key": key, "root": str(root), "slug": slug, "created": utc_iso(), "run": 1}
+            queue["items"].append(found)
+        found.update(title=tk.frontmatter(text).get("title") or slug, mode="session", state="running", run=run,
+                     from_column=from_column, branch=branch, updated=utc_iso())
+        if base:
+            found["base"] = base
+        save_queue(home, queue)
+    prompt = agent_prompt(root, wt, slug, text, block, run, item.get("comments"), item.get("summary"))
+    return {"slug": slug, "worktree": str(wt), "branch": branch, "base": (base or item.get("base") or "")[:12],
+            "run": run, "prompt": prompt, "tools": block["tools"], "limits": block["limits"], "data": block["data"],
+            "line": f"agent: {slug} runs here on {branch}, in {wt}"}
+
+
+def cmd_agent_done(args, home: Path) -> dict:
+    root = cli_root(args, home)
+    slug = checked_slug(args.slug)
+    key = item_key(root, slug)
+    item = find_item(load_queue(home), key)
+    if item is None or item.get("state") != "running":
+        raise Finding(f"{slug} is not running in this session: start it with agent-start")
+    wt = worktree_dir(home, root, slug)
+    if not (wt / ".git").exists():
+        raise Finding(f"the worktree of {slug} is gone: start it again with agent-start")
+    summary = (args.summary or "").strip()[:6000]
+    questions = [q.strip()[:500] for q in args.question or [] if q.strip()][:20]
+    run = int(item.get("run") or 1)
+    sha = commit_worktree(wt, f"agent: {item.get('title') or slug} ({slug}, run {run})")
+    files = diff_files(root, str(item.get("base") or ""), f"agent/{slug}")
+    section = [f"## Agent run {run} — {today_iso()}", "", summary or "(no summary)"]
+    if questions:
+        section += ["", "Open questions:", *[f"- {q}" for q in questions]]
+    move_task(root, slug, "review")
+    append_notes(root, slug, "\n".join(section))
+    update_item(home, key, state="review", summary=summary, questions=questions, files=files, status="done", commit=sha)
+    return {"slug": slug, "state": "review", "commit": sha, "files": files,
+            "line": f"agent: {slug} is ready for review — {len(files)} file(s) changed on agent/{slug}"}
+
+
+def cmd_reply(args, home: Path) -> dict:
+    tid = args.thread
+    if not THREAD_RE.match(tid or ""):
+        raise Finding("not a thread id")
+    path = threads_dir(home) / f"{tid}.jsonl"
+    if not path.is_file():
+        raise Finding(f"no thread {tid}")
+    text = Path(args.text_file).read_text(encoding="utf-8") if args.text_file else (args.text or "")
+    if not text.strip():
+        raise Finding("the reply is empty")
+    append_jsonl(path, {"at": utc_iso(), "role": "assistant", "text": text.strip()[:MAX_PROMPT], "via": "session"})
+    flowie = home / ".neuroflow" / "flowie"
+    committed = None
+    if is_repo(flowie):
+        rel = path.relative_to(flowie).as_posix()
+        git(flowie, "add", "--", rel)
+        if git(flowie, "commit", "-q", "-m", f"app: thread {tid}", "--", rel).returncode == 0:
+            committed = git(flowie, "rev-parse", "HEAD").stdout.strip()
+    return {"thread": tid, "committed": committed, "line": f"reply kept in thread {tid}"}
+
+
+def build_parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="app_area_ai.py", description="The app's AI area: the live session's side.")
+    sub = ap.add_subparsers(dest="command", required=True)
+    for name, text in (("agent-start", "start a session-mode agent task here"),
+                       ("agent-done", "commit the agent's work and move the task to review"),
+                       ("reply", "keep the live session's answer in the app thread")):
+        p = sub.add_parser(name, help=text)
+        p.add_argument("--home", type=Path, help=argparse.SUPPRESS)
+        p.add_argument("--json", action="store_true", help="print the result as JSON")
+    for name in ("agent-start", "agent-done"):
+        sub.choices[name].add_argument("--root", help="the project folder (default: here)")
+        sub.choices[name].add_argument("--slug", required=True, help="the task's slug")
+    sub.choices["agent-done"].add_argument("--summary", required=True, help="what was done")
+    sub.choices["agent-done"].add_argument("--question", action="append", help="one open question (repeat)")
+    sub.choices["reply"].add_argument("--thread", required=True, help="the thread id (t-…)")
+    sub.choices["reply"].add_argument("--text", help="the answer")
+    sub.choices["reply"].add_argument("--text-file", help="a file holding the answer")
+    return ap
+
+
+def main(argv: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+    try:
+        args = build_parser().parse_args(argv)
+    except SystemExit as exc:
+        return 0 if exc.code == 0 else 2
+    home = (args.home or Path.home()).expanduser()
+    command = {"agent-start": cmd_agent_start, "agent-done": cmd_agent_done, "reply": cmd_reply}[args.command]
+    try:
+        result = command(args, home)
+    except (Finding, DataError) as exc:
+        message = exc.message if isinstance(exc, DataError) else str(exc)
+        if isinstance(exc, DataError) and exc.status >= 500:
+            print(f"app_area_ai: {message}", file=sys.stderr)
+            return 2
+        print(json.dumps({"finding": message}) if args.json else f"app_area_ai: {message}")
+        return 1
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"app_area_ai: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(result, indent=2, ensure_ascii=False) if args.json else result["line"])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

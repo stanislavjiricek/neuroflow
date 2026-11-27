@@ -16,7 +16,7 @@ writes:
   - ~/.neuroflow/hives/{org-repo}/app/      # lounge/, live/ — your own files only
   - .neuroflow/sessions/YYYY-MM-DD.md
 lifecycle: light
-argument-hint: "[--status | --stop | --remote | --screen]"
+argument-hint: "[--status | --stop | --remote | --screen | --ask {thread}]"
 next:
   - tasks
   - meeting
@@ -119,3 +119,24 @@ when it grows past 256 KB.
 
 When the app changed nothing for the person in this turn, write nothing. Changes made in the app are not this
 command's: they went through `tasks.py` and the sync rules of the `neuroflow:phase-app` skill.
+
+## The AI area: `/app --ask {thread}`
+
+The app keeps every question a person asks Claude as a thread in `~/.neuroflow/flowie/app/threads/{thread}.jsonl`
+(one file per thread; the shared screen never shows them). A question goes one of two ways: a background `claude -p`
+run, whose answer streams into the app, or this live session, through the bridge. The second way arrives here as
+`/neuroflow:app --ask {thread}`. A "fix this" handoff of a finding or a sync conflict arrives the same way, with
+`kind: fix`. In what follows, `<ai>` means `python <phase-app skill base dir>/scripts/app_area_ai.py`.
+
+1. Read the thread file. The question is its last line with `role: user`: its `prompt` and its `context` (the view
+   the person was on, and for a fix the files). Without the mod, record the request as taken first with
+   `app.py mark --id {request} --status taken --json` (**The bridge**); the mod already did when the person took it.
+2. Answer it here, as any question in this session: the project's rules hold. For a fix, find the cause and fix it
+   as neuroflow's rules say. Anything that leaves the machine (a push, an upload) still needs the person's yes in
+   this turn (EGRESS-CONFIRM), and participant data only as `ai_processing` allows.
+3. Keep the answer in the thread, so the app shows it too:
+   `<ai> reply --thread {thread} --text "{the answer, in a few paragraphs at most}" --json`. Exit `0`: kept (and
+   committed in the flowie). Exit `1`: no such thread; say so in one line. Exit `2`: show the error.
+
+A task assigned to Claude with `mode: session` arrives as `/neuroflow:tasks --agent {slug}` instead
+(commands/tasks.md → **The agent as an assignee**).
