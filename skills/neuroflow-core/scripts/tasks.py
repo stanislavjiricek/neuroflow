@@ -18,7 +18,13 @@ tasks through this file, so a move means the same everywhere.
     add     a new task file in a column (default inbox), its slug from the title (/tasks → Task file format), each
             field checked; committed by path at the flowie and hive levels, never pushed.
     edit    set or remove frontmatter fields (title, owner, due, phase, tags, blocked_by, project, meeting_item,
-            meeting_note) or replace the notes; `updated` is set, every other byte kept. A pointer takes notes only.
+            meeting_note, agent) or replace the notes; `updated` is set, every other byte kept. A pointer takes notes
+            only.
+
+`owner: agent` is the reserved roster handle of Claude as an assignee (commands/tasks.md → The agent as an assignee):
+such a project task carries an `agent:` block (mode session | background, allowed tools, limits in glia's limit model,
+the data the run may read), checked here. `add --owner agent` writes the default block; an owner other than `agent`
+drops it.
 
 A pointer's move is its hive task's move: `move --level flowie` on a pointer moves the hive task (a hive commit,
 pushed only after the person's yes) and then the pointer, so nothing can drift.
@@ -36,6 +42,7 @@ Usage:
     python tasks.py board --level flowie [--json]
     python tasks.py add --level hive --hive example-lab-hive --title "Re-run ICA" [--owner jana] [--due 2026-12-01]
     python tasks.py edit --level flowie --slug rerun-ica --set due=2026-12-01 --unset owner [--notes TEXT]
+    python tasks.py edit --level project --slug plot-erps --set owner=agent --set 'agent={"mode": "background"}'
 
 Exit codes: 0 = done (or nothing to do); 1 = a finding (no such task or column, a legacy file, conflict markers,
 a rebase in progress) - nothing was changed; 2 = usage or runtime error.
@@ -450,6 +457,9 @@ def board(level: str, root: Path, home: Path) -> dict:
             fm = frontmatter(text)
             card.update({"title": fm.get("title") or path.stem, "owner": fm.get("owner") or None,
                          "due": fm.get("due") or None, "project": fm.get("project") or None})
+            agent = agent_of(text)
+            if agent is not None:
+                card["agent"] = agent
         cards.append(card)
     return {"level": level, "columns": columns_of(tasks_dir), "cards": cards}
 
@@ -489,7 +499,135 @@ SLUG_MAX = 40
 HANDLE_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 WORD_RE = re.compile(r"^[A-Za-z0-9][\w.+-]{0,63}$")
 PHASE_RE = re.compile(r"^[a-z][a-z-]{1,30}$")
-EDITABLE = ("title", "owner", "due", "phase", "tags", "blocked_by", "project", "meeting_item", "meeting_note")
+EDITABLE = ("title", "owner", "due", "phase", "tags", "blocked_by", "project", "meeting_item", "meeting_note", "agent")
+
+# ── the agent as an assignee ────────────────────────────────────────────────────────────────────
+
+AGENT = "agent"  # the reserved roster handle: Claude works on the task (commands/tasks.md → The agent as an assignee)
+AGENT_MODES = ("session", "background")
+AGENT_DATA = ("none", "pseudonymised", "participant")
+AGENT_KEYS = ("mode", "tools", "limits", "data")
+AGENT_TOOLS = ["Read", "Glob", "Grep", "Edit", "Write"]
+AGENT_LIMITS = [{"metric": "turns", "max": 40, "per": "run"}, {"metric": "minutes", "max": 30, "per": "run"}]
+_glia_module = None
+
+
+def _glia():
+    """glia.py (phase-glia) is the one home of the limit model and of the allowed-tools check."""
+    global _glia_module
+    if _glia_module is None:
+        path = Path(__file__).resolve().parents[2] / "phase-glia" / "scripts" / "glia.py"
+        spec = importlib.util.spec_from_file_location("nf_glia_for_tasks", path)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+        _glia_module = module
+    return _glia_module
+
+
+def agent_block(value=None) -> dict:
+    """The checked, complete `agent:` block from a dict or its JSON text (None: the defaults). A Finding for a mode,
+    tool, limit or data value the agent may not have, and for any other key."""
+    if value is None or value == "":
+        value = {}
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError as exc:
+            raise Finding('agent must be a JSON object, e.g. {"mode": "background"}') from exc
+    if not isinstance(value, dict):
+        raise Finding("agent must be an object {mode, tools, limits, data}")
+    unknown = sorted(set(value) - set(AGENT_KEYS))
+    if unknown:
+        raise Finding(f"agent: unknown key {unknown[0]!r} ({', '.join(AGENT_KEYS)})")
+    mode = value.get("mode") or "background"
+    if mode not in AGENT_MODES:
+        raise Finding(f"agent mode {mode!r} is session or background")
+    data = value.get("data") or "none"
+    if data not in AGENT_DATA:
+        raise Finding(f"agent data {data!r} is one of {', '.join(AGENT_DATA)}")
+    tools = value.get("tools", AGENT_TOOLS)
+    if not isinstance(tools, list) or not tools or len(tools) > 30 \
+            or any(not isinstance(t, str) or not t.strip() or len(t) > 200 or "#" in t or "\n" in t for t in tools):
+        raise Finding("agent tools must be a list of 1-30 tool names (Bash only with a pattern)")
+    tools = [t.strip() for t in tools]
+    glia = _glia()
+    errors = glia.validate_tools(tools, False, "agent tools")
+    limits = value.get("limits", AGENT_LIMITS)
+    if not isinstance(limits, list) or len(limits) > 10:
+        raise Finding("agent limits must be a list of at most 10 {metric, max, per, scope, on_hit}")
+    for i, item in enumerate(limits):
+        errors += glia.validate_limit(item, f"agent limits[{i}]")
+    if errors:
+        raise Finding(errors[0].replace("glia never does", "the agent never does").replace("glia allows", "the agent allows"))
+    clean = []
+    for item in limits:
+        item = {k: item[k] for k in ("metric", "max", "per", "scope", "on_hit") if k in item}
+        if isinstance(item["max"], float) and item["max"].is_integer():
+            item["max"] = int(item["max"])
+        clean.append(item)
+    return {"mode": mode, "tools": tools, "limits": clean, "data": data}
+
+
+def agent_lines(block: dict) -> list[str]:
+    """The block as frontmatter lines: one key per line, the lists in JSON (valid YAML flow style)."""
+    return ["agent:", f"  mode: {block['mode']}", f"  tools: {json.dumps(block['tools'], ensure_ascii=False)}",
+            f"  limits: {json.dumps(block['limits'], ensure_ascii=False)}", f"  data: {block['data']}"]
+
+
+def agent_of(text: str) -> dict | None:
+    """A task's `agent:` block as written (None without one); a value that is not JSON is kept as text."""
+    lines = text.lstrip("﻿").replace("\r\n", "\n").split("\n")
+    if not lines or lines[0].strip() != "---":
+        return None
+    block: dict | None = None
+    for line in lines[1:]:
+        if line.strip() == "---":
+            break
+        if block is None:
+            if re.match(r"^agent\s*:\s*$", line):
+                block = {}
+            continue
+        if not line.startswith((" ", "\t")):
+            break
+        m = re.match(r"^\s+([a-z_]+)\s*:\s*(.*?)\s*$", line)
+        if not m:
+            continue
+        raw = m.group(2)
+        try:
+            block[m.group(1)] = json.loads(raw) if raw[:1] in ("[", "{", '"') else raw
+        except ValueError:
+            block[m.group(1)] = raw
+    return block
+
+
+def set_agent(text: str, block: dict | None) -> str:
+    """The task text with its `agent:` block replaced (None removes it), every other byte kept."""
+    text = edit_keys(text, {"agent": None})
+    if block is None:
+        return text
+    bom = "﻿" if text.startswith("﻿") else ""
+    body = text[len(bom):]
+    newline = "\r\n" if "\r\n" in body else "\n"
+    lines = body.split(newline)
+    end = next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), None)
+    if end is None:
+        raise Finding("the task file's frontmatter is not closed - fix it by hand")
+    lines[end:end] = agent_lines(block)
+    return bom + newline.join(lines)
+
+
+def agent_for(level: str, owner: str | None, given, current: dict | None) -> dict | None:
+    """The block a task ends up with: owner `agent` keeps (or gets) one, any other owner has none."""
+    if owner == AGENT:
+        if level != "project":
+            raise Finding("the agent works on project tasks only - assign it on the project's board")
+        if given is not None:
+            return agent_block(given)
+        return agent_block(current) if current else agent_block()
+    if given is not None:
+        raise Finding("an agent block goes with owner: agent")
+    return None
 
 
 def slugify(title: str) -> str:
@@ -529,6 +667,8 @@ def render_fields(fields: dict) -> dict[str, str | None]:
     for key, value in fields.items():
         if key not in EDITABLE:
             raise Finding(f"{key!r} cannot be set here ({', '.join(EDITABLE)})")
+        if key == "agent":
+            raise Finding("the agent block goes with the owner (agent_for), not through render_fields")
         if value is None or value == "" or value == []:
             if key == "title":
                 raise Finding("a task needs a title")
@@ -635,9 +775,12 @@ def add(level: str, root: Path, fields: dict, today: str, column: str | None = N
     column = (column or columns[0]).strip().lower()
     if column not in columns:
         raise Finding(f"no column {column!r} on this board ({', '.join(columns)})")
+    fields = dict(fields)
+    given = fields.pop("agent", None)
     values = render_fields(fields)
     if values.get("title") is None:
         raise Finding("a task needs a title")
+    agent = agent_for(level, values.get("owner"), given or None, None)
     taken = {p.stem for p in task_files(tasks_dir)} | {p.stem for p in tasks_dir.glob("*.md")} if tasks_dir.is_dir() else set()
     base = slugify(json.loads(values["title"]))
     slug, n = base, 2
@@ -647,6 +790,8 @@ def add(level: str, root: Path, fields: dict, today: str, column: str | None = N
     lines += [f"{key}: {values[key]}" for key in ("owner", "due", "phase", "tags", "blocked_by") if values.get(key)]
     lines += [f"created: {today}", f"updated: {today}"]
     lines += [f"{key}: {values[key]}" for key in ("project", "meeting_item", "meeting_note") if values.get(key)]
+    if agent is not None:
+        lines += agent_lines(agent)
     lines.append("---")
     text = "\n".join(lines) + "\n" + ("\n" + notes.replace("\r\n", "\n").strip("\n") + "\n" if notes.strip() else "")
     path = tasks_dir / column / f"{slug}.md"
@@ -654,8 +799,8 @@ def add(level: str, root: Path, fields: dict, today: str, column: str | None = N
     with open(path, "x", encoding="utf-8", newline="\n") as fh:
         fh.write(text)
     owner = values.get("owner")
-    result = Change(level, "add", slug, path.relative_to(root).as_posix(), column, sorted(k for k, v in values.items() if v),
-                    owner=owner)
+    result = Change(level, "add", slug, path.relative_to(root).as_posix(), column,
+                    sorted([k for k, v in values.items() if v] + (["agent"] if agent is not None else [])), owner=owner)
     commit_change(level, root, result, f"tasks: add {slug}", [path], commit)
     return result
 
@@ -674,13 +819,24 @@ def edit(level: str, root: Path, slug: str, fields: dict, today: str, notes: str
         raise Finding("the task file holds conflict markers - resolve them first")
     if level == "flowie" and pointer_of(text) is not None and fields:
         raise Finding("a pointer task has no fields of its own - edit the hive task; only its notes are yours")
+    fields = dict(fields)
+    agent_given = "agent" in fields
+    given = fields.pop("agent", None)
+    if given in ("", {}):
+        given = None
     values = render_fields(fields)
     new = edit_keys(text, values) if values else text
+    owner = frontmatter(new).get("owner") or None
+    current = agent_of(new)
+    if agent_given and given is None and owner == AGENT:
+        raise Finding("a task the agent owns keeps its agent block - set another owner to take the task back")
+    agent = agent_for(level, owner, given, current)
+    if agent != current:
+        new = set_agent(new, agent)
     if notes is not None:
         new = with_notes(new, notes)
-    owner = frontmatter(new).get("owner") or None
-    result = Change(level, "edit", slug, path.relative_to(root).as_posix(), path.parent.name, sorted(values),
-                    owner=owner)
+    result = Change(level, "edit", slug, path.relative_to(root).as_posix(), path.parent.name,
+                    sorted(list(values) + (["agent"] if agent != current else [])), owner=owner)
     if notes is not None:
         result.changed.append("notes")
     if new == text:
@@ -776,7 +932,9 @@ def build_parser() -> argparse.ArgumentParser:
     add_p.add_argument("--title", required=True)
     add_p.add_argument("--column", help="the column (default: the board's first, inbox)")
     for key in EDITABLE[1:]:
-        add_p.add_argument(f"--{key.replace('_', '-')}", dest=key, help="tags and blocked-by: comma-separated")
+        add_p.add_argument(f"--{key.replace('_', '-')}", dest=key,
+                           help='agent: a JSON object {"mode", "tools", "limits", "data"}' if key == "agent"
+                           else "tags and blocked-by: comma-separated")
     edit_p = sub.choices["edit"]
     edit_p.add_argument("--slug", required=True)
     edit_p.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help=f"one of {', '.join(EDITABLE)}")

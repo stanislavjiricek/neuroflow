@@ -248,6 +248,18 @@ class CleanProjectTests(Base):
         self.assertEqual(statuses["NF8"], "skipped")  # no pii_scan.py in the fixture plugin
         self.assertEqual(nf.exit_code(found, nf.WARN), 0)
 
+    def test_a_task_owned_by_the_agent_is_clean(self):
+        """owner: agent and its block (commands/tasks.md → The agent as an assignee) raise nothing."""
+        write(self.project, {".neuroflow/tasks/active/plot-erps.md":
+                             '---\ntitle: "Plot ERPs"\nstatus: active\nowner: agent\ncreated: 2026-10-01\nupdated: 2026-10-02\n'
+                             'agent:\n  mode: session\n  tools: ["Read", "Bash(python scripts/qc/*)"]\n'
+                             '  limits: [{"metric": "usd", "max": 2, "per": "run"}]\n  data: none\n---\n\nPlot them.\n'})
+        found, _ = nf.run_checks(self.ctx())
+        self.assertEqual([f for f in found if f.severity != nf.INFO], [])
+        fm, _, error = nf.split_frontmatter((self.project / ".neuroflow/tasks/active/plot-erps.md").read_text(encoding="utf-8"))
+        self.assertIsNone(error)
+        self.assertEqual((fm["owner"], fm["agent"]["mode"], fm["agent"]["data"]), ("agent", "session", "none"))
+
 
 class NF1Tests(Base):
     def test_unlisted_and_missing_entries(self):
