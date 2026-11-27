@@ -81,11 +81,22 @@ describe('requests.jsonl', () => {
     expect(requestText(must(offered.request), 2)).toBe('app asks: /neuroflow:tasks --level hive (+2)')
   })
 
-  test('the mod appends the new status line and keeps every line before it', async () => {
+  test('the mod records the new status through app.py mark, which appends under the server\'s lock', async () => {
     const before = `${pending('r-1', '/neuroflow:tasks', ROOT)}\n`
-    const io = memIo({ [REQUESTS]: before }, { home: HOME, now: NOW })
+    const io = memIo({ [REQUESTS]: before }, { home: HOME, now: NOW, run: argv => {
+      // app.py mark, as the real script does: one line appended; exit 1 for a request no longer in the file.
+      const id = must(argv[argv.indexOf('--id') + 1])
+      const status = must(argv[argv.indexOf('--status') + 1]) as 'taken' | 'dismissed'
+      if (!(io.files[REQUESTS] ?? '').includes(`"id":"${id}"`)) return { exitCode: 1, stdout: '{"marked": false}', stderr: '' }
+      io.files[REQUESTS] = `${io.files[REQUESTS] ?? ''}${statusLine(id, status, NOW)}\n`
+      return { exitCode: 0, stdout: '{"marked": true}', stderr: '' }
+    } })
     expect(await markRequest(io, HOME, 'r-1', 'taken')).toBe('written')
+    const call = must(io.ran.find(argv => argv.includes('mark')))
+    expect(call.some(part => /phase-app[\\/]scripts[\\/]app\.py$/.test(part))).toBe(true)
+    expect(call.slice(call.indexOf('mark'))).toEqual(['mark', '--id', 'r-1', '--status', 'taken', '--by', 'mod', '--home', HOME, '--json'])
     expect(io.files[REQUESTS]).toBe(`${before}${statusLine('r-1', 'taken', NOW)}\n`)
+    expect(await markRequest(io, HOME, 'r-gone', 'dismissed')).toBe('present')
     expect(JSON.parse(statusLine('r-1', 'dismissed', NOW))).toEqual({ id: 'r-1', at: iso(NOW), status: 'dismissed', by: 'mod' })
     expect(pendingRequests(io.files[REQUESTS] ?? null, ROOT, NOW)).toEqual([])
   })
@@ -126,6 +137,13 @@ const setUp = (on: On, requests: string | null, answer: { exitCode: number; stdo
     const argv = [...(e as unknown as { argv: string[] }).argv]
     seen.scripts.push(argv)
     const isApp = argv.some(part => /phase-app[\\/]scripts[\\/]app\.py$/.test(part))
+    if (isApp && argv.includes('mark')) {
+      // app.py mark: the status line appended under the server's lock, as the real script does.
+      const id = must(argv[argv.indexOf('--id') + 1])
+      const status = must(argv[argv.indexOf('--status') + 1]) as 'taken' | 'dismissed'
+      fs.files[REQUESTS] = `${fs.files[REQUESTS] ?? ''}${statusLine(id, status, NOW)}\n`
+      return { value: { exitCode: 0, stdout: '{"marked": true}', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
     return { value: isApp ? { exitCode: answer.exitCode, stdout: answer.stdout, stderr: answer.stderr ?? '', isStdoutTruncated: false, isStderrTruncated: false } : { exitCode: 2, stdout: '', stderr: 'no such script', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('turn.start', ($, e) => ({ turnId: e.turnId }))

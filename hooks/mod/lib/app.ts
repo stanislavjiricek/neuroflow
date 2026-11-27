@@ -8,9 +8,8 @@
 //    dismisses it on the band, and never edits a line in place.
 import type { NfAppRequest } from '../../../types'
 import type { NfIo } from './io'
-import { appendLine } from './memory'
 import { join, toSlash } from './paths'
-import { parseJson } from './scripts'
+import { parseJson, runScript } from './scripts'
 import type { ScriptRun } from './scripts'
 import { folderKey } from './workbench'
 
@@ -22,7 +21,7 @@ export const BRIDGE_POLL_MS = 5_000
 /** A request older than this is not offered: the person asked for it in another moment. */
 export const REQUEST_MAX_AGE_MS = 24 * 60 * 60 * 1000
 /** How long each app.py mode may take: open waits up to 8 s for a fresh server (and stops one of another version first). */
-export const APP_TIMEOUT_MS = { open: 45_000, status: 15_000, stop: 30_000 } as const
+export const APP_TIMEOUT_MS = { open: 45_000, status: 15_000, stop: 30_000, mark: 15_000 } as const
 
 // ── /neuroflow:app in code ──────────────────────────────────────────────────────────────────────
 
@@ -156,12 +155,16 @@ export const statusLine = (id: string, status: 'taken' | 'dismissed', nowMs: num
   JSON.stringify({ id, at: new Date(nowMs).toISOString(), status, by: 'mod' })
 
 /**
- * Appends the request's new status to requests.jsonl (lib/memory appendLine: the file system API has no append, so it
- * reads, adds the line and checks it landed). Never throws; 'failed' when the line could not be written.
+ * Records the request's new status through `app.py mark`, which appends one line to requests.jsonl under the lock the
+ * server's own appends take: the file system API here has no append, and a read-and-rewrite could drop a request the
+ * app adds at the same moment. 'present' means the request is no longer in the file (compacted away). Never throws;
+ * 'failed' when the script could not run or write.
  */
 export const markRequest = async (io: NfIo, home: string, id: string, status: 'taken' | 'dismissed'): Promise<'written' | 'present' | 'failed'> => {
   try {
-    return await appendLine(io, requestsPath(home), statusLine(id, status, await io.now()))
+    const run = await runScript(io, APP_SCRIPT, ['mark', '--id', id, '--status', status, '--by', 'mod', '--home', home, '--json'],
+      { timeoutMs: APP_TIMEOUT_MS.mark })
+    return run.exitCode === 0 ? 'written' : run.exitCode === 1 ? 'present' : 'failed'
   } catch {
     return 'failed'
   }

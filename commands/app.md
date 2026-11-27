@@ -101,16 +101,19 @@ the first one *"✔ app open as a shared screen (port {port}): {url}"*.
 A command the person sends from the app to the live session (`POST /api/bridge`) is appended to
 `~/.neuroflow/app/requests.jsonl` as `{id, at, command, context, project, status: "pending"}`. The file is
 append-only, and a request's state is its **last line**: a later `{id, at, status: "taken" | "dismissed", by}` line
-settles it. Nothing edits a line in place.
+settles it. Nothing edits a line in place: every line goes in through one lock, the server's own appends and
+`python <phase-app skill base dir>/scripts/app.py mark --id {id} --status taken|dismissed --json` for everyone else
+(exit 0 written; 1 the request is no longer in the file; 2 an error). Handled requests older than a week leave the file
+when it grows past 256 KB.
 
 - **With the mod**, the band offers the newest pending request for this project (its `project` is this project's
   folder, or none) asked within the last day: `◌ app asks: {command}`, with `(+N)` when more wait. It looks as the
   session starts, when a turn ends, and every 5 seconds while no turn runs. **Enter** (after `^X Tab`, which gives the
-  band the keys) puts the command in the prompt for the person to send — it never runs it — and appends the request's
-  `taken` line; **x** appends `dismissed`. Either way no other session offers it again.
+  band the keys) puts the command in the prompt for the person to send — it never runs it — and records the request
+  `taken` through `app.py mark`; **x** records `dismissed`. Either way no other session offers it again.
 - **Without the mod**, nothing reads the file on its own. When the person says the app asked for something, read the
-  file's pending requests for this project and offer them; once one is run or turned down, append its `taken` or
-  `dismissed` line as above.
+  file's pending requests for this project and offer them; once one is run or turned down, record it with
+  `app.py mark` as above.
 
 ## At end
 

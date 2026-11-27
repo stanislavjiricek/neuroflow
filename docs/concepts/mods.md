@@ -174,8 +174,8 @@ for this project, or for none, from the last day. It shows on a band hidden for 
 just asked for it. The mod looks as a session starts, when a turn ends and every 5 seconds while no turn runs (it reads
 the file only when its size or time changed), so a request appears without you typing. Enter on `Enter: run` (after
 ^X Tab; the ring starts there) puts the command in the prompt for you to send — it never runs it — and `x` dismisses
-it. Either appends the request's `taken` or `dismissed` line to the file, its new last line and the state every
-session reads; the mod never edits a line in place.
+it. Either records the request's `taken` or `dismissed` line through `app.py mark`, which appends it under the lock
+the app's own writes take: its new last line and the state every session reads. Nothing edits a line in place.
 
 When you open the boards (`/neuroflow:tasks`, the dashboard's tasks tab) or press `r` there, the mod refreshes the cache of the project's other repositories' boards in `~/.neuroflow/boards/` in the background — a shallow, sparse fetch of their `.neuroflow/tasks/` only, with git hooks off and no password prompt; nothing leaves — at most once a minute, and ten minutes after a fetch that failed. Those boards are read-only in the pane.
 

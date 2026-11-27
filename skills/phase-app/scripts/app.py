@@ -7,6 +7,8 @@
     serve    run the server in the foreground (what `open` starts in the background).
     stop     stop the running server.
     status   whether a server runs, its port, process and version, and how many windows are open.
+    mark     record that a request the app sent to the live session was taken or dismissed: one line appended to
+             requests.jsonl under its lock (the neuroflow mod and the prose use this; nothing rewrites a line).
 
 The server listens on 127.0.0.1 only and stops on its own 2 hours after the last window closed. Its files are
 machine-local (~/.neuroflow/app/: token, state.json, contexts.json, cache/, requests.jsonl, server.log).
@@ -16,9 +18,10 @@ Usage:
     python app.py serve [--root DIR] [--screen] [--port N] [--idle-hours H] [--no-sync]
     python app.py stop [--json]
     python app.py status [--json]
+    python app.py mark --id r-… --status taken|dismissed [--by mod] [--json]
 
 Exit codes: open/serve/stop 0 done, 1 (stop) nothing was running, 2 usage or runtime error;
-status 0 a server runs, 1 none runs, 2 error.
+status 0 a server runs, 1 none runs, 2 error; mark 0 written, 1 no such request (already compacted away), 2 error.
 Standard library only; Python 3.10+.
 """
 
@@ -244,12 +247,22 @@ def cmd_serve(args, home: Path) -> int:
                           idle_seconds=args.idle_hours * 3600, sync=not args.no_sync)
 
 
+def cmd_mark(args, home: Path) -> int:
+    if not any(row["id"] == args.id for row in app_server.read_requests(home)):
+        emit(args, {"marked": False, "id": args.id}, f"no request {args.id}")
+        return 1
+    row = {"id": args.id, "at": app_server.utc_iso(), "status": args.status, "by": args.by}
+    app_server.append_request(home, row)
+    emit(args, {"marked": True, **row}, f"{args.id}: {args.status}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="app.py", description="the neuroflow app: a local cockpit beside Claude Code")
     sub = ap.add_subparsers(dest="command", required=True)
     for name, text in (("open", "open the app for this folder (starts the server when needed)"),
                        ("serve", "run the server in the foreground"), ("stop", "stop the running server"),
-                       ("status", "whether a server runs")):
+                       ("status", "whether a server runs"), ("mark", "mark a request to the live session taken or dismissed")):
         p = sub.add_parser(name, help=text)
         p.add_argument("--home", help=argparse.SUPPRESS)  # stands in for the home folder (tests)
         p.add_argument("--json", action="store_true", help="print the result as JSON")
@@ -260,6 +273,10 @@ def build_parser() -> argparse.ArgumentParser:
     sub.choices["open"].add_argument("--no-browser", action="store_true", help="print the link, open no browser")
     sub.choices["serve"].add_argument("--idle-hours", type=float, default=2.0, help="stop this long after the last window closed")
     sub.choices["serve"].add_argument("--no-sync", action="store_true", help="no git sync (tests)")
+    mark = sub.choices["mark"]
+    mark.add_argument("--id", required=True, help="the request's id (r-…)")
+    mark.add_argument("--status", required=True, choices=("taken", "dismissed"))
+    mark.add_argument("--by", default="prose", choices=("mod", "prose"), help="who took or dismissed it")
     return ap
 
 
@@ -275,7 +292,8 @@ def main(argv: list[str] | None = None) -> int:
         print("app: no home folder", file=sys.stderr)
         return 2
     try:
-        return {"open": cmd_open, "status": cmd_status, "stop": cmd_stop, "serve": cmd_serve}[args.command](args, home)
+        return {"open": cmd_open, "status": cmd_status, "stop": cmd_stop, "serve": cmd_serve,
+                "mark": cmd_mark}[args.command](args, home)
     except OSError as exc:
         print(f"app: {exc}", file=sys.stderr)
         return 2

@@ -72,6 +72,107 @@ def app_dir(home: Path) -> Path:
     return home / ".neuroflow" / "app"
 
 
+# ── the bridge file: ~/.neuroflow/app/requests.jsonl ──────────────────────────────────────────────
+# Append-only, a request's state is its last line. Every writer (the server's /api/bridge, `app.py mark` for the
+# mod and the prose) appends under one lock file, so no line is ever lost to a concurrent rewrite; the occasional
+# compaction rewrites under the same lock.
+
+REQUESTS_KEEP_DAYS = 7  # handled requests older than this leave the file at the next compaction
+REQUESTS_COMPACT_BYTES = 256 * 1024  # compaction runs when the file grows past this
+LOCK_STALE_SECONDS = 10.0
+
+
+class requests_lock:
+    """An exclusive lock file beside requests.jsonl (O_CREAT | O_EXCL works the same on every platform)."""
+
+    def __init__(self, home: Path, timeout: float = 3.0) -> None:
+        self.path = app_dir(home) / "requests.lock"
+        self.timeout = timeout
+        self.fd: int | None = None
+
+    def __enter__(self) -> "requests_lock":
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        deadline = time.monotonic() + self.timeout
+        while True:
+            try:
+                self.fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                return self
+            except FileExistsError:
+                try:
+                    if time.time() - self.path.stat().st_mtime > LOCK_STALE_SECONDS:
+                        self.path.unlink()  # a writer that died holding it
+                        continue
+                except OSError:
+                    continue
+                if time.monotonic() > deadline:
+                    raise OSError(f"{self.path} is held by another writer")
+                time.sleep(0.02)
+
+    def __exit__(self, *exc) -> None:
+        if self.fd is not None:
+            os.close(self.fd)
+            try:
+                self.path.unlink()
+            except OSError:
+                pass
+
+
+def read_requests(home: Path) -> list[dict]:
+    """Every JSON object line of requests.jsonl, in order; anything else is skipped."""
+    try:
+        text = (app_dir(home) / "requests.jsonl").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    rows = []
+    for line in text.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and isinstance(row.get("id"), str):
+            rows.append(row)
+    return rows
+
+
+def compact_requests(home: Path, now: float | None = None) -> int:
+    """Drops the lines of requests handled (last line not pending) more than REQUESTS_KEEP_DAYS ago; call it
+    holding requests_lock. Returns how many lines it dropped."""
+    rows = read_requests(home)
+    cutoff = (now if now is not None else time.time()) - REQUESTS_KEEP_DAYS * 86400
+    last: dict[str, dict] = {}
+    for row in rows:
+        last[row["id"]] = row
+
+    def stamp(row: dict) -> float:
+        try:
+            return datetime.fromisoformat(str(row.get("at", "")).replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            return 0.0
+
+    gone = {rid for rid, row in last.items() if row.get("status") != "pending" and stamp(row) < cutoff}
+    keep = [row for row in rows if row["id"] not in gone]
+    if len(keep) == len(rows):
+        return 0
+    path = app_dir(home) / "requests.jsonl"
+    tmp = path.with_suffix(".jsonl.tmp")
+    tmp.write_bytes("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in keep).encode("utf-8"))
+    os.replace(tmp, path)
+    return len(rows) - len(keep)
+
+
+def append_request(home: Path, row: dict) -> None:
+    """Appends one line to requests.jsonl under the lock, compacting first when the file has grown large."""
+    path = app_dir(home) / "requests.jsonl"
+    with requests_lock(home):
+        try:
+            if path.stat().st_size > REQUESTS_COMPACT_BYTES:
+                compact_requests(home)
+        except OSError:
+            pass
+        with open(path, "ab") as fh:
+            fh.write((json.dumps(row, ensure_ascii=False) + "\n").encode("utf-8"))
+
+
 def read_token(home: Path, create: bool = True) -> str | None:
     """The app's token (~/.neuroflow/app/token, mode 0600 where the system has modes); made on first use."""
     path = app_dir(home) / "token"
@@ -988,10 +1089,7 @@ class Handler(BaseHTTPRequestHandler):
         rid = "r-" + secrets.token_hex(6)
         row = {"id": rid, "at": utc_iso(), "command": command, "context": ctx.id,
                "project": str(ctx.root) if ctx.root else None, "status": "pending"}
-        path = app_dir(self.app.home) / "requests.jsonl"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with open(path, "ab") as fh:
-            fh.write((json.dumps(row, ensure_ascii=False) + "\n").encode("utf-8"))
+        append_request(self.app.home, row)
         return {"id": rid, "queued": True}
 
     # ── server-sent events ──

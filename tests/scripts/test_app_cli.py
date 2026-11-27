@@ -143,3 +143,77 @@ class IdleTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BridgeFileTest(unittest.TestCase):
+    """requests.jsonl: every writer appends under one lock; `app.py mark` records a take or a dismissal."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.home = Path(self._tmp.name)
+        self.server = fx.load("app_server")
+        self.path = self.server.app_dir(self.home) / "requests.jsonl"
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def run_app(self, *args: str) -> tuple[int, dict]:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = app.main([*args, "--home", str(self.home), "--json"])
+        return code, json.loads(out.getvalue())
+
+    def lines(self) -> list[dict]:
+        return [json.loads(line) for line in self.path.read_text(encoding="utf-8").splitlines()]
+
+    def test_mark_appends_the_status_line(self) -> None:
+        self.server.append_request(self.home, {"id": "r-1", "at": self.server.utc_iso(), "command": "/neuroflow:tasks",
+                                               "context": "c", "project": None, "status": "pending"})
+        code, result = self.run_app("mark", "--id", "r-1", "--status", "taken", "--by", "mod")
+        self.assertEqual((code, result["marked"]), (0, True))
+        rows = self.lines()
+        self.assertEqual([(r["id"], r["status"]) for r in rows], [("r-1", "pending"), ("r-1", "taken")])
+        self.assertEqual(rows[-1]["by"], "mod")
+        self.assertFalse((self.server.app_dir(self.home) / "requests.lock").exists(), "the lock is released")
+
+    def test_mark_of_an_unknown_request(self) -> None:
+        code, result = self.run_app("mark", "--id", "r-nope", "--status", "dismissed")
+        self.assertEqual((code, result["marked"]), (1, False))
+
+    def test_concurrent_writers_lose_no_line(self) -> None:
+        import threading
+        def write(n: int) -> None:
+            for i in range(25):
+                self.server.append_request(self.home, {"id": f"r-{n}-{i}", "at": self.server.utc_iso(), "status": "pending"})
+        threads = [threading.Thread(target=write, args=(n,)) for n in range(6)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(len(self.lines()), 150)
+
+    def test_compaction_drops_only_old_handled_requests(self) -> None:
+        old = "2020-01-01T00:00:00Z"
+        rows = [
+            {"id": "r-old", "at": old, "status": "pending"}, {"id": "r-old", "at": old, "status": "taken"},
+            {"id": "r-waiting", "at": old, "status": "pending"},
+            {"id": "r-new", "at": self.server.utc_iso(), "status": "pending"},
+            {"id": "r-new", "at": self.server.utc_iso(), "status": "dismissed"},
+        ]
+        self.path.parent.mkdir(parents=True)
+        self.path.write_text("".join(json.dumps(r) + "\n" for r in rows) + "not json\n", encoding="utf-8")
+        with self.server.requests_lock(self.home):
+            dropped = self.server.compact_requests(self.home)
+        self.assertEqual(dropped, 2)
+        self.assertEqual([(r["id"], r["status"]) for r in self.lines()],
+                         [("r-waiting", "pending"), ("r-new", "pending"), ("r-new", "dismissed")])
+
+    def test_a_stale_lock_is_taken_over(self) -> None:
+        lock = self.server.app_dir(self.home) / "requests.lock"
+        lock.parent.mkdir(parents=True)
+        lock.write_text("", encoding="utf-8")
+        past = time.time() - 60
+        import os
+        os.utime(lock, (past, past))
+        self.server.append_request(self.home, {"id": "r-1", "at": self.server.utc_iso(), "status": "pending"})
+        self.assertEqual(len(self.lines()), 1)
