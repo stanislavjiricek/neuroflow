@@ -548,6 +548,45 @@ class FlowieHiveTest(unittest.TestCase):
         self.assertEqual((code, result["levels"][0]["changes"]), (0, []), "a second run finds nothing to do")
 
     @unittest.skipUnless(shutil.which("git"), "needs git")
+    def test_a_project_that_names_a_repository_becomes_the_card_id(self) -> None:
+        # #266: an older /meeting --close wrote the repository's name into project:.
+        self.write(self.flowie / "projects" / "projects.json", json.dumps([
+            {"id": "example_card", "repos": ["https://github.com/org/repo-a", "git@github.com:org/repo-b.git"]},
+            {"id": "other", "repos": ["https://gitlab.example.org/lab/shared"]},
+            {"id": "second", "repos": ["https://github.com/someone/shared"]},
+        ]))
+        tasks = self.flowie / "tasks"
+        named = "---\ntitle: Something\nstatus: inbox\ncreated: 2026-10-22\nupdated: 2026-10-22\nproject: repo-a\n---\n\nNotes.\n"
+        self.write(tasks / "inbox" / "something.md", named)
+        self.write(tasks / "inbox" / "by-owner.md", named.replace("repo-a", '"org/repo-b"').replace("Something", "By owner"))
+        good = named.replace("repo-a", "example_card").replace("Something", "Good")
+        self.write(tasks / "inbox" / "good.md", good)
+        unknown = named.replace("repo-a", "Oddball EEG").replace("Something", "Unknown")
+        self.write(tasks / "inbox" / "unknown.md", unknown)
+        two = named.replace("repo-a", "shared").replace("Something", "Two")
+        self.write(tasks / "inbox" / "two.md", two)
+        self.write(self.flowie / ".gitignore", "integrations.json\n")
+        self.repo(self.flowie)
+
+        code, result = self.levels("--flowie")
+        self.assertEqual(code, 1)
+        changes = {c["path"]: c["summary"] for c in result["levels"][0]["changes"]}
+        self.assertEqual(set(changes), {"tasks/inbox/something.md", "tasks/inbox/by-owner.md"})
+        self.assertIn("project: repo-a -> example_card", changes["tasks/inbox/something.md"])
+        self.assertIn("project: org/repo-b -> example_card", changes["tasks/inbox/by-owner.md"])
+        report = {r["path"]: r["message"] for r in result["levels"][0]["report"]}
+        self.assertIn("2 project cards list (other, second)", report["tasks/inbox/two.md"])
+
+        code, result = self.levels("--flowie", "--apply")
+        self.assertEqual(code, 1, "the ambiguous task stays a finding")
+        self.assertEqual(self.read(tasks / "inbox" / "something.md"),
+                         named.replace("project: repo-a", "project: example_card").replace("updated: 2026-10-22", f"updated: {self.today}"))
+        self.assertIn("project: example_card\n", self.read(tasks / "inbox" / "by-owner.md"))
+        self.assertEqual(self.read(tasks / "inbox" / "good.md"), good, "a card id is left alone")
+        self.assertEqual(self.read(tasks / "inbox" / "unknown.md"), unknown, "a name no card lists is left to projects.py check")
+        self.assertEqual(self.read(tasks / "inbox" / "two.md"), two, "a repository two cards list is never guessed")
+
+    @unittest.skipUnless(shutil.which("git"), "needs git")
     def test_a_tracked_integrations_file_is_reported_not_untracked(self) -> None:
         self.write(self.flowie / "profile.md", "# Research Profile\n")
         self.write(self.flowie / "integrations.json", '{"custom_llm": {"model": "m"}}\n')

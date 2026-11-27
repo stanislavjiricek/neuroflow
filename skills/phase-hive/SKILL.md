@@ -239,7 +239,7 @@ View and append to lab-wide cross-project ideas.
 4. Also triggered from wiki ingest when synthesis spans multiple projects
 
 ### `--tasks`
-`/hive --tasks [sub-flags]` is `/tasks --level hive [sub-flags]`: the team board at `~/.neuroflow/hives/{org-repo}/tasks/`, with the one task format, board rules and modes defined in `/tasks` (`owner:` is a roster handle; `project:` names the lab project). Pull first; push after writes as in Pushing to the hive.
+`/hive --tasks [sub-flags]` is `/tasks --level hive [sub-flags]`: the team board at `~/.neuroflow/hives/{org-repo}/tasks/`, with the one task format, board rules and modes defined in `/tasks` (`owner:` is a roster handle; `project:` is the lab project's card `id`, never a repository name). Pull first; push after writes as in Pushing to the hive.
 
 ### `--errata`
 Known problems in shared datasets (`errata/{dataset-id}.md`, format above).

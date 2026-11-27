@@ -289,7 +289,12 @@ Finalize the meeting and convert its open action items into tasks in the `/tasks
    ```bash
    python <skill base dir>/scripts/meeting_close.py <meeting file> [--hive-root ~/.neuroflow/hives/{org-repo}]
    ```
-   `--hive-root` is needed only for `[hive/…]` items in a project or flowie meeting. Exit 0: show the plan to the person. Exit 1: show the errors (unknown level or column, bad date, level not set up), fix the note with the person, and run the dry run again. Exit 2: usage or runtime error — report it and stop.
+   `--hive-root` is needed only for `[hive/…]` items in a project or flowie meeting. Exit 0: show the plan to the person. Exit 1: show the errors (unknown level or column, bad date, level not set up, a hive item without a project card), fix the note with the person, and run the dry run again. Exit 2: usage or runtime error — report it and stop.
+
+   **The project flowie and hive tasks name** is the project card's `id` (`neuroflow:neuroflow-core` → **Project registry**), never a repository or folder name. The script resolves it as `/tasks` resolves This project, and the plan's first line says what it found:
+   - `Project: {id} (the card this folder belongs to)`: go on.
+   - `Project: none`: no card lists this folder. Flowie items are written without `project:`, and the plan warns. A hive item is an error, because the team would see a task with no project. Ask the person which card it is: `/hive --projects` and `/flowie --projects` list them. Run again with `--project {card id}`, or register the card first (`/flowie --projects --add` or `/hive --projects --add`).
+   - `--project {id}` that is no card: a hive item is an error; a flowie item keeps the id, and the plan warns.
 4. **Write** — only after the person confirms the plan, run the same command with `--write`. It creates `{level root}/tasks/{column}/{slug}.md` per item (with `source: {level}:meetings/{file}`), adds `{level}:{slug}` entries to `linked_tasks`, and stamps `closed: {today}`. Items already converted from this meeting are reported as `exists`.
 5. Report what was created, by level and column (the script's output is the report).
 6. Sync — the script writes files directly, so the flowie auto-sync hook does not see them:

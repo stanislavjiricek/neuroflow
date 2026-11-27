@@ -111,7 +111,7 @@ boards again, `q` closes. Any argument (`--list`, `--add`, `--move`, `--level`, 
 |---|---|
 | *(none)* | Render the board for the chosen level |
 | `--list` | Flat list for the chosen level — for narrow screens, or when the person asks for a list: grouped by column, then by `due` (soonest first, undated last) |
-| `--add "title"` | Create a task in `inbox`. Ask for owner, due date or phase only if the person's phrasing implies them; at flowie and hive levels, ask which project if it is not obvious from the current repo |
+| `--add "title"` | Create a task in `inbox`. Ask for owner, due date or phase only if the person's phrasing implies them. At flowie and hive levels, `project:` is This project's card `id`. Without a linked card, ask which project, listing the registered cards. Never write a repository or folder name |
 | `--move {slug} {column}` | Move the task to another column (see Moves) |
 | `--done {slug}` | Same as `--move {slug} done` |
 | `--archive` | Move `done` tasks whose `updated` is older than `archive_after_days` to `archive` |

@@ -20,12 +20,14 @@ Your flowie (--flowie) and team hives (--hive NAME, --hives), instead of the pro
   - task files in a legacy form (flat tasks/{id}-{slug}.md, or id / assignee / responsible /
     level keys) -> tasks/{column}/{slug}.md with the keys commands/tasks.md defines; a slug /tasks
     accepts is kept as it is, and blocked_by entries follow a task whose name changes
+  - a task's project: that names a repository (repo-a, org/repo-a) instead of a project card ->
+    the id of the one card whose repos list it (#266: an older /meeting --close wrote the name)
   - .gitignore: integrations.json (flowie) or sync.json (hive) added when it is missing
   - a hive member's own untracked sync.json -> .git/neuroflow-sync.json in that clone (machine-local,
     never staged): the hive repository can then never track or publish it
   Only reports (never edits): integrations.json or sync.json tracked by git; a task file that is
   not UTF-8, holds conflict markers or names more than one person as its owner; a blocked_by entry
-  that could now mean two tasks; a cached hive without .git/ (the copied-file cache that
+  that could now mean two tasks; a project: naming a repository that two cards list; a cached hive without .git/ (the copied-file cache that
   /hive --init replaces with a clone).
   With --apply in a git repository, tracked task files move with `git mv` (history follows
   them) and every changed path is staged; the result lists the paths to commit. It never
@@ -74,6 +76,16 @@ def _load_scaffold():
 
 
 sc = _load_scaffold()
+
+
+def _load_projects():
+    spec = importlib.util.spec_from_file_location("nf_projects_for_migrate", Path(__file__).with_name("projects.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+pj = _load_projects()
 
 KNOWN_SCHEMA = sc.SCHEMA_VERSION
 
@@ -1221,6 +1233,54 @@ def one_owner_or_report(plan: LevelPlan, path: Path, task: dict) -> bool:
     return False
 
 
+def card_names(home: Path) -> tuple[set[str], dict[str, set[str]]]:
+    """Every registered project id (cards and pointers, flowie and hives), and the cards each repository name means.
+
+    A repository is named by its last path part (`repo-a`) or by owner and repository (`org/repo-a`), lower case,
+    as an older `/meeting --close` wrote it into `project:` (#266); only names that are no project id count."""
+    levels = pj.all_levels(home)
+    ids = {pj.entry_id(entry) for level in levels for entry in level.entries}
+    names: dict[str, set[str]] = {}
+    for level in levels:
+        for entry in level.entries:
+            if pj.is_pointer(entry):
+                continue
+            for url in pj.repo_values(entry):
+                parsed = pj.parse_repo(url)
+                if parsed is None:
+                    continue
+                _, owner, repo = parsed[0].split("/")
+                for name in (repo, f"{owner}/{repo}"):
+                    names.setdefault(name, set()).add(pj.entry_id(entry))
+    lowered = {i.lower() for i in ids}
+    return ids, {name: cards for name, cards in names.items() if name not in lowered}
+
+
+def project_fix(plan: LevelPlan, path: Path, task: dict, known: tuple[set[str], dict[str, set[str]]]) -> str | None:
+    """The card id a task's `project:` should name when it names a repository instead (#266); None: leave it.
+    A repository name two cards list is reported, never guessed."""
+    value = task["values"].get("project")
+    if not isinstance(value, str) or not value.strip():
+        return None
+    ids, names = known
+    if value in ids:
+        return None
+    cards = names.get(value.strip().lower(), set())
+    if len(cards) == 1:
+        return next(iter(cards))
+    if len(cards) > 1:
+        plan.report.append({"path": plan.rel(path), "message": (
+            f"project: {value!r} is a repository that {len(cards)} project cards list ({', '.join(sorted(cards))}); "
+            "write the card id it means")})
+    return None
+
+
+def with_project(task: dict, card: str) -> dict:
+    """The task with its `project:` segment naming the card."""
+    segs = [[key, emit_key("project", card) if key == "project" else list(lines)] for key, lines in task["segs"]]
+    return {**task, "segs": segs, "values": {**task["values"], "project": card}}
+
+
 def plan_tasks(plan: LevelPlan, today: str) -> None:
     """Legacy task files -> tasks/{column}/{slug}.md with the current keys (commands/tasks.md).
 
@@ -1325,11 +1385,17 @@ def plan_tasks(plan: LevelPlan, today: str) -> None:
             plan.report.append({"path": plan.rel(path), "message": (
                 f"{retargeted(blocked_by_of(task) or [], followed)} (those tasks moved): edit the entries when you "
                 "fix this file")})
+    known = card_names(plan.home)
     for entry in entries:
         path, task, column = entry["path"], entry["task"], entry["column"]
         followed = follow(path, task)
+        card = project_fix(plan, path, task, known)
+        project_change = [f"project: {task['values']['project']} -> {card} (the card that lists that repository)"] if card else []
+        if card:
+            task = with_project(task, card)
         if entry["legacy"]:
             text, changed = current_task_text(task, column, today, followed)
+            changed = [*changed, *project_change]
             if entry["dst"] == path:
                 summary = "current task keys: " + "; ".join(changed)
             else:
@@ -1337,7 +1403,11 @@ def plan_tasks(plan: LevelPlan, today: str) -> None:
             plan.move(path, entry["dst"], text, task["newline"], summary)
         elif followed is not None:
             plan.move(path, path, retargeted_task_text(task, followed, today), task["newline"],
-                      retargeted(blocked_by_of(task) or [], followed))
+                      "; ".join([retargeted(blocked_by_of(task) or [], followed), *project_change]))
+        elif card:
+            out = [[key, list(lines)] for key, lines in task["segs"]]
+            set_updated(out, today)
+            plan.move(path, path, task_text(task, out), task["newline"], project_change[0])
 
 
 def is_ignored(plan: LevelPlan, name: str) -> bool:
