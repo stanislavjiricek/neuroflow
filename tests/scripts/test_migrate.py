@@ -508,7 +508,10 @@ class FlowieHiveTest(unittest.TestCase):
         with open(path, encoding="utf-8", newline="") as fh:
             return fh.read()
 
-    def repo(self, folder: Path) -> None:
+    def repo(self, folder: Path, attributes: bool = True) -> None:
+        if attributes and not (folder / ".gitattributes").exists():
+            # The merge rules already in place, so each test sees only the changes it is about.
+            self.write(folder / ".gitattributes", "\n".join(migrate.sc.LEVEL_GITATTRIBUTES_LINES) + "\n")
         run_git(folder, "init", "-q")
         run_git(folder, "add", "-A")
         run_git(folder, "commit", "-q", "-m", "init")
@@ -793,6 +796,19 @@ class FlowieHiveTest(unittest.TestCase):
         self.assertIn("report only: ~/.neuroflow/hives/old-lab: not a git clone — /hive --init replaces it with a clone",
                       text)
 
+    @unittest.skipUnless(shutil.which("git"), "needs git")
+    def test_a_level_without_the_merge_rules_gets_them(self) -> None:
+        self.write(self.flowie / "tasks" / "inbox" / "plan.md", "---\ntitle: Plan\nstatus: inbox\n---\n")
+        self.write(self.flowie / ".gitignore", "integrations.json\n")
+        self.repo(self.flowie, attributes=False)
+        code, result = self.levels("--flowie", "--apply")
+        self.assertEqual(code, 0, result)
+        self.assertEqual([c["path"] for c in result["levels"][0]["changes"]], [".gitattributes"])
+        lines = self.read(self.flowie / ".gitattributes").splitlines()
+        self.assertTrue(set(migrate.sc.LEVEL_GITATTRIBUTES_LINES) <= set(lines))
+        code, result = self.levels("--flowie")
+        self.assertEqual(code, 0, "idempotent")
+
     def test_what_cannot_be_moved_is_reported(self) -> None:
         tasks = self.flowie / "tasks"
         self.write(tasks / "t-3-wait.md", "---\nid: t-3\ntitle: Wait\nstatus: blocked\n---\n")
@@ -800,6 +816,7 @@ class FlowieHiveTest(unittest.TestCase):
         self.write(tasks / "flow.md", "| file | description |\n")
         self.write(tasks / "review" / "clash.md", "---\ntitle: Clash\nassignee: li\n<<<<<<< HEAD\n---\n")
         self.write(self.flowie / ".gitignore", "integrations.json\n")
+        self.write(self.flowie / ".gitattributes", "\n".join(migrate.sc.LEVEL_GITATTRIBUTES_LINES) + "\n")
         code, result = self.levels("--flowie", "--apply")
         self.assertEqual(code, 1)
         self.assertFalse(result["applied"])
@@ -837,6 +854,7 @@ class FlowieHiveTest(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
         self.write(self.flowie / ".gitignore", "integrations.json\n")
+        self.write(self.flowie / ".gitattributes", "\n".join(migrate.sc.LEVEL_GITATTRIBUTES_LINES) + "\n")
         code, result = self.levels("--flowie", "--apply")
         self.assertEqual(code, 1)
         self.assertFalse(result["applied"])

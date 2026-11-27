@@ -21,6 +21,7 @@ Defines the shared structure and lifecycle that every neuroflow command and agen
 ├── boards/                          ← machine-local cache of other repositories' task boards (shallow, sparse clones holding only .neuroflow/tasks/), written by projects.py view/refresh, never synced
 ├── workbench/                       ← machine-local state of your claude.ai workbench (Workbench snapshot): pending.json, ledger.json — never synced
 ├── glia/                            ← this machine's glia service (glia): the launcher, the list of projects, the machine budget ledger — never synced
+├── app/                             ← this machine's neuroflow app (/app): token, state.json, contexts.json, cache/, requests.jsonl, server.log — never synced (The app's folders)
 ├── flowie-sync.log                  ← one line per failed flowie auto-sync, plus one per sync the neuroflow mod attempts (its `synced` lines are no failure), machine-local, cleared by /flowie --sync
 ├── index/                           ← the recall index (recall.sqlite): derived from your memory, machine-local, rebuildable, never synced (Recall index)
 ├── flowie/                          ← ONE global clone of github.com/{handle}/flowie
@@ -36,12 +37,14 @@ Defines the shared structure and lifecycle that every neuroflow command and agen
 │   ├── notes/
 │   ├── meetings/
 │   ├── wellbeing/
+│   ├── app/                         ← the app's personal files (The app's folders)
 │   └── wiki/
 └── hives/
     └── {org-repo}/                  ← a git clone of the hive repo (shallow is fine) — one per hive membership
         ├── hive.md
         ├── members.md
         ├── ideas.md
+        ├── app/                     ← the app's team files (The app's folders)
         └── .git/neuroflow-sync.json ← this member's state — inside git's own folder: never tracked, never pushed
 ```
 
@@ -50,7 +53,7 @@ Defines the shared structure and lifecycle that every neuroflow command and agen
 - `~/.neuroflow/hives/{org-repo}/` is a git clone of the hive repo (shallow is fine) — one per hive the user belongs to
 - Integration settings live in `~/.neuroflow/integrations.json` (global, device-wide; non-secret — `/setup` never stores a token or key), with an optional per-project override at `.neuroflow/integrations.json` (gitignored, excluded from `/output` exports). `~/.neuroflow/flowie/integrations.json` carries **non-secret** settings only (custom LLM provider/base_url/model/proxy_port), kept on this machine: it is gitignored in the flowie repo and never committed (the auto-sync hook skips it) — `api_key` never enters the flowie repo
 - Neither `flowie/` nor `hive/` ever appears inside a project's `.neuroflow/`
-- `user.yaml`, `private/`, `local-projects.json`, `boards/`, `workbench/`, `index/`, `glia/` and `flowie-sync.log` are local only: never copied into a project, pushed or exported
+- `user.yaml`, `private/`, `local-projects.json`, `boards/`, `workbench/`, `index/`, `glia/`, `app/` and `flowie-sync.log` are local only: never copied into a project, pushed or exported
 
 ---
 
@@ -136,6 +139,8 @@ glia_limits:                      # optional: this person's glia limits on this 
     max: 20
     per: week
     on_hit: pause
+app_live: [example-lab/hive]       # optional: the hives whose live sync this person allows (Sharing tiers → Live sync); absent means none
+app_presence: on                  # optional: on | off — show others in those hives that this person has the app open; absent means off
 ```
 
 - Consent is read **only** from this file. An `auto_issue_reporting` value in a project file is a legacy leftover: ignore it and offer `/neuroflow:migrate`, which moves personal fields here after asking.
@@ -145,6 +150,7 @@ glia_limits:                      # optional: this person's glia limits on this 
 - The consolidation keys — `wiki_consolidate`, `consolidate_after_days`, `consolidate_after_sessions` — are this person's: when a wiki consolidation is due and how it runs (**Command lifecycle** → Consolidation check). `wiki_consolidate: auto` lets their own flowie wiki consolidate without the review step; a project wiki is shared, so its consolidation is always reviewed, whatever this says.
 - Merge, never replace: when writing a key, keep every other line of the file.
 - `news_seen` and `news_since` belong to the what's-new notice (**Command lifecycle**, step 3). Only `news.py` writes them (`skills/neuroflow-core/scripts/news.py`, run by `/news`, by the notice step and by the neuroflow mod), and it writes no other key.
+- `app_live` and `app_presence` are this person's own consents for the app's live sync (**Sharing tiers** → **Live sync**); the app's Settings writes them, merged like every other key.
 - `glia`, `glia_host` and `glia_limits` are this person's own switch, machine label and limits for glia (**glia**); a machine label differs per machine, so a person who syncs `user.yaml` between machines keeps `glia_host` out of the copy.
 - The workbench keys — `workbench`, `workbench_levels`, `workbench_index_only`, `workbench_machine`, `workbench_account`, and `workbench_records` while no flowie is linked — are this person's own; **Workbench snapshot** says what each holds. So is `pii_config`, the path of their pii_scan.py config (ID patterns, a participant roster built with `pii_scan.py --build-roster`), which every workbench export applies. A project's or hive's consent is a different key, `workbench_mirror`, in the shared file.
 
@@ -298,7 +304,12 @@ set_at: 2026-09-12T09:00:00Z
 .neuroflow/fails/*.md merge=union
 .neuroflow/preregistration/deviations.md merge=union
 .neuroflow/data-analyze/multiverse.md merge=union
+.neuroflow/tasks/**/*.md merge=neuroflow-task
 ```
+
+The flowie and each hive get the same rules for their own layout (`/neuroflow:migrate`, Step 5): `tasks/**/*.md merge=neuroflow-task` and `app/**/*.jsonl merge=union`.
+
+- **The task merge driver** (`neuroflow-task`): `skills/neuroflow-core/scripts/merge_task.py` merges a task file's frontmatter field by field — a field only one side changed takes that side's value; a field both sides changed takes the value of the side whose `updated` is later — and its notes with `git merge-file`; a conflict left in the notes stops the merge like any other. git keeps a merge driver in each clone's `.git/config`, never in the repository, so every clone sets it once: `python <neuroflow-core skill base dir>/scripts/merge_task.py --install --repo <clone> --json` (exit `0` set or already set; `2` not a git repository — say so). `/hive --init`, the flowie setup and `/neuroflow:migrate` run it, and `/app` sets it in every repository it syncs. A clone without it merges task files with git's text merge: safe, only less often clean.
 
 - Append-only files never carry running totals or "last updated" lines that every append rewrites.
 - A `flow.md` is a derived index: after a merge conflict in one, rebuild its rows from the folder contents instead of hand-merging them.
@@ -308,7 +319,7 @@ set_at: 2026-09-12T09:00:00Z
 
 | Tier | What | Rule |
 |---|---|---|
-| `local` | `~/.neuroflow/integrations.json`, `~/.neuroflow/user.yaml`, `~/.neuroflow/local-projects.json`, `~/.neuroflow/boards/`, `~/.neuroflow/workbench/`, `~/.neuroflow/index/` (the recall index — **Recall index**), `~/.neuroflow/flowie-sync.log`, `.neuroflow/integrations.json`, `.neuroflow/review/` (manuscripts under confidential peer review), `.neuroflow/paper/xray-*` (sentence-level critique of an unpublished manuscript), `.neuroflow/wiki/.pending/` (wiki capture cards awaiting review), `.neuroflow/sessions/`, `.neuroflow/flowie/`, `.neuroflow/glia/local/` (this machine's glia approvals, state, runs and logs), `~/.neuroflow/glia/` | Never committed (scaffold `.gitignore`), never exported, never uploaded. |
+| `local` | `~/.neuroflow/integrations.json`, `~/.neuroflow/user.yaml`, `~/.neuroflow/local-projects.json`, `~/.neuroflow/boards/`, `~/.neuroflow/workbench/`, `~/.neuroflow/index/` (the recall index — **Recall index**), `~/.neuroflow/flowie-sync.log`, `.neuroflow/integrations.json`, `.neuroflow/review/` (manuscripts under confidential peer review), `.neuroflow/paper/xray-*` (sentence-level critique of an unpublished manuscript), `.neuroflow/wiki/.pending/` (wiki capture cards awaiting review), `.neuroflow/sessions/`, `.neuroflow/flowie/`, `.neuroflow/glia/local/` (this machine's glia approvals, state, runs and logs), `~/.neuroflow/glia/`, `~/.neuroflow/app/` (the app's token, state and warm cache) | Never committed (scaffold `.gitignore`), never exported, never uploaded. |
 | `team` | everything else under `.neuroflow/` | Committed to the project repo; visible to collaborators. |
 | `public` | what `/output`, `/hive` share, NotebookLM, slides, posters and papers send outside | Only after the person confirms what leaves. Never includes `local` paths, `fails/`, `finance/`, or participant-identifying `ethics/` content. |
 | `workbench` | the levels a person mirrors into their own owner-only claude.ai workbench (**Workbench snapshot**) | Uploaded only after a one-line preview and the person's yes in that turn; hive and project data only with the team's `workbench_mirror` opt-in; never `local` paths, `fails/`, `finance/`, reasoning logs, the flowie's profile or wellbeing, wiki `raw/`, or an email address. |
@@ -326,7 +337,34 @@ The scaffold (and `/neuroflow:migrate`) adds these lines to the project's `.giti
 ```
 
 <!-- nf-rule: EGRESS-CONFIRM -->
-**Egress:** every outbound data movement — uploads, pushes to shared remotes, exports, opening an issue URL — needs the person's explicit confirmation in the turn it happens. Nothing leaves "automatically", with one exception: the person's own private flowie repository is a sync target they set up explicitly, so the flowie auto-sync hook commits the file Claude wrote there, pulls with rebase and pushes (`/flowie` → Git operations pattern). Shared targets — a hive, exports, NotebookLM, public repositories — always need the confirmation. The person's own claude.ai workbench is no exception: its first publish, every refresh, every claim of its clicks and every outcome write-back is previewed in one line and uploaded only after their yes in that turn — nothing on a timer, nothing at the end of another command (**Workbench snapshot**).
+**Egress:** every outbound data movement — uploads, pushes to shared remotes, exports, opening an issue URL — needs the person's explicit confirmation in the turn it happens. Nothing leaves "automatically", with two exceptions. First, the person's own private flowie repository is a sync target they set up explicitly, so the flowie auto-sync hook commits the file Claude wrote there, pulls with rebase and pushes (`/flowie` → Git operations pattern), and the app (`/app`) syncs what the person changes there the same way. Second, **live sync** (below): a narrow, standing consent the person and their team each give for one hive, covering only presence, live-meeting events, the person's own task moves and edits, and chat. Shared targets — a hive beyond live sync, exports, NotebookLM, public repositories — always need the confirmation; in the app, that is its push confirmation, which lists exactly the files that leave. The person's own claude.ai workbench is no exception: its first publish, every refresh, every claim of its clicks and every outcome write-back is previewed in one line and uploaded only after their yes in that turn — nothing on a timer, nothing at the end of another command (**Workbench snapshot**).
+
+#### Live sync
+
+A team app cannot ask before every chat line, so the neuroflow app (`/app`, `neuroflow:phase-app`) has one standing consent, and it is narrow:
+
+- **Two yeses, both needed:** the person's, per hive — the hive's `org/repo` in `app_live` in `~/.neuroflow/user.yaml` (**Personal layer**); and the team's — `"live": "on"` in the hive's `app/app.json`, a commit the team can see. Either one missing: nothing goes out on its own.
+- **What it covers, and nothing else:** presence (`refs/presence/{handle}`, only with `app_presence: on`; one commit replaced each time, no history), live-meeting events (`app/live/{meeting}/{handle}.jsonl`), the person's own task moves and edits (tasks whose `owner` is their handle), and chat (`app/lounge/{room}/{YYYY-MM}/{handle}.jsonl`). The person writes only their own files there.
+- **How it leaves:** the app commits each such change with a `Neuroflow-Live: {category}` trailer and pushes it a couple of seconds later. Only an unbroken run of such commits right above the hive's upstream is pushed: any other commit below them holds them back until the person confirms.
+- **Everything else still asks:** another person's task, a new task, a wiki page, a meeting note, the registry — they wait in the app's pending list until the person confirms the push, which names exactly the files that leave. The project repository never syncs on its own.
+- **Taking it back:** removing the hive from `app_live`, or the team setting `live` to `off`, stops it at the next change.
+
+#### The app's folders
+
+The app keeps its shared files in an `app/` folder at the flowie's and each hive's root, and its machine state in `~/.neuroflow/app/`:
+
+| Where | What | Tier |
+|---|---|---|
+| hive `app/app.json` | the team's app settings — `live: on \| off` (Live sync) | `team` |
+| hive `app/lounge/{room}/{YYYY-MM}/{handle}.jsonl` | chat, one append-only file per person and month | `team` |
+| hive `app/live/{meeting}/{handle}.jsonl` | live-meeting events, one append-only file per person | `team` |
+| hive `app/health/{project}.jsonl` | project health updates | `team` |
+| hive `app/views/` | the team's saved views | `team` |
+| flowie `app/settings.json` | the person's app preferences (notifications, layout) | the person's flowie |
+| flowie `app/inbox.jsonl`, `app/views/`, `app/threads/`, `app/scratchpad.md` | quick capture, saved views, Claude threads, a scratchpad | the person's flowie |
+| `~/.neuroflow/app/` | `token`, `state.json`, `contexts.json`, `cache/` (rebuildable), `requests.jsonl` (the bridge to the live session), `server.log` | `local` |
+
+The `.jsonl` files merge with `merge=union` (**Merge safety**). Consents never live in these folders: the person's are in `user.yaml`, the team's in `app/app.json`.
 
 ### Recall index
 
@@ -705,7 +743,7 @@ Every rule a mod guard may enforce has an HTML comment marker on the line before
 | `GIT-NO-SECRETS` | Never stage `integrations.json`, `sessions/`, `review/`, `paper/xray-*`, `wiki/.pending/`, `user.yaml`; never `git clean -x` | `/git` |
 | `GIT-ALIAS-SCOPE` | Git aliases act only on the scope the person named | `/git` |
 | `ETHICS-GATE` | No data collection steps before the ethics status is approved | `/ethics`, `/data`, `/experiment` |
-| `EGRESS-CONFIRM` | Every outbound upload, push or export needs explicit confirmation | neuroflow-core (Sharing tiers, Workbench snapshot), review-neuro skill, `/dashboard --web`, `/tasks --apply-web` |
+| `EGRESS-CONFIRM` | Every outbound upload, push or export needs explicit confirmation | neuroflow-core (Sharing tiers and its Live sync, Workbench snapshot), review-neuro skill, `/dashboard --web`, `/tasks --apply-web` |
 | `PARTICIPANT-ROUTE` | Participant data is read by the model only if `ai_processing` allows it | `/ethics`, neuroflow-core, phase-paper skill |
 | `LOGIN-NODE` | No heavy compute on HPC login nodes | phase-brain-run skill |
 | `INTEGRITY-MARKER` | The model never writes `set_by: person` without the person's confirmation in the same turn | neuroflow-core (Integrity markers), `/ethics`, `/preregistration` |
@@ -912,6 +950,6 @@ write-report → output
 - `notes` is also a valid phase with its own subfolder, but is cadence-free — note-taking happens at any point, so it sits outside the ordered chain.
 - `finance` starts at funding and then runs alongside the whole project.
 
-**`utility`** — commands outside the pipeline, owning no phase subfolder with a `flow.md` (`/git`, `/quiz`, `/search`, `/sentinel`, `/setup`, `/phase`, `/pipeline`, `/interview`, `/idk`, `/fails`, `/wiki`, `/flowie`, `/hive`, `/meeting`, `/slideshow`, `/autoresearch`, `/neuroflow`, `/migrate`, `/dashboard`, `/doctor`, `/ethics`, `/tasks`, `/glia`). Some keep a memory folder of their own — `/ethics` → `ethics/`, `/tasks` → `tasks/`, `/glia` → `glia/`.
+**`utility`** — commands outside the pipeline, owning no phase subfolder with a `flow.md` (`/git`, `/quiz`, `/search`, `/sentinel`, `/setup`, `/phase`, `/pipeline`, `/interview`, `/idk`, `/fails`, `/wiki`, `/flowie`, `/hive`, `/meeting`, `/slideshow`, `/autoresearch`, `/neuroflow`, `/migrate`, `/dashboard`, `/doctor`, `/ethics`, `/tasks`, `/glia`, `/app`). Some keep a memory folder of their own — `/ethics` → `ethics/`, `/tasks` → `tasks/`, `/glia` → `glia/`.
 
 **Valid `phase:` frontmatter values:** `ideation`, `preregistration`, `grant-proposal`, `finance`, `experiment`, `tool-build`, `tool-validate`, `data`, `data-preprocess`, `data-analyze`, `brain-build`, `brain-optimize`, `brain-run`, `paper`, `review`, `poster`, `notes`, `write-report`, `output`, `utility`

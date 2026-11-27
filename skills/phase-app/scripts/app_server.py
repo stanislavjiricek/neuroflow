@@ -1,0 +1,1084 @@
+"""app_server.py: the neuroflow app's local HTTP server — auth, the API of contract v1, server-sent events, jobs.
+
+Bound to 127.0.0.1 only. A browser gets in with the token in ~/.neuroflow/app/token, exchanged once at
+/auth?t=… for an HttpOnly, SameSite=Strict cookie; a local process may send `Authorization: Bearer <token>`.
+Every request's Host must be 127.0.0.1:{port} or localhost:{port}; every write's Origin must be this server
+(a browser always sends it); there are no CORS headers. Remote use goes through an SSH tunnel to the same port.
+
+Reads go through app_data.py (which reads through neuroflow's scripts), task writes through tasks.py, and what
+leaves the machine through app_sync.py. Errors are {error, finding?} with a 4xx or 5xx status.
+
+Standard library only; Python 3.10+.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import hashlib
+import hmac
+import json
+import mimetypes
+import os
+import queue
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from collections import deque
+from dataclasses import asdict
+from datetime import datetime, timezone
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Callable
+from urllib.parse import parse_qs, urlsplit
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import app_data  # noqa: E402
+import app_sync  # noqa: E402
+from app_data import AppData, Context, DataError, encode, script  # noqa: E402
+
+PLUGIN = app_data.PLUGIN
+ASSETS = Path(__file__).resolve().parents[1] / "assets" / "app"
+COOKIE = "nf_app"
+MAX_BODY = 1024 * 1024
+IDLE_SECONDS = 2 * 3600
+DEFAULT_PORT = 47820
+EVENT_BUFFER = 500
+HEARTBEAT = 15.0
+JOB_RE = re.compile(r"^j-[a-z0-9]{12}$")
+THREAD_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+PLACEHOLDER = b"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>neuroflow</title><link rel="stylesheet" href="/nf.css">
+<style>body{margin:0;font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;
+background:var(--nf-bg,#0b0d10);color:var(--nf-text,#e6e6e6)}main{max-width:32rem;padding:2rem}</style></head>
+<body><main><h1>neuroflow</h1><p>The app's server is running. Its interface is not built in this copy of
+neuroflow yet; the API answers under <code>/api/</code>.</p></main></body></html>
+"""
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+       "font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self'; "
+       "frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
+
+
+def utc_iso(ts: float | None = None) -> str:
+    return datetime.fromtimestamp(ts if ts is not None else time.time(), timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def app_dir(home: Path) -> Path:
+    return home / ".neuroflow" / "app"
+
+
+def read_token(home: Path, create: bool = True) -> str | None:
+    """The app's token (~/.neuroflow/app/token, mode 0600 where the system has modes); made on first use."""
+    path = app_dir(home) / "token"
+    try:
+        text = path.read_text(encoding="utf-8").strip()
+        if len(text) >= 32:
+            return text
+    except OSError:
+        pass
+    if not create:
+        return None
+    path.parent.mkdir(parents=True, exist_ok=True)
+    token = secrets.token_urlsafe(32)
+    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(token + "\n")
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    return token
+
+
+def session_of(token: str) -> str:
+    return hmac.new(token.encode("utf-8"), b"neuroflow-app-session", hashlib.sha256).hexdigest()
+
+
+# ── contexts ────────────────────────────────────────────────────────────────────────────────────
+
+def register_context(home: Path, root: Path | None, screen: bool) -> str:
+    """Record the folder a window was opened from (~/.neuroflow/app/contexts.json, local); its stable id."""
+    cid = app_data.context_id(root, screen)
+    path = app_dir(home) / "contexts.json"
+    data = app_data.read_json(path, {}) or {}
+    contexts = data.get("contexts") if isinstance(data.get("contexts"), dict) else {}
+    contexts[cid] = {"root": str(root) if root else None, "screen": screen}
+    app_data.write_json_atomic(path, {"contexts": contexts, "last": cid})
+    return cid
+
+
+# ── events ──────────────────────────────────────────────────────────────────────────────────────
+
+class Subscriber:
+    def __init__(self, sid: str, ctx: Context, visible: bool) -> None:
+        self.id, self.ctx, self.visible = sid, ctx, visible
+        self.queue: queue.Queue = queue.Queue(maxsize=1000)
+
+
+class EventHub:
+    def __init__(self, clock: Callable[[], float] = time.time) -> None:
+        self.clock = clock
+        self.lock = threading.Lock()
+        self.buffer: deque = deque(maxlen=EVENT_BUFFER)
+        self.next_id = 1
+        self.subs: dict[str, Subscriber] = {}
+        self.last_change = clock()
+        self.closed = False
+
+    def publish(self, event: dict) -> None:
+        with self.lock:
+            event = {**event, "id": self.next_id, "at": utc_iso(self.clock())}
+            self.next_id += 1
+            self.buffer.append(event)
+            subs = list(self.subs.values())
+        for sub in subs:
+            try:
+                sub.queue.put_nowait(event)
+            except queue.Full:
+                pass
+
+    def subscribe(self, ctx: Context, visible: bool) -> Subscriber:
+        sub = Subscriber("c-" + secrets.token_hex(6), ctx, visible)
+        with self.lock:
+            self.subs[sub.id] = sub
+            self.last_change = self.clock()
+        return sub
+
+    def unsubscribe(self, sub: Subscriber) -> None:
+        with self.lock:
+            self.subs.pop(sub.id, None)
+            self.last_change = self.clock()
+
+    def since(self, last_id: int) -> list[dict]:
+        with self.lock:
+            return [e for e in self.buffer if e["id"] > last_id]
+
+    def counts(self) -> tuple[int, bool]:
+        with self.lock:
+            subs = list(self.subs.values())
+        return len(subs), any(s.visible for s in subs)
+
+    def set_visible(self, sid: str, visible: bool) -> bool:
+        with self.lock:
+            sub = self.subs.get(sid)
+            if sub:
+                sub.visible = visible
+            return sub is not None
+
+    def close(self) -> None:
+        with self.lock:
+            self.closed = True
+            subs = list(self.subs.values())
+        for sub in subs:
+            try:
+                sub.queue.put_nowait(None)
+            except queue.Full:
+                pass
+
+
+# ── jobs: claude -p runs ────────────────────────────────────────────────────────────────────────
+
+def default_runner(argv: list[str], cwd: Path, on_line: Callable[[str], None], stop: threading.Event) -> int:
+    """Runs a command and hands each stdout line to on_line; the real `claude -p` in production."""
+    try:
+        proc = subprocess.Popen(argv, cwd=str(cwd), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL)
+    except OSError as exc:
+        on_line(json.dumps({"type": "error", "error": f"could not start claude: {exc}"}))
+        return 127
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        if stop.is_set():
+            proc.kill()
+            break
+        on_line(line.rstrip("\n"))
+    return proc.wait()
+
+
+class Job:
+    def __init__(self, jid: str, thread: str | None) -> None:
+        self.id, self.thread = jid, thread
+        self.lines: list[dict] = []
+        self.done = False
+        self.code: int | None = None
+        self.result: str | None = None
+        self.session: str | None = None
+        self.cond = threading.Condition()
+        self.stop = threading.Event()
+
+    def add(self, line: str) -> None:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            row = {"type": "text", "text": line}
+        if not isinstance(row, dict):
+            row = {"type": "text", "text": str(row)}
+        if row.get("type") == "result" and isinstance(row.get("result"), str):
+            self.result = row["result"]
+        if row.get("session_id") and not self.session:
+            self.session = str(row["session_id"])
+        with self.cond:
+            self.lines.append(row)
+            self.cond.notify_all()
+
+    def finish(self, code: int) -> None:
+        with self.cond:
+            self.done, self.code = True, code
+            self.cond.notify_all()
+
+
+# ── the server ──────────────────────────────────────────────────────────────────────────────────
+
+class AppServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = os.name != "nt"  # on Windows SO_REUSEADDR would let a second server share the port
+
+    def __init__(self, address, app: "App") -> None:
+        self.app = app
+        super().__init__(address, Handler)
+
+    def server_bind(self) -> None:
+        if os.name == "nt":
+            import socket
+            exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+            if exclusive is not None:
+                self.socket.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+        super().server_bind()
+
+
+class App:
+    def __init__(self, home: Path, plugin: Path = PLUGIN, root: Path | None = None, screen: bool = False,
+                 runner: Callable = default_runner, agent: Callable | None = app_sync.default_agent,
+                 git: Callable = app_sync.default_git, idle_seconds: float = IDLE_SECONDS, sync: bool = True,
+                 clock: Callable[[], float] = time.time, sig_ttl: float = 1.0, claude: str | None = None) -> None:
+        self.home = home
+        self.plugin = plugin
+        self.token = read_token(home)
+        self.session = session_of(self.token)
+        self.clock = clock
+        self.data = AppData(home, plugin, sig_ttl=sig_ttl, clock=clock)
+        self.hub = EventHub(clock)
+        self.watcher = app_data.Watcher(self.data)
+        self.runner = runner
+        self.claude = claude
+        self.jobs: dict[str, Job] = {}
+        self.idle_seconds = idle_seconds
+        self.sync_enabled = sync
+        self.engine = app_sync.SyncEngine(home, emit=self.hub.publish, git=git, agent=agent, clock=clock,
+                                          handle=self.data.handle)
+        self.contexts: dict[str, Context] = {}
+        self.default_ctx = self.context_for(register_context(home, root, screen))
+        self.port = 0
+        self.started = clock()
+        self.stopping = threading.Event()
+        self.server: AppServer | None = None
+        self.threads: list[threading.Thread] = []
+
+    # contexts and repositories
+
+    def load_contexts(self) -> None:
+        data = app_data.read_json(app_dir(self.home) / "contexts.json", {}) or {}
+        for cid, entry in (data.get("contexts") or {}).items():
+            if isinstance(entry, dict):
+                root = Path(entry["root"]) if entry.get("root") else None
+                self.contexts[cid] = Context(cid, root, bool(entry.get("screen")))
+
+    def context_for(self, cid: str | None, screen: bool = False) -> Context:
+        if cid and cid not in self.contexts:
+            self.load_contexts()
+        ctx = self.contexts.get(cid) if cid else None
+        if ctx is None:
+            ctx = getattr(self, "default_ctx", None)
+            if ctx is None:
+                self.load_contexts()
+                ctx = self.contexts.get(cid) or Context("none", None, False)
+        if screen and not ctx.screen:
+            ctx = Context(ctx.id, ctx.root, True)
+        return ctx
+
+    def all_levels(self) -> list[app_data.Level]:
+        """Every level of every context, a project's keyed by its folder (`project:{path}`), so an event or a
+        repository of one project is never taken for another's."""
+        seen: dict[str, app_data.Level] = {}
+        for ctx in list(self.contexts.values()) + [self.default_ctx]:
+            for lv in self.data.levels(Context(ctx.id, ctx.root, False)).values():
+                if lv.kind == "project":
+                    lv = dataclasses.replace(lv, key=f"project:{lv.repo}")
+                seen.setdefault(lv.key, lv)
+        return list(seen.values())
+
+    def sync_key(self, lv: app_data.Level) -> str:
+        return f"project:{lv.repo}" if lv.kind == "project" else lv.key
+
+    def refresh_repos(self) -> None:
+        repos = []
+        for lv in self.all_levels():
+            if (lv.repo / ".git").exists():
+                repos.append((self.sync_key(lv), lv.kind, lv.repo, lv.org_repo))
+        self.engine.set_repos(repos)
+
+    def install_drivers(self) -> None:
+        mt = script("merge_task")
+        for repo in self.engine.repos.values():
+            try:
+                mt.install(repo.path)
+            except OSError:
+                pass
+
+    # lifecycle
+
+    def start(self, port: int = DEFAULT_PORT, background: bool = True) -> int:
+        self.load_contexts()
+        last_error = None
+        candidates = [port] + [port + i for i in range(1, 21)] + [0] if port else [0]
+        for candidate in candidates:
+            try:
+                self.server = AppServer(("127.0.0.1", candidate), self)
+                break
+            except OSError as exc:
+                last_error = exc
+        if self.server is None:
+            raise OSError(f"no free port: {last_error}")
+        self.port = self.server.server_address[1]
+        self.refresh_repos()
+        self.write_state()
+        if background:
+            self.spawn(self.server.serve_forever, "http")
+        for target, name in ((self.watch_loop, "watch"), (self.idle_loop, "idle")):
+            self.spawn(target, name)
+        if self.sync_enabled:
+            self.spawn(self.sync_loop, "sync")
+            self.spawn(self.install_drivers, "drivers")
+        return self.port
+
+    def spawn(self, target, name: str) -> None:
+        thread = threading.Thread(target=target, name=f"nf-app-{name}", daemon=True)
+        thread.start()
+        self.threads.append(thread)
+
+    def write_state(self) -> None:
+        app_data.write_json_atomic(app_dir(self.home) / "state.json", {
+            "pid": os.getpid(), "port": self.port, "started": utc_iso(self.started),
+            "version": self.data.version(), "plugin": str(self.plugin)})
+
+    def stop(self) -> None:
+        if self.stopping.is_set():
+            return
+        self.stopping.set()
+        self.hub.close()
+        for job in list(self.jobs.values()):
+            job.stop.set()
+        if self.server is not None:
+            threading.Thread(target=self.server.shutdown, daemon=True).start()
+        state = app_dir(self.home) / "state.json"
+        data = app_data.read_json(state, {}) or {}
+        if data.get("pid") == os.getpid() and data.get("port") == self.port:
+            try:
+                state.unlink()
+            except OSError:
+                pass
+
+    def close(self) -> None:
+        self.stop()
+        if self.server is not None:
+            self.server.server_close()
+
+    def watch_loop(self) -> None:
+        tick = 0
+        while not self.stopping.wait(1.0):
+            tick += 1
+            try:
+                if tick % 30 == 0:
+                    self.refresh_repos()
+                self.poll()
+            except Exception:  # noqa: BLE001 - one failed poll must not stop the loop
+                pass
+
+    def poll(self, levels: list[app_data.Level] | None = None) -> list[dict]:
+        events = self.watcher.poll(levels if levels is not None else self.all_levels())
+        for event in events:
+            self.hub.publish(event)
+        return events
+
+    def sync_loop(self) -> None:
+        while not self.stopping.wait(0.5):
+            clients, visible = self.hub.counts()
+            try:
+                self.engine.tick(clients, visible)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def idle_loop(self) -> None:
+        while not self.stopping.wait(min(30.0, max(0.05, self.idle_seconds / 4))):
+            clients, _ = self.hub.counts()
+            if clients == 0 and self.clock() - self.hub.last_change >= self.idle_seconds:
+                self.stop()
+                return
+
+    # what an event a context may see
+
+    def visible_to(self, event: dict, ctx: Context) -> bool:
+        level = event.get("level")
+        if level is None or event.get("type") == "job":
+            return True
+        if isinstance(level, str) and level.startswith("project:"):
+            return ctx.root is not None and level == f"project:{ctx.root}"
+        if level == "project":
+            return ctx.root is not None
+        keys = self.data.ttl(f"levels|{ctx.id}|{ctx.screen}", 5.0, lambda: set(self.data.levels(ctx)))
+        return level in keys
+
+    def public_event(self, event: dict, ctx: Context) -> dict:
+        """The event as the window sees it: a project is `project`, and no folder path travels."""
+        event = {k: v for k, v in event.items() if k != "key"}
+        level = event.get("level")
+        if isinstance(level, str) and level.startswith("project:"):
+            event["level"] = "project"
+        return event
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "neuroflow-app"
+    sys_version = ""
+    protocol_version = "HTTP/1.1"
+
+    @property
+    def app(self) -> App:
+        return self.server.app  # type: ignore[attr-defined]
+
+    def log_message(self, fmt: str, *args) -> None:  # quiet: the app is local
+        return
+
+    # ── responses ──
+
+    def headers_common(self, content_type: str, length: int | None, extra: dict | None = None,
+                       status: int = 200) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        if length is not None:
+            self.send_header("Content-Length", str(length))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Content-Security-Policy", CSP)
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        for key, value in (extra or {}).items():
+            self.send_header(key, value)
+        self.end_headers()
+
+    def send_json(self, obj, status: int = 200, raw: bytes | None = None) -> None:
+        body = raw if raw is not None else encode(obj)
+        self.headers_common("application/json; charset=utf-8", len(body), {"Cache-Control": "no-store"}, status)
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def send_error_json(self, status: int, message: str, finding: str | None = None) -> None:
+        body = {"error": message}
+        if finding:
+            body["finding"] = finding
+        self.send_json(body, status)
+
+    def send_text(self, status: int, text: str, content_type: str = "text/plain; charset=utf-8",
+                  extra: dict | None = None) -> None:
+        body = text.encode("utf-8")
+        self.headers_common(content_type, len(body), {"Cache-Control": "no-store", **(extra or {})}, status)
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    # ── guards ──
+
+    def allowed_hosts(self) -> set[str]:
+        port = self.app.port
+        return {f"127.0.0.1:{port}", f"localhost:{port}"}
+
+    def host_ok(self) -> bool:
+        return (self.headers.get("Host") or "").strip().lower() in self.allowed_hosts()
+
+    def origin_ok(self, bearer: bool) -> bool:
+        origin = self.headers.get("Origin")
+        site = (self.headers.get("Sec-Fetch-Site") or "").lower()
+        if site and site not in ("same-origin", "none"):
+            return False
+        if origin is None:
+            return bearer  # a browser always sends Origin on a write; only a local process may leave it out
+        return origin.strip().lower() in {f"http://{h}" for h in self.allowed_hosts()}
+
+    def auth(self) -> tuple[bool, bool]:
+        """(authenticated, by bearer token)."""
+        header = self.headers.get("Authorization") or ""
+        if header.startswith("Bearer ") and hmac.compare_digest(header[7:].strip(), self.app.token):
+            return True, True
+        for part in (self.headers.get("Cookie") or "").split(";"):
+            name, _, value = part.strip().partition("=")
+            if name == COOKIE and hmac.compare_digest(value.strip(), self.app.session):
+                return True, False
+        return False, False
+
+    def guard(self, write: bool) -> tuple[bool, bool]:
+        if not self.host_ok():
+            self.send_error_json(403, "this server answers only on 127.0.0.1 or localhost (Host)")
+            return False, False
+        ok, bearer = self.auth()
+        if not ok:
+            if self.command in ("GET", "HEAD") and not urlsplit(self.path).path.startswith("/api/"):
+                self.send_text(401, "<!doctype html><meta charset=utf-8><title>neuroflow</title><p>Not signed in: "
+                               "open the app from Claude Code with /app (or run app.py open).</p>",
+                               "text/html; charset=utf-8")
+            else:
+                self.send_error_json(401, "not signed in: open the app with /app (or app.py open)")
+            return False, False
+        if write and not self.origin_ok(bearer):
+            self.send_error_json(403, "a write must come from this app (Origin)")
+            return False, False
+        return True, bearer
+
+    def ctx(self, query: dict) -> Context:
+        cid = self.headers.get("X-NF-Context") or (query.get("ctx") or [None])[0]
+        screen = (query.get("screen") or ["0"])[0] in ("1", "true")
+        return self.app.context_for(cid, screen)
+
+    def body(self) -> dict | None:
+        length = self.headers.get("Content-Length")
+        if self.headers.get("Transfer-Encoding"):
+            self.send_error_json(411, "send a Content-Length, not a chunked body")
+            return None
+        try:
+            size = int(length or "0")
+        except ValueError:
+            self.send_error_json(400, "a bad Content-Length")
+            return None
+        if size > MAX_BODY:
+            self.send_error_json(413, "the body is larger than 1 MiB")
+            self.close_connection = True
+            return None
+        raw = self.rfile.read(size) if size else b""
+        if not raw:
+            return {}
+        try:
+            data = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            self.send_error_json(400, "the body is not JSON")
+            return None
+        if not isinstance(data, dict):
+            self.send_error_json(400, "the body must be a JSON object")
+            return None
+        return data
+
+    # ── dispatch ──
+
+    def do_HEAD(self) -> None:
+        self.do_GET()
+
+    def do_GET(self) -> None:
+        url = urlsplit(self.path)
+        query = parse_qs(url.query)
+        path = url.path
+        if path == "/api/health":
+            if not self.host_ok():
+                return self.send_error_json(403, "this server answers only on 127.0.0.1 or localhost (Host)")
+            clients, _ = self.app.hub.counts()
+            return self.send_json({"ok": True, "pid": os.getpid(), "port": self.app.port,
+                                   "version": self.app.data.version(), "clients": clients})
+        if path == "/auth":
+            return self.handle_auth(query)
+        ok, _ = self.guard(write=False)
+        if not ok:
+            return
+        try:
+            if path.startswith("/api/"):
+                return self.api_get(path, query)
+            if path == "/nf.css":
+                return self.send_file(self.app.plugin / "docs" / "stylesheets" / "nf.css", "text/css; charset=utf-8")
+            return self.static(path)
+        except DataError as exc:
+            return self.send_error_json(exc.status, exc.message, exc.finding)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            return
+        except Exception as exc:  # noqa: BLE001 - an answer, never a dropped connection
+            return self.internal_error(exc)
+
+    def internal_error(self, exc: Exception) -> None:
+        try:
+            print(f"app: {type(exc).__name__}: {exc}", file=sys.stderr)
+            self.send_error_json(500, f"the app server failed: {type(exc).__name__}")
+        except OSError:
+            pass
+
+    def do_POST(self) -> None:
+        url = urlsplit(self.path)
+        ok, bearer = self.guard(write=True)
+        if not ok:
+            return
+        data = self.body()
+        if data is None:
+            return
+        query = parse_qs(url.query)
+        try:
+            return self.api_post(url.path, query, data, bearer)
+        except DataError as exc:
+            return self.send_error_json(exc.status, exc.message, exc.finding)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            return
+        except Exception as exc:  # noqa: BLE001
+            return self.internal_error(exc)
+
+    def do_PUT(self) -> None:
+        self.send_error_json(405, "not allowed")
+
+    do_DELETE = do_PATCH = do_PUT
+
+    def do_OPTIONS(self) -> None:  # no CORS: a preflight gets nothing that would allow it
+        self.send_error_json(405, "not allowed")
+
+    # ── auth ──
+
+    def handle_auth(self, query: dict) -> None:
+        if not self.host_ok():
+            return self.send_error_json(403, "this server answers only on 127.0.0.1 or localhost (Host)")
+        token = (query.get("t") or [""])[0]
+        if not token or not hmac.compare_digest(token, self.app.token):
+            return self.send_text(403, "This link is not valid: run /app (or app.py open) again.")
+        cid = (query.get("ctx") or [None])[0]
+        ctx = self.app.context_for(cid)
+        target = f"/?ctx={ctx.id}" + ("&screen=1" if ctx.screen else "")
+        cookie = f"{COOKIE}={self.app.session}; HttpOnly; SameSite=Strict; Path=/"
+        self.send_response(302)
+        self.send_header("Location", target)
+        self.send_header("Set-Cookie", cookie)
+        self.send_header("Content-Length", "0")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.end_headers()
+
+    # ── static files ──
+
+    def send_file(self, path: Path, content_type: str | None = None) -> None:
+        try:
+            st = path.stat()
+        except OSError:
+            return self.send_error_json(404, "not found")
+        etag = '"' + hashlib.sha1(f"{path}|{st.st_mtime_ns}|{st.st_size}".encode()).hexdigest()[:20] + '"'
+        if self.headers.get("If-None-Match") == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        ctype = content_type or mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
+            ctype += "; charset=utf-8" if "charset" not in ctype else ""
+        cache = "no-cache" if path.name == "index.html" or path.suffix == ".css" else "public, max-age=31536000, immutable"
+        self.headers_common(ctype, st.st_size, {"ETag": etag, "Cache-Control": cache})
+        if self.command == "HEAD":
+            return
+        with open(path, "rb") as fh:
+            shutil.copyfileobj(fh, self.wfile, 64 * 1024)
+
+    def static(self, path: str) -> None:
+        rel = path.lstrip("/")
+        if rel in ("", "index.html") or "." not in rel.rsplit("/", 1)[-1]:
+            index = ASSETS / "index.html"
+            if index.is_file():
+                return self.send_file(index, "text/html; charset=utf-8")
+            etag = '"placeholder"'
+            if self.headers.get("If-None-Match") == etag:
+                self.send_response(304)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self.headers_common("text/html; charset=utf-8", len(PLACEHOLDER), {"ETag": etag, "Cache-Control": "no-cache"})
+            if self.command != "HEAD":
+                self.wfile.write(PLACEHOLDER)
+            return
+        try:
+            target = self.app.data.safe_rel(ASSETS, rel, suffix="")
+        except DataError:
+            return self.send_error_json(404, "not found")
+        if not target.is_file():
+            return self.send_error_json(404, "not found")
+        return self.send_file(target)
+
+    # ── GET routes ──
+
+    def q(self, query: dict, name: str) -> str | None:
+        values = query.get(name)
+        return values[0] if values else None
+
+    def api_get(self, path: str, query: dict) -> None:
+        app, data, ctx = self.app, self.app.data, self.ctx(query)
+        if path == "/api/context":
+            return self.send_json(data.context(ctx))
+        if path == "/api/home":
+            return self.send_json(None, raw=data.home_view(ctx))
+        if path == "/api/project":
+            view = data.project_view(ctx)
+            for repo in app.engine.snapshot():
+                if repo["state"] == "needs-you" and app.visible_to({"level": repo["key"]}, ctx):
+                    view["needs_attention"].append({"kind": "sync", "text": f"{repo['key']}: {repo['error']}",
+                                                    "level": "project" if repo["key"].startswith("project:") else repo["key"]})
+            return self.send_json(view)
+        if path == "/api/board":
+            return self.send_json(None, raw=data.board(ctx, self.q(query, "level") or "project"))
+        if path == "/api/meetings":
+            return self.send_json(None, raw=data.meetings(ctx, self.q(query, "level") or "project"))
+        if path == "/api/meeting":
+            return self.send_json(data.meeting(ctx, self.q(query, "level") or "project", self.q(query, "file")))
+        if path == "/api/wiki":
+            return self.send_json(None, raw=data.wiki(ctx, self.q(query, "level") or "project"))
+        if path == "/api/wiki/page":
+            return self.send_json(data.wiki_page(ctx, self.q(query, "level") or "project", self.q(query, "path")))
+        if path == "/api/search":
+            return self.send_json(data.search(ctx, self.q(query, "q"), self.q(query, "scope")))
+        if path == "/api/glia":
+            return self.send_json(data.glia(ctx))
+        if path == "/api/reasoning":
+            return self.send_json(data.reasoning(ctx, self.q(query, "phase")))
+        if path == "/api/commands":
+            return self.send_json(data.commands())
+        if path == "/api/news":
+            return self.send_json(data.news())
+        if path == "/api/settings":
+            return self.send_json(data.settings(ctx))
+        if path == "/api/sync":
+            repos = [app.public_event({**r, "level": r["key"]}, ctx) for r in app.engine.snapshot()
+                     if app.visible_to({"level": r["key"]}, ctx)]
+            return self.send_json({"repos": repos})
+        if path == "/api/events":
+            return self.events(ctx, query)
+        match = re.match(r"^/api/jobs/([^/]+)/stream$", path)
+        if match:
+            return self.job_stream(match.group(1))
+        raise DataError(404, f"no route {path}")
+
+    # ── POST routes ──
+
+    def api_post(self, path: str, query: dict, body: dict, bearer: bool) -> None:
+        app, ctx = self.app, self.ctx(query)
+        if isinstance(body.get("ctx"), str):
+            ctx = app.context_for(body["ctx"], ctx.screen)
+        if path.startswith("/api/tasks/"):
+            return self.send_json(self.task_write(path.rsplit("/", 1)[-1], ctx, body))
+        if path == "/api/push":
+            return self.push(ctx, body)
+        if path == "/api/settings":
+            result = app.data.set_settings(ctx, body)
+            if result["settings"] and "flowie" in app.engine.repos:
+                app.engine.record("flowie", ["app/settings.json"], "app: settings", None)
+            app.poll()
+            return self.send_json(result)
+        if path == "/api/claude/ask":
+            return self.send_json(self.ask(ctx, body))
+        if path == "/api/bridge":
+            return self.send_json(self.bridge(ctx, body))
+        if path == "/api/visibility":
+            known = app.hub.set_visible(str(body.get("client") or ""), bool(body.get("visible")))
+            return self.send_json({"ok": known})
+        if path == "/api/sync/retry":
+            key = self.sync_key(ctx, body.get("level"))
+            threading.Thread(target=app.engine.clear_conflict, args=(key,), daemon=True).start()
+            return self.send_json({"ok": True})
+        if path == "/api/stop":
+            self.send_json({"ok": True, "stopping": True})
+            threading.Thread(target=app.stop, daemon=True).start()
+            return
+        raise DataError(404, f"no route {path}")
+
+    def sync_key(self, ctx: Context, level) -> str:
+        lv = self.app.data.level(ctx, level if isinstance(level, str) else None)
+        key = self.app.sync_key(lv)
+        if key not in self.app.engine.repos:
+            self.app.refresh_repos()
+        if key not in self.app.engine.repos:
+            raise DataError(409, f"{lv.key} is not a git repository the app syncs")
+        return key
+
+    def task_write(self, action: str, ctx: Context, body: dict) -> dict:
+        app, data = self.app, self.app.data
+        tk = script("tasks")
+        today = data.today().isoformat()
+        handle = data.handle()
+        if action == "take":
+            hive = str(body.get("hive") or "")
+            hive_folder = hive[len("hive:"):] if hive.startswith("hive:") else hive
+            data.level(ctx, "flowie")
+            slug = self.slug(body.get("slug"))
+            with app.engine.locked("flowie"):
+                try:
+                    result = asdict(tk.take(data.home, hive_folder or None, slug, today, commit=False))
+                except tk.Finding as exc:
+                    raise DataError(409, str(exc), str(exc)) from exc
+                except tk.UsageError as exc:
+                    raise DataError(400, str(exc)) from exc
+                sync = self.record("flowie", [result["path"]], f"tasks: take {slug}", None)
+            app.poll()
+            return {**result, **sync}
+        if action not in ("move", "add", "edit"):
+            raise DataError(404, f"no route /api/tasks/{action}")
+        lv = data.level(ctx, body.get("level") if isinstance(body.get("level"), str) else None)
+        key = app.sync_key(lv)
+        with app.engine.locked(key):
+            try:
+                if action == "move":
+                    move = tk.move(lv.kind, lv.root, self.slug(body.get("slug")), str(body.get("to") or ""), today,
+                                   commit=False, home=data.home)
+                    result = asdict(move)
+                    paths = [result["path_from"], result["path_to"]]
+                    message = f"tasks: move {result['slug']} → {result['to']}"
+                    if move.pointer:
+                        hive_move = move.pointer["hive"]
+                        hive_root = tk.hive_for(data.home, move.pointer["ref"].split("#")[0][len("hive:"):])
+                        if hive_root is not None and hive_move.get("moved"):
+                            own = self.owner_of(hive_root / hive_move["path_to"]) == handle
+                            result["hive_sync"] = self.record(f"hive:{hive_root.name}",
+                                                              [hive_move["path_from"], hive_move["path_to"]],
+                                                              f"tasks: move {hive_move['slug']} → {hive_move['to']}",
+                                                              "task", own)
+                        paths = sorted({result["path_from"], result["path_to"]})
+                        message = f"tasks: move pointer {result['slug']} → {result['to']}"
+                    if not move.moved:
+                        app.poll([lv])
+                        return {**result, "sync": "none", "needs_push": False}
+                    own = self.owner_of(lv.root / result["path_to"]) == handle and handle is not None
+                elif action == "add":
+                    fields = {k: body[k] for k in tk.EDITABLE if k in body}
+                    change = tk.add(lv.kind, lv.root, fields, today, body.get("column"), str(body.get("notes") or ""),
+                                    commit=False)
+                    result = asdict(change)
+                    paths, message, own = [result["path"]], f"tasks: add {result['slug']}", False
+                else:
+                    fields = body.get("fields") or {}
+                    if not isinstance(fields, dict):
+                        raise DataError(400, "fields must be an object")
+                    notes = body.get("notes")
+                    change = tk.edit(lv.kind, lv.root, self.slug(body.get("slug")), fields, today,
+                                     notes if isinstance(notes, str) else None, commit=False)
+                    result = asdict(change)
+                    if "nothing changed" in result["notes"]:
+                        return {**result, "sync": "none", "needs_push": False}
+                    paths, message = [result["path"]], f"tasks: edit {result['slug']}"
+                    own = handle is not None and change.owner == handle
+            except tk.Finding as exc:
+                raise DataError(409, str(exc), str(exc)) from exc
+            except tk.UsageError as exc:
+                raise DataError(400, str(exc)) from exc
+            prefix = "" if lv.kind != "project" else ".neuroflow/"
+            sync = self.record(key, [prefix + p for p in paths], message, "task", own)
+        data.invalidate(lv)
+        app.poll([lv])
+        return {**result, **sync}
+
+    def record(self, key: str, paths: list[str], message: str, category: str | None, own: bool = False) -> dict:
+        engine = self.app.engine
+        if key not in engine.repos:
+            self.app.refresh_repos()
+        if key not in engine.repos:
+            return {"sync": "local", "needs_push": False}
+        return engine.record(key, paths, message, category, own)
+
+    def owner_of(self, path: Path) -> str | None:
+        return script("tasks").frontmatter(app_data.read_text(path) or "").get("owner") or None
+
+    def slug(self, value) -> str:
+        if not isinstance(value, str) or not re.match(r"^[a-z0-9][a-z0-9-]{0,80}$", value):
+            raise DataError(400, "slug must be a task slug (a-z, 0-9, -)")
+        return value
+
+    def push(self, ctx: Context, body: dict) -> None:
+        if body.get("confirm") is not True:
+            raise DataError(400, "a push needs confirm: true, after the person saw what leaves")
+        files = body.get("files")
+        if not isinstance(files, list) or any(not isinstance(f, str) for f in files):
+            raise DataError(400, "files must list exactly what is pending (GET /api/sync)")
+        key = self.sync_key(ctx, body.get("level"))
+        try:
+            result = self.app.engine.push(key, files, True)
+        except ValueError as exc:
+            raise DataError(409, str(exc), "pending-mismatch") from exc
+        except (PermissionError, RuntimeError) as exc:
+            raise DataError(400, str(exc)) from exc
+        return self.send_json(result)
+
+    # ── Claude: jobs, threads, the bridge ──
+
+    def ask(self, ctx: Context, body: dict) -> dict:
+        app = self.app
+        if ctx.screen:
+            raise DataError(403, "not on a shared screen")
+        prompt = body.get("prompt")
+        if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 20000:
+            raise DataError(400, "prompt must be 1-20000 characters")
+        thread = body.get("thread")
+        if thread is not None and (not isinstance(thread, str) or not THREAD_RE.match(thread)):
+            raise DataError(400, "thread must be a thread id (a-z, 0-9, -)")
+        thread = thread or datetime.now().strftime("t-%Y%m%d-") + secrets.token_hex(3)
+        context = body.get("context")
+        preface = ""
+        if isinstance(context, dict) and context:
+            preface = "Context from the neuroflow app: " + json.dumps(context, ensure_ascii=False)[:4000] + "\n\n"
+        elif isinstance(context, str) and context.strip():
+            preface = "Context from the neuroflow app: " + context.strip()[:4000] + "\n\n"
+        flowie = app.data.flowie_root()
+        thread_file = flowie / "app" / "threads" / f"{thread}.jsonl" if flowie.is_dir() else None
+        session = None
+        if thread_file is not None and thread_file.is_file():
+            for line in (app_data.read_text(thread_file) or "").splitlines():
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(row, dict) and row.get("session"):
+                    session = str(row["session"])
+        claude = app.claude or shutil.which("claude") or "claude"
+        argv = [claude, "-p", preface + prompt, "--output-format", "stream-json", "--verbose",
+                "--allowedTools", "Read,Glob,Grep"]
+        if session:
+            argv += ["--resume", session]
+        jid = "j-" + secrets.token_hex(6)
+        job = Job(jid, thread)
+        app.jobs[jid] = job
+        cwd = ctx.root or (flowie if flowie.is_dir() else app.home)
+        if thread_file is not None:
+            self.append_thread(thread_file, {"at": utc_iso(), "role": "user", "prompt": prompt,
+                                             "context": context if isinstance(context, (dict, str)) else None, "job": jid})
+
+        def work() -> None:
+            app.hub.publish({"type": "job", "job": jid, "state": "running", "thread": thread})
+            try:
+                code = app.runner(argv, Path(cwd), job.add, job.stop)
+            except Exception as exc:  # noqa: BLE001
+                job.add(json.dumps({"type": "error", "error": str(exc)}))
+                code = 1
+            job.finish(code)
+            if thread_file is not None:
+                self.append_thread(thread_file, {"at": utc_iso(), "role": "assistant", "text": job.result, "job": jid,
+                                                 "code": code, "session": job.session})
+                if "flowie" in app.engine.repos:
+                    rel = thread_file.relative_to(flowie).as_posix()
+                    try:
+                        app.engine.record("flowie", [rel], f"app: thread {thread}", None)
+                    except Exception:  # noqa: BLE001
+                        pass
+            app.hub.publish({"type": "job", "job": jid, "state": "done", "code": code, "thread": thread})
+
+        threading.Thread(target=work, name=f"nf-app-{jid}", daemon=True).start()
+        return {"job": jid, "thread": thread, "stream": f"/api/jobs/{jid}/stream"}
+
+    def append_thread(self, path: Path, row: dict) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "ab") as fh:
+            fh.write((json.dumps(row, ensure_ascii=False) + "\n").encode("utf-8"))
+
+    def bridge(self, ctx: Context, body: dict) -> dict:
+        if ctx.screen:
+            raise DataError(403, "not on a shared screen")
+        command = body.get("command")
+        if not isinstance(command, str) or not command.startswith("/") or len(command) > 500 \
+                or any(ord(ch) < 32 for ch in command):
+            raise DataError(400, "command must be one line starting with / (at most 500 characters)")
+        rid = "r-" + secrets.token_hex(6)
+        row = {"id": rid, "at": utc_iso(), "command": command, "context": ctx.id,
+               "project": str(ctx.root) if ctx.root else None, "status": "pending"}
+        path = app_dir(self.app.home) / "requests.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "ab") as fh:
+            fh.write((json.dumps(row, ensure_ascii=False) + "\n").encode("utf-8"))
+        return {"id": rid, "queued": True}
+
+    # ── server-sent events ──
+
+    def sse_start(self) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+
+    def sse_send(self, event: str, data: dict, eid: int | None = None) -> None:
+        text = (f"id: {eid}\n" if eid is not None else "") + f"event: {event}\n" + "data: " + encode(data).decode("utf-8") + "\n\n"
+        self.wfile.write(text.encode("utf-8"))
+        self.wfile.flush()
+
+    def events(self, ctx: Context, query: dict) -> None:
+        app = self.app
+        visible = (self.q(query, "visible") or "1") not in ("0", "false")
+        try:
+            last = int(self.headers.get("Last-Event-ID") or self.q(query, "since") or 0)
+        except ValueError:
+            last = 0
+        sub = app.hub.subscribe(ctx, visible)
+        try:
+            self.sse_start()
+            self.wfile.write(b"retry: 3000\n\n")
+            self.sse_send("ready", {"type": "ready", "client": sub.id, "context": ctx.id})
+            for event in app.hub.since(last):
+                if app.visible_to(event, ctx):
+                    self.sse_send(event["type"], app.public_event(event, ctx), event["id"])
+            while not app.stopping.is_set():
+                try:
+                    event = sub.queue.get(timeout=HEARTBEAT)
+                except queue.Empty:
+                    self.wfile.write(b": keep-alive\n\n")
+                    self.wfile.flush()
+                    continue
+                if event is None:
+                    break
+                if app.visible_to(event, ctx):
+                    self.sse_send(event["type"], app.public_event(event, ctx), event["id"])
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+            pass
+        finally:
+            app.hub.unsubscribe(sub)
+
+    def job_stream(self, jid: str) -> None:
+        if not JOB_RE.match(jid):
+            raise DataError(400, "not a job id")
+        job = self.app.jobs.get(jid)
+        if job is None:
+            raise DataError(404, "no such job")
+        sent = 0
+        try:
+            self.sse_start()
+            while True:
+                with job.cond:
+                    while sent >= len(job.lines) and not job.done:
+                        job.cond.wait(HEARTBEAT)
+                        if sent >= len(job.lines) and not job.done:
+                            break
+                    rows = job.lines[sent:]
+                    done = job.done and sent + len(rows) >= len(job.lines)
+                for row in rows:
+                    self.sse_send("line", row, sent)
+                    sent += 1
+                if not rows and not done:
+                    self.wfile.write(b": keep-alive\n\n")
+                    self.wfile.flush()
+                if done:
+                    self.sse_send("end", {"type": "end", "job": jid, "code": job.code, "result": job.result,
+                                          "thread": job.thread})
+                    return
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+            return
+
+
+def run(home: Path, port: int = DEFAULT_PORT, root: Path | None = None, screen: bool = False,
+        idle_seconds: float = IDLE_SECONDS, sync: bool = True) -> int:
+    """Serve in the foreground until stopped (app.py serve)."""
+    app = App(home, root=root, screen=screen, idle_seconds=idle_seconds, sync=sync)
+    app.start(port, background=False)
+    try:
+        assert app.server is not None
+        app.server.serve_forever(poll_interval=0.5)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        app.stop()
+        if app.server is not None:
+            app.server.server_close()
+    return 0

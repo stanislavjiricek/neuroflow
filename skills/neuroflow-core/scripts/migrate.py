@@ -11,7 +11,7 @@ The project (the default; found by walking up from --root):
   - personal fields (auto_issue_reporting, researcher name, writing_style, zotero,
     notification / wellbeing settings) -> ~/.neuroflow/user.yaml, only with --move-personal
   - reasoning/*.json arrays -> *.jsonl, one element per line; the old file is kept as *.json.bak
-  - missing .gitattributes (merge=union) and .gitignore (local tier) lines
+  - missing .gitattributes (merge=union, merge=neuroflow-task) and .gitignore (local tier) lines
   - the project's .claude/CLAUDE.md neuroflow block -> the static block, when it names a phase
   Only reports (never edits):
   - neuroflow blocks in ~/.claude/CLAUDE.md, .github/copilot-instructions.md and AGENTS.md
@@ -23,6 +23,7 @@ Your flowie (--flowie) and team hives (--hive NAME, --hives), instead of the pro
   - a task's project: that names a repository (repo-a, org/repo-a) instead of a project card ->
     the id of the one card whose repos list it (#266: an older /meeting --close wrote the name)
   - .gitignore: integrations.json (flowie) or sync.json (hive) added when it is missing
+  - .gitattributes: the merge rules (tasks/**/*.md merge=neuroflow-task, app/**/*.jsonl merge=union) when missing
   - a hive member's own untracked sync.json -> .git/neuroflow-sync.json in that clone (machine-local,
     never staged): the hive repository can then never track or publish it
   Only reports (never edits): integrations.json or sync.json tracked by git; a task file that is
@@ -1543,6 +1544,15 @@ def plan_level(plan: LevelPlan, today: str) -> None:
         else:
             plan.write(ignore, sc.append_lines_text(existing, header, [name]), sc.detect_newline(existing),
                        f"add {name}: it stays on this machine")
+    attributes = plan.root / ".gitattributes"
+    missing = sc.missing_lines(attributes, sc.LEVEL_GITATTRIBUTES_LINES)
+    if missing:
+        existing = read_utf8(attributes) if attributes.exists() else None
+        if attributes.exists() and existing is None:
+            plan.report.append({"path": ".gitattributes", "message": f"{NOT_UTF8}, so the merge rules are not added"})
+        else:
+            plan.write(attributes, sc.append_lines_text(existing, sc.GITATTRIBUTES_HEADER, missing),
+                       sc.detect_newline(existing), f"add {len(missing)} merge rule(s): {', '.join(missing)}")
     tracked = plan.git and git(plan.root, "ls-files", "--error-unmatch", "--", name).returncode == 0
     if plan.level == "hive" and plan.is_repo:
         plan_hive_state(plan, name, tracked)

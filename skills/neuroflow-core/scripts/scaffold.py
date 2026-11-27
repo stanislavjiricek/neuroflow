@@ -34,15 +34,22 @@ from pathlib import Path
 
 SCHEMA_VERSION = 1
 
-# Contract C4: union merge for append-only project memory.
+# Contract C4: union merge for append-only project memory, and the field-level task merge driver
+# (merge_task.py; its driver line lives in each clone's .git/config, set by `merge_task.py --install`).
 GITATTRIBUTES_LINES = [
     ".neuroflow/reasoning/*.jsonl merge=union",
     ".neuroflow/sessions/*.md merge=union",
     ".neuroflow/fails/*.md merge=union",
     ".neuroflow/preregistration/deviations.md merge=union",
     ".neuroflow/data-analyze/multiverse.md merge=union",
+    ".neuroflow/tasks/**/*.md merge=neuroflow-task",
 ]
-GITATTRIBUTES_HEADER = "# neuroflow: union merge for append-only project memory (neuroflow-core, Merge safety)"
+GITATTRIBUTES_HEADER = "# neuroflow: merge rules for project memory (neuroflow-core, Merge safety)"
+# The same rules for a flowie or hive repository, where tasks/ and app/ sit at the top (migrate.py --flowie / --hive).
+LEVEL_GITATTRIBUTES_LINES = [
+    "tasks/**/*.md merge=neuroflow-task",
+    "app/**/*.jsonl merge=union",
+]
 
 # Contract C5: local-tier paths are never committed.
 GITIGNORE_LINES = [

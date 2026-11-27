@@ -165,6 +165,9 @@ It also adds union-merge rules to `.gitattributes`, so append-only logs (decisio
 .neuroflow/fails/*.md merge=union
 .neuroflow/preregistration/deviations.md merge=union
 .neuroflow/data-analyze/multiverse.md merge=union
+.neuroflow/tasks/**/*.md merge=neuroflow-task
 ```
+
+The last line hands task files to neuroflow's task merge driver: when two people change one task at once (one moves it, the other sets its due date), the fields merge one by one and a field both changed keeps the later edit. Your flowie and the team's hive get the same rules. The driver is set up once per clone (git keeps it in `.git/config`); `/app`, `/hive --init` and `/neuroflow:migrate` do that for you.
 
 Everything else in `.neuroflow/` should be git-tracked — it is the shared memory of your project and should be part of the repo.

@@ -390,5 +390,70 @@ class HabitTest(unittest.TestCase):
         self.assertEqual(self.habits()["via_meeting"], 1)
 
 
+@unittest.skipUnless(shutil.which("git"), "needs git")
+class AddEditTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.home = Path(self._tmp.name) / "home"
+        self.flowie = self.home / ".neuroflow" / "flowie"
+        init_repo(self.flowie)
+        (self.flowie / "tasks" / "active").mkdir(parents=True)
+        (self.flowie / "tasks" / "active" / "rerun-ica.md").write_bytes(TASK.replace("\n", "\r\n").encode("utf-8"))
+        commit_all(self.flowie)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def cli(self, *args: str) -> tuple[int, dict | str]:
+        return run(*args[:1], "--level", "flowie", "--home", str(self.home), "--today", "2026-11-27", "--json", *args[1:])
+
+    def test_add_writes_the_format_takes_a_free_slug_and_commits_by_path(self) -> None:
+        code, result = self.cli("add", "--title", "Re-run ICA on sub-07", "--owner", "@jana", "--due", "2026-12-01",
+                                "--tags", "eeg, qc", "--project", "oddball-eeg", "--notes", "Why: the channel map.")
+        self.assertEqual(code, 0, result)
+        self.assertEqual((result["slug"], result["column"], result["needs_push"]), ("re-run-ica-on-sub-07", "inbox", True))
+        text = (self.flowie / result["path"]).read_text(encoding="utf-8")
+        self.assertTrue(text.startswith('---\ntitle: "Re-run ICA on sub-07"\nstatus: inbox\nowner: jana\ndue: 2026-12-01\n'
+                                        "tags: [eeg, qc]\ncreated: 2026-11-27\nupdated: 2026-11-27\n"
+                                        'project: "oddball-eeg"\n---\n\nWhy: the channel map.\n'), text)
+        self.assertEqual(git(self.flowie, "status", "--porcelain").strip(), "")
+        code, again = self.cli("add", "--title", "Re-run ICA on sub-07")
+        self.assertEqual(again["slug"], "re-run-ica-on-sub-07-2")
+
+    def test_add_refuses_bad_fields(self) -> None:
+        for args in (("--title", "two\nlines"), ("--title", "ok", "--owner", "jana doe"),
+                     ("--title", "ok", "--due", "next week"), ("--title", "ok", "--column", "nowhere")):
+            code, result = self.cli("add", *args)
+            self.assertEqual(code, 1, args)
+            self.assertIn("finding", result)
+
+    def test_edit_sets_and_removes_fields_keeps_crlf_and_stamps_updated(self) -> None:
+        code, result = self.cli("edit", "--slug", "rerun-ica", "--set", "due=2026-12-24", "--unset", "owner",
+                                "--set", 'title=Re-run ICA "properly"')
+        self.assertEqual(code, 0, result)
+        self.assertEqual(sorted(result["changed"]), ["due", "owner", "title"])
+        data = (self.flowie / "tasks" / "active" / "rerun-ica.md").read_bytes()
+        text = data.decode("utf-8")
+        self.assertNotIn(b"\n", data.replace(b"\r\n", b""))
+        self.assertIn('title: "Re-run ICA \\"properly\\""\r\n', text)
+        self.assertNotIn("owner:", text)
+        self.assertIn("due: 2026-12-24\r\n", text)
+        self.assertIn("updated: 2026-11-27\r\n", text)
+        self.assertIn("Notes stay.", text)
+        self.assertTrue(result["committed"])
+
+    def test_edit_replaces_notes_and_a_pointer_takes_notes_only(self) -> None:
+        code, result = self.cli("edit", "--slug", "rerun-ica", "--notes", "New notes.")
+        self.assertEqual(code, 0, result)
+        self.assertTrue((self.flowie / "tasks" / "active" / "rerun-ica.md").read_bytes().endswith(b"---\r\n\r\nNew notes.\r\n"))
+        pointer = self.flowie / "tasks" / "active" / "team-task.md"
+        pointer.write_text("---\nref: hive:example-lab/hive#team-task\ncreated: 2026-11-27\n---\n", encoding="utf-8")
+        code, result = self.cli("edit", "--slug", "team-task", "--set", "due=2026-12-01")
+        self.assertEqual(code, 1)
+        code, result = self.cli("edit", "--slug", "team-task", "--notes", "mine")
+        self.assertEqual(code, 0, result)
+        self.assertNotIn("updated:", pointer.read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()
