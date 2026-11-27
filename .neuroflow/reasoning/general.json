@@ -93,5 +93,10 @@
     "statement": "Neuroflow tips under the spinner are dropped",
     "source": "maintainer planning session | 2026-11-27",
     "reasoning": "A mod cannot change the spinner tips and a plugin cannot add them"
+  },
+  {
+    "statement": "Every release gets an English 'What's new' video covering 100% of its changelog entry, made like the intro video and published on the site; chapters map every bullet to a time and V18 checks it",
+    "source": "maintainer planning session | 2026-11-27",
+    "reasoning": "A release is understood only if people see it; a chapter per bullet makes '100%' checkable"
   }
 ]

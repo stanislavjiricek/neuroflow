@@ -252,6 +252,20 @@ A local app beside Claude Code, never instead of it. The app is the cockpit; Cla
   - no shell `SessionStart` hook, which would duplicate the mod.
 - **`/news`**, `--all`, `/news {version}`.
 
+### 11b. What's new video (a release rule from now on)
+
+Every release gets an English "What's new in X.Y.Z" video that covers **100% of its changelog entry**. It is made with the same pipeline and style as the intro video and published on the site the same way.
+
+- **Production:** the intro video's pipeline, kept outside this repo (Remotion scenes in the ring style, edge-tts narration, synthesized music, `webencode.py`). App features are shown with real screenshots from the end-to-end tests.
+- **Hosting:** like the intro video. The mp4 is an asset of the GitHub Release `whats-new-X.Y.Z`, never a file in git; the poster is committed.
+  - `deploy-docs.yml` fetches it.
+  - The site shows it in the same `nf-video` figure: on the newest changelog entry and on a "What's new" spot on the landing page.
+  - `/news` links to it.
+- **Chapters:** `docs/assets/video/whats-new-X.Y.Z.json` maps every changelog bullet of the version to the time where the video covers it. The player shows the chapters, so a viewer can jump to each novelty.
+- **Coverage check (V18):** the newest changelog entry must have its chapters file, with a time for every bullet, plus the poster and the video markup. A missing bullet fails the PR. This is what "100%" means.
+- **Release workflow:** neuroflow-develop gets the step. The video is made after the release's features are final, before the merge.
+- **0.2.32:** the video is the last step before the release is merged. The length and size labels follow the intro video's rules (`docs/maintenance/automation.md`).
+
 ### 12. Spinner verbs
 
 - **Alternation:** the mod alternates built-in and neuroscience verbs 1:1, drawn from a shuffle bag of 50 verbs in four groups (neuron, signal and dynamics, statistics and ML, memory).
@@ -282,6 +296,7 @@ A local app beside Claude Code, never instead of it. The app is the cockpit; Cla
 5. App A7–A8, then A9.
 6. Item 7.
 7. Release: changelog with In short, README What's new, docs, migrate, bump, `validate_pr.py`, tests, sentinel-dev.
+8. The What's new video (11b) with chapters for every changelog bullet, uploaded as a release asset; then the merge, which waits for the maintainer.
 
 ## Testing layers
 
