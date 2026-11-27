@@ -8,6 +8,8 @@ tags:
 reads:
   - .neuroflow/project_config.md
   - .neuroflow/flow.md
+  - ~/.neuroflow/index/recall.sqlite   # memory: the recall index (neuroflow-core → Recall index), updated by the query
+  - skills/neuroflow-core/scripts/recall.py
 writes: []
 lifecycle: light
 ---
@@ -20,7 +22,7 @@ Read the `neuroflow:phase-search` skill first. Then follow the neuroflow-core li
 
 ## What this command does
 
-Performs a lightweight, scoped search across either the project's neuroflow memory (`.neuroflow/`) or the broader project codebase. Uses `flow.md` files as a fast index to avoid reading every file. Returns a brief summary.
+Performs a lightweight, scoped search across either the project's neuroflow memory (`.neuroflow/`) or the broader project codebase. A `memory` search asks the recall index first (neuroflow-core → **Recall index**); without it, and for `project`, it uses `flow.md` files as a fast index to avoid reading every file. Returns a brief summary.
 
 This is not a literature search. For papers, use `/ideation` → Explore literature; standing literature queries are pinned in `.neuroflow/ideation/watch.md` (findable here with `memory:`), with free PubMed / bioRxiv alerts recommended for them.
 
@@ -71,7 +73,8 @@ For `project` scope, `.neuroflow/` is optional — proceed if the working direct
 
 Follow the `neuroflow:phase-search` skill instructions exactly:
 
-- Read `flow.md` as the index first
+- `memory`: query the recall index first; its hits name the files and lines to read
+- Without the index (exit `2`), and for `project`: read `flow.md` as the index first
 - Search only what the index points to as relevant
 - Do not open files that the index gives no reason to open
 
@@ -88,4 +91,4 @@ Found in:
 Summary: <2–4 sentences>
 ```
 
-Do not write anything to `.neuroflow/` or anywhere else — this command is read-only.
+Do not write anything to `.neuroflow/` or anywhere else — this command is read-only. (The recall index in `~/.neuroflow/index/` updates itself on every query: it is derived, machine-local data, not project memory.)

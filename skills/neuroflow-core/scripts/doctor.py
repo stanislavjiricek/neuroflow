@@ -13,6 +13,8 @@ which is `nf_check.py` / `/sentinel`):
 - the person's flowie, when it is set up: commits in ~/.neuroflow/flowie not pushed to its upstream,
   uncommitted changes there (a count and up to three paths, never file contents), and auto-sync failures
   waiting in ~/.neuroflow/flowie-sync.log — /neuroflow:flowie --sync resolves all three
+- the recall index (~/.neuroflow/index/recall.sqlite, recall.py): its size, last update, and whether this
+  Python's SQLite has FTS5 — information only, since /search falls back to flow.md without it
 
 Usage:
     python doctor.py [--project PATH] [--json]
@@ -29,6 +31,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import time
@@ -45,6 +48,14 @@ def _load_nf_check():
 
 
 nfc = _load_nf_check()
+
+
+def _load_recall():
+    """recall.py is the one home of the recall index: its FTS5 probe and its file's place."""
+    spec = importlib.util.spec_from_file_location("recall_for_doctor", Path(__file__).with_name("recall.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 VERSION_FLOOR = (2, 1, 292)
 KNOWN_SCHEMA = nfc.SUPPORTED_NF_SCHEMA
@@ -274,6 +285,37 @@ def check_flowie(checks: list[dict], home: Path | None) -> None:
         check(checks, "flowie-sync-log", "warn", f"{len(failures)} flowie auto-sync failure(s){since} in ~/.neuroflow/flowie-sync.log — run /neuroflow:flowie --sync to resolve")
 
 
+def check_recall(checks: list[dict], home: Path | None) -> None:
+    """The recall index (neuroflow-core → Recall index): read-only — it is never built or changed here."""
+    if home is None:
+        return
+    try:
+        recall = _load_recall()
+    except (OSError, ImportError, SyntaxError) as exc:
+        check(checks, "recall", "info", f"recall index: recall.py could not load ({exc})")
+        return
+    if not recall.fts5_available():
+        check(checks, "recall", "info", f"recall index unavailable: this Python's SQLite ({sqlite3.sqlite_version}) has no FTS5 — /search memory reads flow.md instead")
+        return
+    index = home / ".neuroflow" / "index" / "recall.sqlite"
+    if not index.is_file():
+        check(checks, "recall", "info", "recall index not built yet (FTS5 available) — the first /neuroflow:search memory builds it")
+        return
+    size = sum(path.stat().st_size for path in (index, Path(f"{index}-wal")) if path.exists())
+    try:
+        con = sqlite3.connect(f"{index.as_uri()}?mode=ro", uri=True, timeout=1.0)
+        try:
+            chunks = con.execute("SELECT count(*) FROM chunks").fetchone()[0]
+            row = con.execute("SELECT value FROM meta WHERE key='updated_at'").fetchone()
+        finally:
+            con.close()
+    except sqlite3.Error as exc:
+        check(checks, "recall", "info", f"recall index at {index} could not be read ({exc}) — delete it; the next query rebuilds it")
+        return
+    updated = row[0] if row else "never"
+    check(checks, "recall", "ok", f"recall index: {chunks} chunks, {size / 1_048_576:.1f} MB, updated {updated} (FTS5 available)")
+
+
 def utf8_stdio() -> None:
     """Make stdout and stderr UTF-8, so a path in any script survives a Windows pipe."""
     for stream in (sys.stdout, sys.stderr):
@@ -307,6 +349,7 @@ def main(argv: list[str] | None = None) -> int:
     check_git(checks, project, now)
     check_git_files(checks, project)
     check_flowie(checks, home)
+    check_recall(checks, home)
     if args.json:
         print(json.dumps({"project": str(project), "checks": checks}, indent=1))
     else:
