@@ -1424,6 +1424,11 @@ def cmd_status(args, ctx: Ctx) -> int:
     if root is None:
         print("no neuroflow project here", file=sys.stderr)
         return 2
+    if not (gl(root) / "rules.json").is_file():
+        # Not a glia project: report it, and leave no status.json behind for the mod to draw a card from.
+        emit(args, {"project": str(root), "rule_errors": ["no .neuroflow/glia/rules.json"], "attention": ["glia is not set up in this project — /neuroflow:glia --add"]},
+             ["glia is not set up in this project — /neuroflow:glia --add"])
+        return 1
     status = write_status(ctx, root)
     needs = attention(status)
     lines = [f"glia on {status['host'] or 'this machine (no glia_host)'}: {'on' if status['machine_on'] else 'off'}, "
