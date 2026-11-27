@@ -89,3 +89,6 @@ docs/agents/
 
 # The intro video: a GitHub Release asset that the docs deploy downloads (never committed)
 docs/assets/video/*.mp4
+
+# The /app sources: development dependencies (the build in skills/phase-app/assets/app/ is committed)
+skills/phase-app/web/node_modules/
