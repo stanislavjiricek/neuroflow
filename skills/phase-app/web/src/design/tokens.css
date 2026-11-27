@@ -1,0 +1,70 @@
+/* The app's design tokens. Colours are only ever the --nf-* tokens of /nf.css (docs/stylesheets/nf.css,
+   served by the app server): this file names their jobs and never holds a colour value of its own.
+   Light and dark follow the system; a forced theme is applied by theme.ts from the same stylesheet. */
+
+:root {
+  /* colour jobs */
+  --ap-stage: var(--nf-bg);
+  --ap-panel: var(--nf-raise);
+  --ap-field: var(--nf-field);
+  --ap-rule: var(--nf-line);
+  --ap-rule-strong: var(--nf-line2);
+  --ap-ink: var(--nf-fg);
+  --ap-ink-strong: var(--nf-strong);
+  --ap-body: var(--nf-text);
+  --ap-quiet: var(--nf-mute);
+  --ap-quieter: var(--nf-dim);
+  --ap-ghost: var(--nf-faint);
+  --ap-wash: var(--nf-mark);
+  --ap-warn: var(--nf-hl-number);
+  --ap-good: var(--nf-hl-string);
+  --ap-team: var(--nf-hl-special);
+
+  /* type: Albert Sans for the interface, DM Mono for data */
+  --ap-sans: 'Albert Sans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --ap-mono: 'DM Mono', ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Menlo, Consolas, monospace;
+  /* the scale: each size with its line on the 4 px grid */
+  --ap-t-micro: 11px;   --ap-l-micro: 16px;
+  --ap-t-small: 12px;   --ap-l-small: 16px;
+  --ap-t-data: 13px;    --ap-l-data: 20px;
+  --ap-t-body: 15px;    --ap-l-body: 24px;
+  --ap-t-lead: 18px;    --ap-l-lead: 28px;
+  --ap-t-title: 24px;   --ap-l-title: 32px;
+  --ap-t-display: 34px; --ap-l-display: 40px;
+  --ap-t-hero: 52px;    --ap-l-hero: 56px;
+  --ap-track-label: .16em;
+
+  /* space: the 4 px grid */
+  --ap-1: 4px;  --ap-2: 8px;  --ap-3: 12px; --ap-4: 16px; --ap-5: 20px;
+  --ap-6: 24px; --ap-8: 32px; --ap-10: 40px; --ap-12: 48px; --ap-16: 64px;
+
+  /* shape: pills act, panels hold, fields take input */
+  --ap-r-pill: 999px;
+  --ap-r-panel: 12px;
+  --ap-r-field: 4px;
+
+  /* motion: three durations, one easing */
+  --ap-fast: 120ms;
+  --ap-mid: 200ms;
+  --ap-slow: 320ms;
+  --ap-ease: cubic-bezier(.2, .7, .2, 1);
+
+  /* density: comfortable by default */
+  --ap-row: 40px;
+  --ap-pad: var(--ap-4);
+  --ap-gap: var(--ap-3);
+  --ap-card-pad: var(--ap-3);
+}
+
+:root[data-density='compact'] {
+  --ap-row: 28px;
+  --ap-pad: var(--ap-3);
+  --ap-gap: var(--ap-2);
+  --ap-card-pad: var(--ap-2);
+  --ap-t-body: 14px; --ap-l-body: 20px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --ap-fast: 0ms; --ap-mid: 0ms; --ap-slow: 0ms; }
+}
+:root[data-motion='reduce'] { --ap-fast: 0ms; --ap-mid: 0ms; --ap-slow: 0ms; }
