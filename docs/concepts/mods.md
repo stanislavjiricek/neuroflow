@@ -15,7 +15,7 @@ What became of each idea in the review behind the mod is in the [design record](
 
 !!! warning "Early access"
     Claude Code function hooks are an early-access API that changes between releases. The mod is tested against a
-    minimum Claude Code version and a weekly canary on the latest release; when it cannot load, neuroflow keeps
+    minimum Claude Code version and on the latest release, in every pull request and in a daily canary; when it cannot load, neuroflow keeps
     working as a plain plugin.
 
 ---
@@ -445,8 +445,10 @@ frozen files for collaborators without the mod, and records that state what they
   uses them. `$.env.get` takes literal names only.
 - Every gating hook has a `.catch`: guards deny when they fail; observers pass the call through.
 - Check with `claude plugin validate .` and `claude plugin test .` from the repo root. CI runs both on the Claude Code
-  version the mod is tested from, then `python scripts/automation/mod_policy.py`, which compares the events the module
+  version the mod is tested from and on the newest release, then `python scripts/automation/mod_types.py`, which fails on
+  any TypeScript error the validator reports against that release (it prints them as warnings), and
+  `python scripts/automation/mod_policy.py`, which compares the events the module
   hooks and the calls, environment variables and state the validator reports with `hooks/mod/policy.json`: anything
   new fails until a reviewer adds it (`--write` regenerates the file; commit it with the change it allows).
-- A weekly canary (`.github/workflows/mod-canary.yml`) runs the same checks on the newest Claude Code release and
-  opens an issue when the mod breaks there.
+- A daily canary (`.github/workflows/mod-canary.yml`) runs the same checks on the newest Claude Code release, opens an
+  issue when the mod breaks there, and closes those issues on its first green run.

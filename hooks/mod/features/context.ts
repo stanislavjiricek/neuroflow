@@ -110,7 +110,7 @@ export const parseWikiIndex = (text: string, level: string, base: string): NfWik
   for (const line of text.split(/\r?\n/)) {
     const match = /^\|\s*\[([^\]]+)\]\(([^)]+)\)\s*\|\s*([^|]*)\|/.exec(line)
     if (match === null) continue
-    out.push({ level, title: match[1].trim(), path: `${base}/${match[2].trim()}`, summary: match[3].trim() })
+    out.push({ level, title: (match[1] ?? '').trim(), path: `${base}/${(match[2] ?? '').trim()}`, summary: (match[3] ?? '').trim() })
   }
   return out
 }
@@ -133,7 +133,7 @@ export const wikiMatches = (prompt: string, pages: readonly NfWikiPage[], max = 
   for (const set of titleWords) for (const word of set) counts.set(word, (counts.get(word) ?? 0) + 1)
   for (const [word, count] of counts) if (pages.length >= 6 && count > pages.length / 3) common.add(word)
   const scored = pages.map((page, index) => {
-    const inTitle = [...titleWords[index]].filter(word => asked.has(word) && !common.has(word)).length
+    const inTitle = [...(titleWords[index] ?? [])].filter(word => asked.has(word) && !common.has(word)).length
     const inSummary = new Set(words(page.summary).filter(word => asked.has(word) && !common.has(word))).size
     return { page, inTitle, score: inTitle * 2 + inSummary }
   })
@@ -273,7 +273,7 @@ export const registerContext = (on: On, _opts: NfOptions): void => {
     const typed = /^\s*\/(?:neuroflow:)?([a-z0-9-]+)/i.exec(e.text)
     if (typed === null) return next(e)
     const command = await read($, activeCommandAtom)
-    if (command === null || command.name !== typed[1].toLowerCase() || command.lifecycle === 'quiet') return next(e)
+    if (command === null || command.name !== (typed[1] ?? '').toLowerCase() || command.lifecycle === 'quiet') return next(e)
     const io = ioOf($)
     const notes = [pluginNote($.plugin.root, manifestVersion(await io.read(join($.plugin.root, '.claude-plugin/plugin.json'))))]
     const scope = await read($, scopeAtom)
@@ -286,7 +286,7 @@ export const registerContext = (on: On, _opts: NfOptions): void => {
   }).catch(($, e, next) => next(e))
 
   // M133: wiki pages a typed prompt names are attached as data (never for slash commands).
-  on('prompt.submit', { origin: { kind: ['composer', 'bridge'] } }, async ($, e, next) => {
+  on('prompt.submit', { origin: { kind: /^(composer|bridge)$/ } }, async ($, e, next) => {
     const scope = await read($, scopeAtom)
     if (!scope?.isActive || /^\s*\//.test(e.text)) return next(e)
     const matches = wikiMatches(e.text, await read($, wikiIndexAtom))

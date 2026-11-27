@@ -4,6 +4,7 @@ import { parseLegacyConfig, parseYamlSubset, splitFrontmatter } from '../lib/fro
 import { readOptions } from '../lib/options'
 import { fold, isInside, relativeTo, resolveFrom, toSlash } from '../lib/paths'
 import { parseTimeline } from '../lib/project'
+import { must } from './strict'
 
 describe('frontmatter', () => {
   test('reads the C1 config contract', () => {
@@ -79,8 +80,8 @@ describe('timeline', () => {
       '| 2026-10-08 | Lab meeting | |',
     ].join('\n'), now)
     expect(rows.map(row => row.date)).toEqual(['2026-10-08', '2026-10-10'])
-    expect(rows[0].daysLeft).toBe(1)
-    expect(rows[1].what).toBe('Abstract deadline')
-    expect(rows[1].gates).toBe('paper')
+    expect(must(rows[0], 'the first row').daysLeft).toBe(1)
+    expect(must(rows[1], 'the second row').what).toBe('Abstract deadline')
+    expect(must(rows[1], 'the second row').gates).toBe('paper')
   })
 })

@@ -4,7 +4,7 @@ title: Maintenance Automation
 
 # Maintenance Automation
 
-Six GitHub Actions workflows maintain **neuroflow**. Three scheduled ones post reports to GitHub Discussions, a weekly canary tests the neuroflow mod against the newest Claude Code release, one validates every pull request and push to `main`, and one deploys the documentation site. The three report workflows read the repo's own specification files (skills, commands, agents, docs) as their ground truth ("Option A"), so their output is always grounded in what the repo actually contains.
+Six GitHub Actions workflows maintain **neuroflow**. Three scheduled ones post reports to GitHub Discussions, a daily canary tests the neuroflow mod against the newest Claude Code release, one validates every pull request and push to `main`, and one deploys the documentation site. The three report workflows read the repo's own specification files (skills, commands, agents, docs) as their ground truth ("Option A"), so their output is always grounded in what the repo actually contains.
 
 ---
 
@@ -15,7 +15,7 @@ Six GitHub Actions workflows maintain **neuroflow**. Three scheduled ones post r
 | Daily Maintainer Report | Daily 20:00 UTC | [#167](https://github.com/stanislavjiricek/neuroflow/discussions/167) | No |
 | Sentinel-dev | Daily 20:00 UTC | [#168](https://github.com/stanislavjiricek/neuroflow/discussions/168) | Yes (auto-fixable only) |
 | Research Radar | Weekly, Friday 20:00 UTC | [#169](https://github.com/stanislavjiricek/neuroflow/discussions/169) | No |
-| Mod canary | Weekly, Monday 05:17 UTC | — (opens an issue when the mod breaks) | No |
+| Mod canary | Daily, 05:17 UTC | — (opens an issue when the mod breaks, closes it when it passes) | No |
 | Validate | Every pull request and push to `main` | — | No |
 | Deploy documentation | Every push to `main` | — | No |
 
@@ -166,13 +166,14 @@ schedule:
 2. `python -m unittest discover -s tests -p "test_*.py" -v` — unit tests for the repo checks, `bump_version.py`, the pre-push hook, a smoke test that feeds simulated tool events into the `hooks/hooks.json` commands, and the skills' portable scripts. Runs even when step 1 failed.
 3. `mkdocs build --strict` — the docs site builds without broken links.
 
-**`mod` job** (the neuroflow mod): installs Claude Code 2.1.292, the version the mod is tested from, then runs
+**`mod` job** (the neuroflow mod): runs twice, as a matrix — on Claude Code 2.1.292, the version the mod is tested from, and on the newest release (`latest`). Both are required, so a release that breaks the mod blocks every pull request until neuroflow is fixed. Each runs
 
 1. `claude plugin validate .` — the plugin manifest and its hooks module;
-2. `claude plugin test .` — the mod's tests in `hooks/mod/tests/`;
-3. `python scripts/automation/mod_policy.py` — compares the events the module hooks and the calls, environment variables and state the validator reports with the allowlist in `hooks/mod/policy.json`; anything new fails until a reviewer adds it.
+2. `python scripts/automation/mod_types.py` — fails on any TypeScript error the validator reports against that release (the validator prints them as warnings and exits 0); exit codes `0` clean or no `claude` CLI, `1` type errors, grouped by file, `2` the validator could not run;
+3. `claude plugin test .` — the mod's tests in `hooks/mod/tests/`;
+4. `python scripts/automation/mod_policy.py` — compares the events the module hooks and the calls, environment variables and state the validator reports with the allowlist in `hooks/mod/policy.json`; anything new fails until a reviewer adds it.
 
-Steps 2 and 3 run even when an earlier step failed.
+Steps 2 to 4 run even when an earlier step failed.
 
 The same validation runs locally from the repo root. To bump the version in all four places at once: `python scripts/automation/bump_version.py` (`--dry-run`, `--sync`, `--check`).
 
@@ -182,9 +183,9 @@ The same validation runs locally from the repo root. To bump the version in all 
 
 **Purpose:** Find out when a new Claude Code release breaks the neuroflow mod — function hooks are an early-access API that changes between releases — before users do.
 
-**Schedule:** weekly, Monday 05:17 UTC (`cron: "17 5 * * 1"`).
+**Schedule:** daily, 05:17 UTC (`cron: "17 5 * * *"`).
 
-**Steps:** installs the newest Claude Code (`@anthropic-ai/claude-code@latest`) and runs the `mod` job's three checks. When one fails, it opens an issue titled `mod canary: the neuroflow mod fails on Claude Code <version>`, unless an open issue with that title already exists.
+**Steps:** installs the newest Claude Code (`@anthropic-ai/claude-code@latest`) and runs the `mod` job's four checks. When one fails, it opens an issue titled `mod canary: the neuroflow mod fails on Claude Code <version>`, unless an open issue with that title already exists. When all pass, it closes every open canary issue with a comment naming the release and the run.
 
 ---
 

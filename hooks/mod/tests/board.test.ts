@@ -5,6 +5,9 @@ import { parseMeeting } from '../lib/project'
 import { buildBoard, cardLine, columnsFromConfig, parseTask } from '../lib/tasks'
 import { bandItems, meetingWhen, parseWellbeing } from '../features/views'
 import { fakeFs } from './fakefs'
+import { must, typed } from './strict'
+
+// A command as the person types it: the origin and presentation the engine stamps on `command.run`.
 
 describe('task board', () => {
   test('cards, overdue first, done counted not drawn', () => {
@@ -17,7 +20,7 @@ describe('task board', () => {
     expect(legacy.owner).toBe('jana')
     const board = buildBoard(columns, { active: [fine, late], review: [legacy], done: [fine, fine] })
     expect(board.columns.map(column => column.id)).toEqual(['inbox', 'active', 'review'])
-    expect(board.columns[1].cards[0].slug).toBe('rerun-ica')
+    expect(must(must(board.columns[1], 'second column').cards[0], 'first card').slug).toBe('rerun-ica')
     expect(board.done).toBe(2)
     expect(cardLine(late)).toBe('⚠ Rerun ICA @li due 10-01')
     expect(columnsFromConfig('{"columns":[{"id":"todo"},{"id":"doing","label":"Doing"}]}').map(c => c.label)).toEqual(['todo', 'Doing'])
@@ -34,8 +37,8 @@ describe('meetings and wellbeing in the band', () => {
     expect(meetingWhen(20 * 60, '2026-10-08T09:00:00', now)).toBe('tomorrow 09:00')
     const snap = { ethics: null, prereg: null, deadlines: [], problems: [], loops: [], meetings: [meeting], phase: null, recommendedPhases: [], loadedAt: now } as unknown as NfSnapshot
     const items = bandItems(snap, true)
-    expect(items[0].text).toBe('meeting "Lab meeting" in 60 min')
-    expect(items[0].actions?.map(action => action.args)).toEqual(['--prepare lab-2026-10-07', '--notes lab-2026-10-07'])
+    expect(must(items[0], 'first band item').text).toBe('meeting "Lab meeting" in 60 min')
+    expect(must(items[0], 'first band item').actions?.map(action => action.args)).toEqual(['--prepare lab-2026-10-07', '--notes lab-2026-10-07'])
   })
 
   test('wellbeing input: three scores 1–10, notes optional', () => {
@@ -56,7 +59,7 @@ describe('meetings and wellbeing in the band', () => {
     on('session.start', ($, e) => ({ cwd: e.cwd }))
     on('ui.open', () => ({ value: { isPlaced: true } }))
     await $.session.start({ cwd: root, surface: 'terminal', isInteractive: true })
-    const answer = await $.command.run({ command: 'neuroflow:tasks', args: '' })
+    const answer = await $.command.run({ command: 'neuroflow:tasks', args: '', ...typed })
     expect(answer.text).toContain('Task boards open')
     const pane = await $.ui.mount({
       plugin: 'neuroflow', surface: 'terminal', component: 'Pane', requestId: 'nf-board',

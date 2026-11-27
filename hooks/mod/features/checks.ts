@@ -129,7 +129,7 @@ export const registerChecks = (on: On, opts: NfOptions): void => {
   const citing = opts.citations && mayWrite(opts)
 
   // M030 — remember the citable files written in this turn, by any agent; they are checked when the turn ends.
-  on('tool.call', { tool: ['Write', 'Edit', 'MultiEdit'] }, async ($, e, next) => {
+  on('tool.call', { tool: /^(Write|Edit|MultiEdit)$/ }, async ($, e, next) => {
     const result = await next(e)
     if (!citing || result.deny !== undefined || result.isError === true) return result
     const scope = await read($, scopeAtom)

@@ -12,6 +12,7 @@ import type { NfSnapshot } from '../../../types'
 import { buttons, lines } from './drawn'
 import { fakeFs } from './fakefs'
 import { memIo } from './memio'
+import { must } from './strict'
 
 const HOME = '/home/me'
 const ROOT = '/work/proj'
@@ -79,7 +80,7 @@ describe('pending.json', () => {
   test('the project root matches as it was reached or as it resolves, in any case on Windows', () => {
     const pending = parsePending(JSON.stringify({ count: 1, levels: [{ level: 'project+oddball', kind: 'project', board: 'project',
       root: 'C:/jn/oddball', roots: ['C:/jn/oddball', '//Lab-Server/Share/oddball'], slugs: ['qc-report'], count: 1 }] }))
-    expect(pending?.levels[0].roots).toEqual(['C:/jn/oddball', '//Lab-Server/Share/oddball'])
+    expect(must(pending?.levels[0], 'first level').roots).toEqual(['C:/jn/oddball', '//Lab-Server/Share/oddball'])
     for (const root of ['C:\\JN\\Oddball', 'c:/jn/oddball/', '\\\\lab-server\\share\\Oddball']) {
       expect([...pendingSlugs(pending, { id: 'project', kind: 'project' }, root)]).toEqual(['qc-report'])
     }
@@ -132,9 +133,9 @@ describe('the ArtifactData guard (nf-rule: EGRESS-CONFIRM)', () => {
   test('another artifact, a path outside data/users/me or a level the person does not mirror: it asks', () => {
     const other = artifactViolations(batch([{ op: 'set', collection: 'data/users/me', doc_id: 'flowie', data: {} }], 'https://claude.ai/artifact/other'), context, none)
     expect(other.map(item => item.level)).toEqual(['ask'])
-    expect(other[0].message).toContain('not your recorded neuroflow workbench')
-    expect(artifactViolations(batch([{ op: 'set', collection: 'shared', doc_id: 'x', data: {} }]), context, none)[0].message).toContain('outside data/users/me')
-    expect(artifactViolations(batch([{ op: 'set', collection: 'data/users/me/project+secret/parts', doc_id: 'core', data: {} }]), context, none)[0].message)
+    expect(must(other[0], 'a violation').message).toContain('not your recorded neuroflow workbench')
+    expect(must(artifactViolations(batch([{ op: 'set', collection: 'shared', doc_id: 'x', data: {} }]), context, none)[0], 'a violation').message).toContain('outside data/users/me')
+    expect(must(artifactViolations(batch([{ op: 'set', collection: 'data/users/me/project+secret/parts', doc_id: 'core', data: {} }]), context, none)[0], 'a violation').message)
       .toContain('project+secret, which is not a level you mirror from this machine')
     // workbench.py did not answer (no Python, a timeout): which levels are mirrored is unknown, so an upload asks
     expect(artifactViolations(batch([{ op: 'set', collection: 'data/users/me/flowie/parts', doc_id: 'core', data: {} }]), { ...context, levels: null }, none))
@@ -176,7 +177,7 @@ describe('the ArtifactData guard (nf-rule: EGRESS-CONFIRM)', () => {
     const rows = { levels: [{ level: 'flowie', mirrored: true }, { level: 'hive+x+y', mirrored: false, reason: 'the team forbids mirroring it' }] }
     const ran = memIo({}, { run: () => ({ exitCode: 0, stdout: JSON.stringify(rows), stderr: '' }) })
     expect(await mirroredLevels(ran, ROOT)).toEqual(['flowie'])
-    expect(ran.ran[0].slice(1)).toEqual(['/plugin/skills/neuroflow-core/scripts/workbench.py', 'levels', '--json', '--root', ROOT])
+    expect(must(ran.ran[0], 'a run').slice(1)).toEqual(['/plugin/skills/neuroflow-core/scripts/workbench.py', 'levels', '--json', '--root', ROOT])
     expect(await mirroredLevels(memIo({}), ROOT)).toBe(null) // no Python: unknown, and the guard asks
   })
 })
@@ -281,10 +282,10 @@ describe('the workbench in a session', () => {
     let ran = 0
     let levelsRuns = 0
     on('process.run', ($, e) => {
-      if (!/workbench\.py/.test(JSON.stringify(e))) return { value: { exitCode: 2, stdout: '', stderr: 'x' } }
+      if (!/workbench\.py/.test(JSON.stringify(e))) return { value: { exitCode: 2, stdout: '', stderr: 'x', isStdoutTruncated: false, isStderrTruncated: false } }
       levelsRuns += 1
       return { value: { exitCode: 0, stdout: JSON.stringify({ levels: [{ level: 'flowie', mirrored: true },
-        { level: 'hive+example-lab+hive', mirrored: false, reason: 'the team forbids mirroring it' }] }), stderr: '' } }
+        { level: 'hive+example-lab+hive', mirrored: false, reason: 'the team forbids mirroring it' }] }), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     })
     on('tool.call', ($, e) => {
       const input = e as unknown as { questions?: { question: string }[] }

@@ -126,7 +126,7 @@ export const normalUrl = (url: unknown): string => {
   const text = typeof url === 'string' ? url.trim() : ''
   const match = /^(https?):\/\/([^/?#]+)([^?#]*)/i.exec(text)
   if (match === null) return text
-  return `${match[1].toLowerCase()}://${match[2].toLowerCase()}${match[3].replace(/\/+$/, '')}`
+  return `${(match[1] ?? '').toLowerCase()}://${(match[2] ?? '').toLowerCase()}${(match[3] ?? '').replace(/\/+$/, '')}`
 }
 
 /** A top-level key of user.yaml: a JSON value (lists and maps go in as JSON), an inline [a, b] list, or a scalar. */
@@ -135,13 +135,13 @@ export const yamlKey = (text: string | null, key: string): unknown => {
   const lines = text.replace(/\r\n/g, '\n').split('\n')
   const at = lines.findIndex(line => line.startsWith(`${key}:`))
   if (at < 0) return null
-  const raw = lines[at].slice(key.length + 1).trim()
+  const raw = (lines[at] ?? '').slice(key.length + 1).trim()
   if (raw === '') {
     const items: string[] = []
     for (const line of lines.slice(at + 1)) {
       const item = /^\s*-\s+(.*?)\s*$/.exec(line)
       if (item === null) break
-      items.push(item[1].replace(/^(["'])(.*)\1$/, '$2'))
+      items.push((item[1] ?? '').replace(/^(["'])(.*)\1$/, '$2'))
     }
     return items
   }
@@ -215,7 +215,7 @@ const uploadsLevel = (write: ArtifactDataWrite): string | null => {
   const collection = normalPath(String(write.collection ?? ''))
   const path = `${collection}/${write.doc_id}`.split('/')
   if (collection === INTENTS || write.op === 'delete' || path.length < 4 || path[0] !== 'data' || path[1] !== 'users' || path[2] !== 'me') return null
-  return path.length === 4 && path[3] === 'prefs' ? null : path[3]
+  return path.length === 4 && path[3] === 'prefs' ? null : (path[3] ?? null)
 }
 
 /** The writes an ArtifactData call makes, one entry each (a batch's `writes`, or the call itself). */

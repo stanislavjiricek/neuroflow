@@ -120,10 +120,11 @@ export const writeViolations = (
   if (rel.startsWith('.neuroflow/')) {
     const structure = context.structure ?? DEFAULT_STRUCTURE
     const parts = rel.split('/')
-    if (parts.length === 2 && !structure.rootFiles.includes(parts[1])) {
+    const top = parts[1] ?? ''
+    if (parts.length === 2 && !structure.rootFiles.includes(top)) {
       out.push({ rule: 'MEMORY-PURITY', level: 'warn', message: `${rel} is not part of the documented .neuroflow/ structure — put it in the phase folder it belongs to` })
-    } else if (parts.length > 2 && !structure.rootFolders.includes(parts[1])) {
-      out.push({ rule: 'MEMORY-PURITY', level: 'warn', message: `.neuroflow/${parts[1]}/ is not a documented .neuroflow/ folder — use a phase folder, or the phase's output_path for deliverables` })
+    } else if (parts.length > 2 && !structure.rootFolders.includes(top)) {
+      out.push({ rule: 'MEMORY-PURITY', level: 'warn', message: `.neuroflow/${top}/ is not a documented .neuroflow/ folder — use a phase folder, or the phase's output_path for deliverables` })
     }
     if (DELIVERABLE.test(rel)) {
       out.push({ rule: 'MEMORY-PURITY', level: 'warn', message: `${rel} looks like a deliverable — deliverables belong in the phase's output_path, not in .neuroflow/` })
@@ -208,7 +209,10 @@ const unstagesOnly = (args: readonly string[]): boolean => {
 }
 
 /** `git stash` as the pull steps use it: stash, push, pop, apply, list or show — never drop or clear. */
-const stashesOnly = (args: readonly string[]): boolean => args.length === 0 || args[0].startsWith('-') || /^(push|pop|apply|list|show)$/.test(args[0])
+const stashesOnly = (args: readonly string[]): boolean => {
+  const first = args[0]
+  return first === undefined || first.startsWith('-') || /^(push|pop|apply|list|show)$/.test(first)
+}
 
 /** Verbs an alias may run only in the form its prose takes (`c` unstages, `p` and `pl` stash before pulling). */
 const ALIAS_FORMS: Readonly<Record<string, Readonly<Record<string, (args: readonly string[]) => boolean>>>> = {
@@ -265,8 +269,9 @@ const shellWords = (segment: string): string[] => {
   const tokens = segment.match(/(?:"[^"]*"|'[^']*'|[^\s"'])+/g) ?? []
   const words: string[] = []
   for (let i = 0; i < tokens.length; i += 1) {
-    const redirect = /^(?:\d*|&|\*)>>?(&?)(.*)$/.exec(tokens[i])
-    if (redirect === null) words.push(tokens[i].replace(/"([^"]*)"|'([^']*)'/g, '$1$2'))
+    const token = tokens[i] ?? ''
+    const redirect = /^(?:\d*|&|\*)>>?(&?)(.*)$/.exec(token)
+    if (redirect === null) words.push(token.replace(/"([^"]*)"|'([^']*)'/g, '$1$2'))
     else if (redirect[1] === '' && redirect[2] === '') i += 1 // `> file`: the target is the next word
   }
   return words
@@ -310,7 +315,7 @@ export const isGitListing = (verb: string, args: readonly string[]): boolean => 
   let listMode = false
   let named = false
   for (let i = 0; i < words.length; i += 1) {
-    const word = words[i]
+    const word = words[i] ?? ''
     if (word === '--') {
       named = named || i + 1 < words.length
       break
@@ -360,7 +365,7 @@ const globSource = (glob: string): string => {
       i = close
     } else {
       if (char === '\\' && i + 1 < glob.length) i += 1
-      out += escapeRe(glob[i])
+      out += escapeRe(glob[i] ?? '')
     }
   }
   return out
@@ -409,7 +414,7 @@ export const uncoveredLocalOnly = (gitignore: string): string[] => {
 
 /** The files a segment's output redirections write to (`> f`, `2>>f`, `&> "f"`); `2>&1` writes none. */
 const redirectTargets = (segment: string): string[] =>
-  [...segment.matchAll(/(?<!>)>{1,2}\s*("[^"]*"|'[^']*'|[^\s"'<>;&|]+)/g)].map(match => match[1].replace(/^["']|["']$/g, ''))
+  [...segment.matchAll(/(?<!>)>{1,2}\s*("[^"]*"|'[^']*'|[^\s"'<>;&|]+)/g)].map(match => (match[1] ?? '').replace(/^["']|["']$/g, ''))
 
 /** Commands that change, rename or delete the files they name. */
 const CHANGES = /^(rm|rmdir|del|erase|ren|rename|Remove-Item|Rename-Item|Set-Content|Out-File|truncate|shred)$/i
@@ -429,14 +434,15 @@ const moveParts = (args: readonly string[]): { sources: string[]; destination: s
   let destination: string | null = null
   let folder = false
   for (let i = 0; i < args.length; i += 1) {
-    const target = /^(?:-t|--target-directory)(?:=(.*))?$/.exec(args[i])
-    const named = target ?? /^-Destination(?::(.*))?$/i.exec(args[i])
+    const arg = args[i] ?? ''
+    const target = /^(?:-t|--target-directory)(?:=(.*))?$/.exec(arg)
+    const named = target ?? /^-Destination(?::(.*))?$/i.exec(arg)
     if (named !== null) {
       destination = named[1] ?? args[i + 1] ?? ''
       folder = target !== null // -t names a folder; -Destination may name a file
       if (named[1] === undefined) i += 1 // the destination is the next word
-    } else if (!args[i].startsWith('-')) {
-      paths.push(args[i])
+    } else if (!arg.startsWith('-')) {
+      paths.push(arg)
     }
   }
   if (destination !== null) return { sources: paths, destination, folder }
@@ -467,7 +473,7 @@ const changesRaw = (words: readonly string[], targets: readonly string[], inRoot
   })
   if (direct || depth >= 3) return direct
   // Only what a shell is told to run (`-c`, `-Command`, `/c`, `eval`) — not a commit message that names a command.
-  return words.some((word, at) => at > 0 && /\s/.test(word) && /^(-[il]?c|-Command|\/[ck]|eval)$/i.test(words[at - 1]) &&
+  return words.some((word, at) => at > 0 && /\s/.test(word) && /^(-[il]?c|-Command|\/[ck]|eval)$/i.test(words[at - 1] ?? '') &&
     segmentsOf(word).some(sub => changesRaw(shellWords(sub), redirectTargets(sub), inRoot, gitVerb(sub), depth + 1)))
 }
 
@@ -541,7 +547,7 @@ export const shellViolations = (
     }
     if (routeDenied) {
       const words = segment.split(/\s+/).map(word => word.replace(/^["']|["']$/g, ''))
-      if (words.length > 1 && READ_VERBS.test(words[0])) {
+      if (words.length > 1 && READ_VERBS.test(words[0] ?? '')) {
         for (const root of rawRootsOf(snap)) {
           const inRoot = rawWord(root)
           if (words.slice(1).some(word => inRoot.test(word) && !/\.json$/i.test(word))) {
@@ -657,7 +663,7 @@ const decide = async (
   }
   // A warning toasts once per session; the note on the tool call stays every time.
   const first = violations[0]
-  if (!isHeadless && !toasted.has(first.message)) {
+  if (first !== undefined && !isHeadless && !toasted.has(first.message)) {
     toasted.add(first.message)
     $.ui.toast(`neuroflow: ${first.message}`)
   }
@@ -707,7 +713,7 @@ export const registerGuards = (on: On, opts: NfOptions): void => {
   }).catch(($, e, next) => next(e))
 
   // nf-rule: PREREG-FROZEN · nf-rule: RAW-READONLY · nf-rule: INTEGRITY-MARKER · nf-rule: MEMORY-PURITY
-  on('tool.call', { tool: ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'] }, async ($, e, next) => {
+  on('tool.call', { tool: /^(Write|Edit|MultiEdit|NotebookEdit)$/ }, async ($, e, next) => {
     const scope = await read($, scopeAtom)
     const snap = await read($, snapshotAtom)
     if (!scope?.isActive || scope.root === null || snap === null) return next(e)
@@ -725,7 +731,7 @@ export const registerGuards = (on: On, opts: NfOptions): void => {
   }).catch(($, e, next) => (next.called ? next(e) : mayEnforce(opts) ? { deny: 'neuroflow: a guard could not check this write — try again, or set the neuroflow mod to observe' } : next(e)))
 
   // nf-rule: PARTICIPANT-ROUTE
-  on('tool.call', { tool: ['Read', 'Grep', 'NotebookRead'] }, async ($, e, next) => {
+  on('tool.call', { tool: /^(Read|Grep|NotebookRead)$/ }, async ($, e, next) => {
     const scope = await read($, scopeAtom)
     const snap = await read($, snapshotAtom)
     if (!scope?.isActive || scope.root === null || snap === null) return next(e)

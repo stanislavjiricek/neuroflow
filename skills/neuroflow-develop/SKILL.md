@@ -14,8 +14,8 @@ neuroflow/
 ├── .github/
 │   └── workflows/
 │       ├── validate.yml             ← every PR and push to main: validate_pr.py, unit tests, strict docs build;
-│       │                              mod job: claude plugin validate / test on 2.1.292, mod_policy.py
-│       ├── mod-canary.yml           ← weekly: the same mod checks on the newest Claude Code; opens an issue on failure
+│       │                              mod job on 2.1.292 and latest: plugin validate, mod_types.py, plugin test, mod_policy.py
+│       ├── mod-canary.yml           ← daily: the same mod checks on the newest Claude Code; opens an issue on failure, closes it when green
 │       ├── deploy-docs.yml          ← on push to main: fetches the intro video (release intro-video),
 │       │                              then builds and deploys the MkDocs site
 │       ├── daily-maintenance.yml    ← posts daily maintainer report (Discussion #167)
@@ -29,6 +29,7 @@ neuroflow/
 │       ├── sentinel_check.py        ← daily report on the same checks
 │       ├── bump_version.py          ← bumps or syncs the four version sites
 │       ├── brand_assets.py          ← writes and checks the ring images (Visual style)
+│       ├── mod_policy.py, mod_types.py ← the mod's allowlist (hooks/mod/policy.json) and its type check
 │       ├── pre_push_version_check.py, install_hooks.py
 │       ├── daily_maintenance.py, research_radar.py, post_discussion.py
 │       └── requirements.txt

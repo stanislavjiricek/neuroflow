@@ -8,9 +8,9 @@ export const parseLedger = (text: string): { keys: number; final: number } => {
   for (const line of text.split(/\r?\n/)) {
     const cells = line.split('|').map(cell => cell.trim())
     if (cells.length < 7) continue
-    const key = cells[1].replace(/`/g, '')
+    const key = (cells[1] ?? '').replace(/`/g, '')
     if (key === '' || /^key$/i.test(key) || /^-+$/.test(key)) continue
-    latest.set(key, cells[5].toLowerCase())
+    latest.set(key, (cells[5] ?? '').toLowerCase())
   }
   return { keys: latest.size, final: [...latest.values()].filter(status => status === 'final').length }
 }
@@ -20,8 +20,9 @@ export const parseGaps = (text: string): { gap: string; item: string; fill: stri
   const out: { gap: string; item: string; fill: string }[] = []
   for (const line of text.split(/\r?\n/)) {
     const cells = line.split('|').map(cell => cell.trim())
-    if (cells.length < 5 || cells[1] === '' || /^gap$/i.test(cells[1]) || /^-+$/.test(cells[1])) continue
-    out.push({ gap: cells[1], item: cells[2], fill: cells[3] })
+    const [, gap = '', item = '', fill = ''] = cells
+    if (cells.length < 5 || gap === '' || /^gap$/i.test(gap) || /^-+$/.test(gap)) continue
+    out.push({ gap, item, fill })
   }
   return out
 }
@@ -34,7 +35,8 @@ export const openSlots = (text: string): string[] => {
   const out: string[] = []
   for (const line of text.split(/\r?\n/)) {
     const match = /\b(H\d+[a-z]?)\b.*no final result/i.exec(line)
-    if (match !== null && !out.includes(match[1])) out.push(match[1])
+    const slot = match?.[1]
+    if (slot !== undefined && !out.includes(slot)) out.push(slot)
   }
   return out
 }

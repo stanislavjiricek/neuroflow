@@ -60,7 +60,7 @@ const readStatusFile = async (io: NfIo, path: string, problems: string[]): Promi
 }
 
 const daysBetween = (fromMs: number, isoDate: string): number => {
-  const [y, m, d] = isoDate.split('-').map(Number)
+  const [y = 0, m = 1, d = 1] = isoDate.split('-').map(Number)
   const target = new Date(y, m - 1, d).getTime()
   const from = new Date(fromMs)
   const today = new Date(from.getFullYear(), from.getMonth(), from.getDate()).getTime()
@@ -73,7 +73,7 @@ export const parseTimeline = (text: string, nowMs: number): NfDeadline[] => {
   for (const line of text.split('\n')) {
     const cells = line.split('|').map(cell => cell.trim())
     if (cells.length < 3) continue
-    const date = cells[1]
+    const date = cells[1] ?? ''
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue
     const daysLeft = daysBetween(nowMs, date)
     if (daysLeft < 0) continue
@@ -87,8 +87,9 @@ export const parseLoopRegistry = (text: string, phase: string): NfLoop[] => {
   const out: NfLoop[] = []
   for (const line of text.split(/\r?\n/)) {
     const cells = line.split('|').map(cell => cell.trim())
-    if (cells.length < 7 || cells[1] === '' || /^name$/i.test(cells[1]) || /^-+$/.test(cells[1])) continue
-    out.push({ phase, name: cells[1], location: cells[2], iterations: cells[3], best: cells[4], status: cells[5] })
+    const [, name = '', location = '', iterations = '', best = '', status = ''] = cells
+    if (cells.length < 7 || name === '' || /^name$/i.test(name) || /^-+$/.test(name)) continue
+    out.push({ phase, name, location, iterations, best, status })
   }
   return out
 }

@@ -60,13 +60,13 @@ describe('requires in a session', () => {
     on('ui.toast', () => ({ value: undefined }))
     on('ui.status', () => ({ value: undefined }))
     await $.session.start({ cwd: root, surface: 'terminal', isInteractive: true })
-    const result = await $.command.run({ command: 'neuroflow:data-analyze', args: '' })
+    const result = await $.command.run({ command: 'neuroflow:data-analyze', args: '' } as never)
     expect(result.ref).toBe(1)
     // The engine runs the command, then submits its prompt: the note rides on the prompt.
     const prompt = await $.prompt.submit({ text: '/neuroflow:data-analyze', origin: { kind: 'composer' }, wait: false } as never)
     expect((prompt.context ?? []).join(' ')).toContain('expects .neuroflow/data-preprocess/preprocess-report.md')
     // Typed without the plugin prefix, the same command gets the same note.
-    await $.command.run({ command: 'neuroflow:data-analyze', args: '' })
+    await $.command.run({ command: 'neuroflow:data-analyze', args: '' } as never)
     const bare = await $.prompt.submit({ text: '/data-analyze', origin: { kind: 'composer' }, wait: false } as never)
     expect((bare.context ?? []).join(' ')).toContain('expects .neuroflow/data-preprocess/preprocess-report.md')
   })

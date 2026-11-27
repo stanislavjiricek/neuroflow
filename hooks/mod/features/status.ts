@@ -26,7 +26,8 @@ export const statusLine = (snap: NfSnapshot, degraded: readonly string[], alerts
   const items: string[] = [...alerts]
   if (snap.ethics !== null && (snap.ethics.status === 'expired' || snap.ethics.status === 'withdrawn')) items.push(`⚠ ethics ${snap.ethics.status}`)
   const urgent = snap.deadlines.filter(deadline => deadline.daysLeft <= 3)
-  if (urgent.length > 0) items.push(`⚠ ${urgent[0].what} ${when(urgent[0].daysLeft)}${urgent.length > 1 ? ` (+${urgent.length - 1})` : ''}`)
+  const first = urgent[0]
+  if (first !== undefined) items.push(`⚠ ${first.what} ${when(first.daysLeft)}${urgent.length > 1 ? ` (+${urgent.length - 1})` : ''}`)
   const ethicsSoon = snap.deadlines.find(deadline => /ethic/i.test(deadline.what) && deadline.daysLeft > 3 && deadline.daysLeft <= 14)
   if (ethicsSoon !== undefined) items.push(`▸ ethics approval expires ${when(ethicsSoon.daysLeft)}`)
   if (snap.prereg?.status === 'frozen' && snap.prereg.setBy !== 'person') items.push('? prereg marker not set by a person')

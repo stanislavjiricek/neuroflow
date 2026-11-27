@@ -16,6 +16,7 @@ import {
   writeViolations,
 } from '../features/guards'
 import { fakeFs } from './fakefs'
+import { must, typed } from './strict'
 
 const snap = (over: Partial<NfSnapshot> = {}): NfSnapshot => ({
   root: '/work/proj',
@@ -49,17 +50,22 @@ const ethics = (aiProcessing: string | null, setBy: string | null = 'person'): P
   ethics: { status: 'approved', setBy, setAt: null, approvalId: null, expires: null, aiProcessing },
 })
 
+/** The first violation a rule check found; the test fails if it found none. */
+const first = <T>(violations: readonly T[]): T => must(violations[0], 'a violation')
+
+// A command as the person types it: the origin and presentation the engine stamps on `command.run`.
+
 const existing = { exists: true }
 const created = { exists: false }
 
 describe('write rules', () => {
   test('frozen prereg and existing raw files are denied, with the rule id', () => {
     const frozen = writeViolations('.neuroflow/preregistration/prereg-osf.md', snap(), 'x', null, existing)
-    expect(frozen[0].rule).toBe('PREREG-FROZEN')
-    expect(denyText(frozen[0])).toContain('[nf-rule: PREREG-FROZEN]')
+    expect(first(frozen).rule).toBe('PREREG-FROZEN')
+    expect(denyText(first(frozen))).toContain('[nf-rule: PREREG-FROZEN]')
     const raw = writeViolations('sourcedata/sub-01/eeg/sub-01_task-x_eeg.vhdr', snap(), 'x', null, existing)
-    expect(raw[0].rule).toBe('RAW-READONLY')
-    expect(raw[0].message).toContain('BrainVision')
+    expect(first(raw).rule).toBe('RAW-READONLY')
+    expect(first(raw).message).toContain('BrainVision')
     expect(writeViolations('derivatives/sub-01/x.fif', snap(), 'x', null, existing)).toEqual([])
   })
 
@@ -68,10 +74,10 @@ describe('write rules', () => {
   })
 
   test('while raw_roots is unset, sourcedata/ is the raw folder', () => {
-    expect(writeViolations('sourcedata/sub-01/beh.tsv', snap({ rawRoots: [] }), 'x', null, existing)[0].rule).toBe('RAW-READONLY')
-    expect(writeViolations('recordings/sub-01.vhdr', snap({ rawRoots: ['recordings/'] }), 'x', null, existing)[0].rule).toBe('RAW-READONLY')
+    expect(first(writeViolations('sourcedata/sub-01/beh.tsv', snap({ rawRoots: [] }), 'x', null, existing)).rule).toBe('RAW-READONLY')
+    expect(first(writeViolations('recordings/sub-01.vhdr', snap({ rawRoots: ['recordings/'] }), 'x', null, existing)).rule).toBe('RAW-READONLY')
     expect(writeViolations('sourcedata/sub-01/beh.tsv', snap({ rawRoots: ['recordings/'] }), 'x', null, existing)).toEqual([])
-    expect(shellViolations('rm sourcedata/sub-01/beh.tsv', snap({ rawRoots: [] }), { gitignore: null, isLoginNode: false })[0].rule).toBe('RAW-READONLY')
+    expect(first(shellViolations('rm sourcedata/sub-01/beh.tsv', snap({ rawRoots: [] }), { gitignore: null, isLoginNode: false })).rule).toBe('RAW-READONLY')
   })
 
   test('the deviation log is append-only while frozen', () => {
@@ -99,10 +105,10 @@ describe('write rules', () => {
     const odd = writeViolations('.neuroflow/my-notes/x.md', snap(), 'x', null, created)
     expect(odd.map(v => [v.rule, v.level])).toEqual([['MEMORY-PURITY', 'warn']])
     expect(writeViolations('.neuroflow/data-analyze/plan.md', snap(), 'x', null, created)).toEqual([])
-    expect(writeViolations('.neuroflow/poster/poster.pdf', snap(), 'x', null, created)[0].message).toContain('deliverable')
+    expect(first(writeViolations('.neuroflow/poster/poster.pdf', snap(), 'x', null, created)).message).toContain('deliverable')
     const listed = { exists: false, structure: { rootFiles: ['project_config.md'], rootFolders: ['my-notes'] } }
     expect(writeViolations('.neuroflow/my-notes/x.md', snap(), 'x', null, listed)).toEqual([])
-    expect(writeViolations('.neuroflow/timeline.md', snap(), 'x', null, listed)[0].rule).toBe('MEMORY-PURITY')
+    expect(first(writeViolations('.neuroflow/timeline.md', snap(), 'x', null, listed)).rule).toBe('MEMORY-PURITY')
   })
 
   test('the structure comes from nf_check.py --structure when it answers', () => {
@@ -125,8 +131,8 @@ describe('write rules', () => {
 describe('read rule', () => {
   test('participant data is off limits when the ethics record keeps it from the model', () => {
     const none = snap(ethics('none'))
-    expect(readViolations('sourcedata/sub-01/beh.tsv', none)[0].level).toBe('deny')
-    expect(readViolations('participants.tsv', none)[0].rule).toBe('PARTICIPANT-ROUTE')
+    expect(first(readViolations('sourcedata/sub-01/beh.tsv', none)).level).toBe('deny')
+    expect(first(readViolations('participants.tsv', none)).rule).toBe('PARTICIPANT-ROUTE')
     expect(readViolations('scripts/analysis/x.py', none)).toEqual([])
     expect(readViolations('sourcedata/sub-01/eeg/sub-01_task-x_eeg.json', none)).toEqual([])
     expect(readViolations('participants.tsv', none, true)).toEqual([])
@@ -135,7 +141,7 @@ describe('read rule', () => {
   test('a missing field or a model-set marker counts as none', () => {
     expect(participantRoute(snap(ethics(null)))).toBe('deny')
     expect(participantRoute(snap(ethics('identifiable', 'model')))).toBe('deny')
-    expect(readViolations('sourcedata/x.tsv', snap(ethics('pseudonymised', 'model')))[0].message).toContain('not confirmed by a person')
+    expect(first(readViolations('sourcedata/x.tsv', snap(ethics('pseudonymised', 'model')))).message).toContain('not confirmed by a person')
   })
 
   test('approval, not-applicable and no record', () => {
@@ -146,7 +152,7 @@ describe('read rule', () => {
   })
 
   test('without raw_roots, sourcedata/ still holds participant data', () => {
-    expect(readViolations('sourcedata/sub-01/beh.tsv', snap({ rawRoots: [], ...ethics('none') }))[0].level).toBe('deny')
+    expect(first(readViolations('sourcedata/sub-01/beh.tsv', snap({ rawRoots: [], ...ethics('none') }))).level).toBe('deny')
   })
 })
 
@@ -154,14 +160,14 @@ describe('shell rules', () => {
   const ctx = { gitignore: LOCAL_ONLY.join('\n'), isLoginNode: false }
 
   test('git', () => {
-    expect(shellViolations('git clean -fdx', snap(), ctx)[0].rule).toBe('GIT-NO-SECRETS')
+    expect(first(shellViolations('git clean -fdx', snap(), ctx)).rule).toBe('GIT-NO-SECRETS')
     expect(shellViolations('git clean -n', snap(), ctx)).toEqual([])
-    expect(shellViolations('git add .neuroflow/sessions/2026-10-07.md', snap(), ctx)[0].rule).toBe('GIT-NO-SECRETS')
-    expect(shellViolations('git add .neuroflow/paper/xray-results.jsonl', snap(), ctx)[0].rule).toBe('GIT-NO-SECRETS')
-    expect(shellViolations('git add .neuroflow/wiki/.pending/p300-window.md', snap(), ctx)[0].rule).toBe('GIT-NO-SECRETS')
-    expect(shellViolations('git add -A', snap(), { gitignore: LOCAL_ONLY.slice(0, 4).join('\n'), isLoginNode: false })[0].message).toContain('xray')
+    expect(first(shellViolations('git add .neuroflow/sessions/2026-10-07.md', snap(), ctx)).rule).toBe('GIT-NO-SECRETS')
+    expect(first(shellViolations('git add .neuroflow/paper/xray-results.jsonl', snap(), ctx)).rule).toBe('GIT-NO-SECRETS')
+    expect(first(shellViolations('git add .neuroflow/wiki/.pending/p300-window.md', snap(), ctx)).rule).toBe('GIT-NO-SECRETS')
+    expect(first(shellViolations('git add -A', snap(), { gitignore: LOCAL_ONLY.slice(0, 4).join('\n'), isLoginNode: false })).message).toContain('xray')
     expect(shellViolations('git add -A && git commit -m x', snap(), ctx)).toEqual([])
-    expect(shellViolations('git add -A', snap(), { gitignore: '', isLoginNode: false })[0].message).toContain('.gitignore does not exclude')
+    expect(first(shellViolations('git add -A', snap(), { gitignore: '', isLoginNode: false })).message).toContain('.gitignore does not exclude')
   })
 
   test('a broad git add asks while .gitignore misses local-only files; an ignored .neuroflow/ covers them all', () => {
@@ -184,23 +190,23 @@ describe('shell rules', () => {
     expect(uncoveredLocalOnly('sessions/\nreview/\nintegrations.json\nflowie/\n.neuroflow/paper/xray-results.jsonl\n.pending/')).toEqual(['.neuroflow/paper/xray-*'])
     const dot = shellViolations('git add .', snap(), { gitignore: '', isLoginNode: false })
     expect(dot.map(v => [v.rule, v.level])).toEqual([['GIT-NO-SECRETS', 'ask']])
-    for (const part of ['`git add .` would stage', '/neuroflow:migrate', 'git reset -q --']) expect(dot[0].message).toContain(part)
-    expect(shellViolations('git add -u', snap(), { gitignore: '.neuroflow/sessions/', isLoginNode: false })[0].message).toContain('`git add -u` would stage')
+    for (const part of ['`git add .` would stage', '/neuroflow:migrate', 'git reset -q --']) expect(first(dot).message).toContain(part)
+    expect(first(shellViolations('git add -u', snap(), { gitignore: '.neuroflow/sessions/', isLoginNode: false })).message).toContain('`git add -u` would stage')
     // naming a local-only path is still denied, whatever .gitignore says
     expect(shellViolations('git add .neuroflow/sessions/2026-10-07.md', snap(), { gitignore: '.neuroflow/', isLoginNode: false }).map(v => [v.rule, v.level])).toEqual([['GIT-NO-SECRETS', 'deny']])
   })
 
   test('git -C forms, work-discarding commands, and alias scope', () => {
-    expect(shellViolations('git -C ../other clean -xdf', snap(), ctx)[0].rule).toBe('GIT-NO-SECRETS')
-    expect(shellViolations('git reset --hard HEAD~1', snap(), ctx)[0].level).toBe('ask')
-    expect(shellViolations('git push --force origin main', snap(), ctx)[0].level).toBe('ask')
+    expect(first(shellViolations('git -C ../other clean -xdf', snap(), ctx)).rule).toBe('GIT-NO-SECRETS')
+    expect(first(shellViolations('git reset --hard HEAD~1', snap(), ctx)).level).toBe('ask')
+    expect(first(shellViolations('git push --force origin main', snap(), ctx)).level).toBe('ask')
     expect(shellViolations('git reset -q -- .neuroflow/sessions/x.md', snap(), ctx)).toEqual([])
     const ac = { ...ctx, gitAlias: 'ac' }
     expect(shellViolations('git add . && git reset -q -- integrations.json && git commit -m "x"', snap(), ac)).toEqual([])
-    expect(shellViolations('git push origin main', snap(), ac)[0].rule).toBe('GIT-ALIAS-SCOPE')
-    expect(shellViolations('git -C . pull --rebase', snap(), ac)[0].rule).toBe('GIT-ALIAS-SCOPE')
+    expect(first(shellViolations('git push origin main', snap(), ac)).rule).toBe('GIT-ALIAS-SCOPE')
+    expect(first(shellViolations('git -C . pull --rebase', snap(), ac)).rule).toBe('GIT-ALIAS-SCOPE')
     expect(shellViolations('git push', snap(), { ...ctx, gitAlias: 'acp' })).toEqual([])
-    expect(shellViolations('gh pr create --fill', snap(), { ...ctx, gitAlias: 'acp' })[0].rule).toBe('GIT-ALIAS-SCOPE')
+    expect(first(shellViolations('gh pr create --fill', snap(), { ...ctx, gitAlias: 'acp' })).rule).toBe('GIT-ALIAS-SCOPE')
     expect(shellViolations('git push origin main', snap(), ctx)).toEqual([])
   })
 
@@ -333,11 +339,11 @@ describe('shell rules', () => {
   })
 
   test('raw data, frozen files, uploads', () => {
-    expect(shellViolations('rm -rf sourcedata/sub-03', snap(), ctx)[0].rule).toBe('RAW-READONLY')
-    expect(shellViolations('Remove-Item .\\sourcedata\\sub-03 -Recurse', snap(), ctx)[0].rule).toBe('RAW-READONLY')
+    expect(first(shellViolations('rm -rf sourcedata/sub-03', snap(), ctx)).rule).toBe('RAW-READONLY')
+    expect(first(shellViolations('Remove-Item .\\sourcedata\\sub-03 -Recurse', snap(), ctx)).rule).toBe('RAW-READONLY')
     expect(shellViolations('ls sourcedata', snap(), ctx)).toEqual([])
-    expect(shellViolations("sed -i 's/48/40/' .neuroflow/preregistration/prereg-osf.md", snap(), ctx)[0].rule).toBe('PREREG-FROZEN')
-    expect(shellViolations('notebooklm source add paper.pdf', snap(), ctx)[0].level).toBe('ask')
+    expect(first(shellViolations("sed -i 's/48/40/' .neuroflow/preregistration/prereg-osf.md", snap(), ctx)).rule).toBe('PREREG-FROZEN')
+    expect(first(shellViolations('notebooklm source add paper.pdf', snap(), ctx)).level).toBe('ask')
   })
 
   test('a raw root matches on path boundaries, never inside another name', () => {
@@ -399,8 +405,8 @@ describe('shell rules', () => {
 
   test('printing participant data follows the ethics record; sidecars and listings are fine', () => {
     const none = snap(ethics('none'))
-    expect(shellViolations('cat sourcedata/sub-01/beh/sub-01_beh.tsv', none, ctx)[0].rule).toBe('PARTICIPANT-ROUTE')
-    expect(shellViolations('head -5 ./sourcedata/sub-01/beh/sub-01_beh.tsv | wc -l', none, ctx)[0].rule).toBe('PARTICIPANT-ROUTE')
+    expect(first(shellViolations('cat sourcedata/sub-01/beh/sub-01_beh.tsv', none, ctx)).rule).toBe('PARTICIPANT-ROUTE')
+    expect(first(shellViolations('head -5 ./sourcedata/sub-01/beh/sub-01_beh.tsv | wc -l', none, ctx)).rule).toBe('PARTICIPANT-ROUTE')
     expect(shellViolations('cat sourcedata/sub-01/eeg/sub-01_task-x_eeg.json', none, ctx)).toEqual([])
     expect(shellViolations('ls sourcedata/sub-01', none, ctx)).toEqual([])
     expect(shellViolations('cat sourcedata/sub-01/beh/sub-01_beh.tsv', snap(ethics('pseudonymised')), ctx)).toEqual([])
@@ -409,7 +415,7 @@ describe('shell rules', () => {
   test('heavy compute on a login node asks', () => {
     const login = { ...ctx, isLoginNode: true }
     expect(shellViolations('python scripts/analysis/connectivity.py', snap(), login).map(v => [v.rule, v.level])).toEqual([['LOGIN-NODE', 'ask']])
-    expect(shellViolations('python skills/phase-brain-run/scripts/sweep_run.py grid.json', snap(), login)[0].rule).toBe('LOGIN-NODE')
+    expect(first(shellViolations('python skills/phase-brain-run/scripts/sweep_run.py grid.json', snap(), login)).rule).toBe('LOGIN-NODE')
     expect(shellViolations('python scripts/analysis/connectivity.py', snap(), ctx)).toEqual([])
     expect(shellViolations('python -m pip install mne', snap(), login)).toEqual([])
     expect(isHeavy('sbatch job-slurm.sh')).toBe(false)
@@ -467,8 +473,8 @@ describe('guards in a session', () => {
     on('session.start', ($, e) => ({ cwd: e.cwd }))
     on('process.run', ($, e) => ({
       value: /freeze\.py/.test(JSON.stringify(e))
-        ? { exitCode: 1, stdout: JSON.stringify({ status: 'frozen', findings: [{ kind: 'changed' }] }), stderr: '' }
-        : { exitCode: 2, stdout: '', stderr: 'x' },
+        ? { exitCode: 1, stdout: JSON.stringify({ status: 'frozen', findings: [{ kind: 'changed' }] }), stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+        : { exitCode: 2, stdout: '', stderr: 'x', isStdoutTruncated: false, isStderrTruncated: false },
     }))
     const shown: string[] = []
     on('ui.status', ($, e) => {
@@ -570,7 +576,7 @@ describe('guards in a session', () => {
       return { value: undefined }
     })
     await $.session.start({ cwd: root, surface: 'terminal', isInteractive: true })
-    await $.command.run({ command: 'neuroflow:git', args: 'ac' })
+    await $.command.run({ command: 'neuroflow:git', args: 'ac', ...typed })
     await $.tool.call({ tool: 'Bash', command: 'git branch --show-current', tool_use_id: 'state' } as never)
     expect(said).toEqual([])
     await $.tool.call({ tool: 'Bash', command: 'git push', tool_use_id: 'push' } as never)

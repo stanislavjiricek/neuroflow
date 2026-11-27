@@ -21,7 +21,7 @@ export const memIo = (
       const seen = new Map<string, boolean>()
       for (const file of Object.keys(io.files)) {
         if (!file.startsWith(`${dir}/`)) continue
-        const [head, ...rest] = file.slice(dir.length + 1).split('/')
+        const [head = '', ...rest] = file.slice(dir.length + 1).split('/')
         seen.set(head, (seen.get(head) ?? false) || rest.length > 0)
       }
       return [...seen].map(([name, isDir]) => ({ name, isDir }))

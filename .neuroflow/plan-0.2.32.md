@@ -233,7 +233,25 @@ A local app beside Claude Code, never instead of it. The app is the cockpit; Cla
   - **A3 Design system and core views:** tokens from `nf.css`, type, motion, density, rings, shell (palette, peek, quick capture, aliases, `?`), Home, Project, Board, Inbox to zero, Settings, News, Health.
   - **A4 Meetings and presence:** list and detail, multi-user live meetings, projector and privacy curtain, follow me, presence, calendar, tab countdown.
   - **A5 AI:** runner and threads, "ask" bubbles, the bridge to the live session, triage suggestions, drafted health updates, the "fix this" handoff.
+    - **The agent as an assignee:** any task in a project can be given to Claude from the app, from the board, from the task drawer or by quick capture (`@agent`).
+      - **Assignment:**
+        - `owner: agent` (a reserved roster handle) plus an `agent:` block in the task: how to run (`session`: in the live Claude Code session through the bridge; `background`: a headless `claude -p` run by the app's runner), limits (the glia limit model), allowed tools;
+        - optional instructions in the task's notes.
+      - **During the run:**
+        - the task moves to `active` with a live progress stream in the drawer;
+        - the agent works on its own branch `agent/{slug}`, never on the main branch;
+        - it never pushes and never touches shared levels without the person's yes;
+        - `ai_processing` gates data access as everywhere else.
+      - **When done:** the task moves to `review` with a summary, the diff, and questions the agent could not answer. The person accepts (merge into their branch), asks for changes (a follow-up run with comments), or rejects.
+      - **Any kind of work:** "assign" works for all of it (analysis, writing, literature, code, a wiki page), because the run follows the neuroflow command that fits the task's phase.
+      - **Queue:** several tasks can wait for the agent; they run one at a time unless the person allows more.
   - **A6 Team:** lounge, git-log feed, celebrations, weekly review, lab pulse, notifications, health updates, named milestones, saved views, invite link.
+    - **Desktop notifications:**
+      - an "Enable notifications" button in the app header and in Settings asks the browser's permission (Notification API, from a click, as browsers require), so alerts pop up on the computer even when the app window is in the background;
+      - per-kind switches: assigned to you, mention, meeting starts in 10 min, glia failure, conflict needs you, chat;
+      - the choice is kept in `flowie/app/settings.json`;
+      - a denied permission shows how to allow it in the browser;
+      - a test notification button.
   - **A7 Knowledge and research:** wiki (graph, consolidation review), search, decisions, paper (living paper, X-ray, AI/human attribution, citation cards), figures and provenance, integrity, finance (local only), DOI register, release readiness, glia view, and the opt-in items (trusted timestamp, retraction alerts, witness sign-off, reviewer bundle).
   - **A8 Lab operations:** run mode, session templates, coded participant roster and slot planner (the code-to-identity link never enters git), resources and bookings, cap history, consumables, onboarding paths and competence matrix, departure radar.
   - **A9 Hardening:** performance budgets as tests on large fixtures; accessibility (axe, keyboard); visual baselines; security tests; three OSes; docs; README headline; design review; then item 7.

@@ -15,6 +15,9 @@ import { XRAY_PAGE, findingLabel, syncQuestion, xrayCounts, xrayPage, xrayStep }
 import { STRAY_ENTER, answerAsks } from './ask'
 import { buttons, hotkeys, lines } from './drawn'
 import { fakeFs } from './fakefs'
+import { must, typed } from './strict'
+
+// A command as the person types it: the origin and presentation the engine stamps on `command.run`.
 
 const ledger = [
   '| Key | Value | Source | Date | Status |',
@@ -65,15 +68,15 @@ describe('x-ray files', () => {
     const findings = parseXray(`${xrayLines}\nnot json\n`)
     expect(findings.map(item => item.id)).toEqual(['S3.2-1', 'S3-1'])
     expect(xrayCounts(findings)).toEqual({ red: 1, orange: 1, open: 2, decided: 0 })
-    expect(findingLabel(findings[0])).toBe('✖ S3.2-1 red · Area 4 · reported p does not match t and df')
-    expect(findingLabel(findings[1]).startsWith('! S3-1 orange')).toBe(true)
+    expect(findingLabel(must(findings[0], 'first finding'))).toBe('✖ S3.2-1 red · Area 4 · reported p does not match t and df')
+    expect(findingLabel(must(findings[1], 'second finding')).startsWith('! S3-1 orange')).toBe(true)
     expect(newestXray(['xray-results-2026-10-01.jsonl', 'xray-results-2026-10-07.jsonl', 'xray-changes-2026-10-08.md', 'xray-results-2026-10-07.md'])).toBe('xray-results-2026-10-07.jsonl')
   })
 
   test('decisions land in both files: accepted ticks the box, rejected keeps the reason', () => {
     const accepted = parseXray(decideInJsonl(xrayLines, 'S3.2-1', 'accepted'))
-    expect(accepted[0].status).toBe('accepted')
-    expect(accepted[1].status).toBe('open')
+    expect(must(accepted[0], 'first finding').status).toBe('accepted')
+    expect(must(accepted[1], 'second finding').status).toBe('open')
     const rejected = parseXray(decideInJsonl(xrayLines, 'S3-1', 'rejected', 'corrected in the supplement'))
     expect(rejected[1]).toMatchObject({ status: 'rejected', reason: 'corrected in the supplement' })
     expect(decideInMarkdown(xrayMd, 'S3.2-1', 'accepted')).toContain('  - [x] S3.2-1 red')
@@ -103,7 +106,7 @@ describe('paper commands in a session', () => {
     const opens: { id: string; focus?: boolean; rows?: number; columns?: number }[] = []
     on('ui.open', ($, e) => {
       opens.push(e as never)
-      return { value: undefined }
+      return { value: { isPlaced: true } }
     })
     let ranProse = false
     on('command.run', () => {
@@ -112,7 +115,7 @@ describe('paper commands in a session', () => {
     })
     const dialog = answerAsks(on, () => 'Accept')
     await $.session.start({ cwd: root, surface: 'terminal', isInteractive: true })
-    const status = await $.command.run({ command: 'neuroflow:paper', args: '--auto status' })
+    const status = await $.command.run({ command: 'neuroflow:paper', args: '--auto status', ...typed })
     expect(status.text).toContain('Auto paper: on | 2 facts (1 final) | synced 2026-10-05 | 1 gap | H2: no final result')
     const paper = await $.ui.mount({
       plugin: 'neuroflow', surface: 'terminal', component: 'Pane', requestId: 'nf-paper',
@@ -123,7 +126,7 @@ describe('paper commands in a session', () => {
     // The new look: the mark and the pane's name, the prose's status line, the sections under UPPERCASE labels.
     expect(lines(await paper.drawn())).toEqual(expect.arrayContaining(['◌ living paper', 'RESULTS', 'without a final result: H2', 'GAPS']))
     await paper.unmount()
-    const opened = await $.command.run({ command: 'neuroflow:paper', args: '--xray view' })
+    const opened = await $.command.run({ command: 'neuroflow:paper', args: '--xray view', ...typed })
     expect(opened.text).toBe('X-ray results-2026-10-07: 1 red, 1 orange open; 0 decided.')
     expect(ranProse).toBe(false)
     // Both panes open holding the keys, at the height they ask for.
@@ -138,20 +141,20 @@ describe('paper commands in a session', () => {
     expect(hotkeys(await pane.drawn())).toEqual(['j', 'k', 'q'])
     // An Enter right after the open is typed through: nothing is decided, nothing asked.
     await pane.press({ key: 'nf-xray-accept' })
-    expect(parseXray(fs.files[`${root}/.neuroflow/paper/xray-results-2026-10-07.jsonl`])[0].status).toBe('open')
+    expect(must(parseXray(must(fs.files[`${root}/.neuroflow/paper/xray-results-2026-10-07.jsonl`], 'the X-ray results'))[0], 'first finding').status).toBe('open')
     expect(dialog.asked).toEqual([])
     await clock.advance(500)
     await pane.press({ key: 'nf-xray-accept' })
     expect(dialog.asked).toEqual([{ question: 'Accept S3.2-1? Its box is ticked in both X-ray files; the fix is applied only when you ask Claude to.', options: ['Keep it open', 'Accept'], header: 'X-ray' }])
     expect(fs.files[`${root}/.neuroflow/paper/xray-results-2026-10-07.md`]).toContain('  - [x] S3.2-1 red')
-    expect(parseXray(fs.files[`${root}/.neuroflow/paper/xray-results-2026-10-07.jsonl`])[0].status).toBe('accepted')
+    expect(must(parseXray(must(fs.files[`${root}/.neuroflow/paper/xray-results-2026-10-07.jsonl`], 'the X-ray results'))[0], 'first finding').status).toBe('accepted')
     // Reject asks for a reason, keeping it open first: a stray Enter there rejects nothing.
     dialog.answer(STRAY_ENTER)
     await clock.advance(500)
     await pane.press({ key: 'nf-xray-reject' })
     expect(dialog.asked[1]?.options[0]).toBe('Keep it open')
-    expect(parseXray(fs.files[`${root}/.neuroflow/paper/xray-results-2026-10-07.jsonl`])[1].status).toBe('open')
-    await $.command.run({ command: 'neuroflow:paper', args: '--xray manuscript/results.md' })
+    expect(must(parseXray(must(fs.files[`${root}/.neuroflow/paper/xray-results-2026-10-07.jsonl`], 'the X-ray results'))[1], 'second finding').status).toBe('open')
+    await $.command.run({ command: 'neuroflow:paper', args: '--xray manuscript/results.md', ...typed })
     expect(ranProse).toBe(true)
   })
 
@@ -162,9 +165,9 @@ describe('paper commands in a session', () => {
     mock.clock(on, { now: 0 })
     on('session.start', ($, e) => ({ cwd: e.cwd }))
     on('ui.status', () => ({ value: undefined }))
-    on('ui.open', () => ({ value: undefined }))
+    on('ui.open', () => ({ value: { isPlaced: true } }))
     await $.session.start({ cwd: root, surface: 'terminal', isInteractive: true })
-    await $.command.run({ command: 'neuroflow:paper', args: '--xray view' })
+    await $.command.run({ command: 'neuroflow:paper', args: '--xray view', ...typed })
     const pane = await $.ui.mount({
       plugin: 'neuroflow', surface: 'terminal', component: 'Pane', requestId: 'nf-xray',
       props: { title: 'X-ray', isFocused: true, bodyColumns: 72, placement: 'inline', scroll: { offset: 0, bodyRows: 20 }, view: {} },
@@ -180,7 +183,7 @@ describe('paper commands in a session', () => {
     const clock = mock.clock(on, { now: 0 })
     on('session.start', ($$, e) => ({ cwd: e.cwd }))
     on('ui.status', () => ({ value: undefined }))
-    on('ui.open', () => ({ value: undefined }))
+    on('ui.open', () => ({ value: { isPlaced: true } }))
     const closed: string[] = []
     on('ui.close', ($$, e) => {
       closed.push(e.id)
@@ -193,7 +196,7 @@ describe('paper commands in a session', () => {
     })
     const dialog = answerAsks(on)
     await $.session.start({ cwd: root, surface: 'terminal', isInteractive: true })
-    await $.command.run({ command: 'neuroflow:paper', args: '--auto status' })
+    await $.command.run({ command: 'neuroflow:paper', args: '--auto status', ...typed })
     const pane = await $.ui.mount({
       plugin: 'neuroflow', surface: 'terminal', component: 'Pane', requestId: 'nf-paper',
       props: { title: 'living paper', isFocused: true, bodyColumns: 100, placement: 'inline', scroll: { offset: 0, bodyRows: 20 }, view: {} },
@@ -275,10 +278,10 @@ describe('a long X-ray (#255)', () => {
     const clock = mock.clock(on, { now: 0 })
     on('session.start', ($$, e) => ({ cwd: e.cwd }))
     on('ui.status', () => ({ value: undefined }))
-    on('ui.open', () => ({ value: undefined }))
+    on('ui.open', () => ({ value: { isPlaced: true } }))
     on('command.run', () => ({ text: 'prose', ref: 1 }))
     await $.session.start({ cwd: root, surface: 'terminal', isInteractive: true })
-    const opened = await $.command.run({ command: 'neuroflow:paper', args: '--xray view' })
+    const opened = await $.command.run({ command: 'neuroflow:paper', args: '--xray view', ...typed })
     expect(opened.text).toContain('15 red, 130 orange open')
     const pane = await $.ui.mount({
       plugin: 'neuroflow', surface: 'terminal', component: 'Pane', requestId: 'nf-xray',

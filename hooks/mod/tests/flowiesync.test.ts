@@ -9,6 +9,7 @@ import { answerAsks } from './ask'
 import { elements, hotkeys } from './drawn'
 import { fakeFs } from './fakefs'
 import { memIo } from './memio'
+import { must, pause } from './strict'
 
 const HOME = '/home/me'
 const FLOWIE = `${HOME}/.neuroflow/flowie`
@@ -145,7 +146,7 @@ describe('a flush', () => {
     delete partial[`${FLOWIE}/wellbeing/.flow`]
     const half = gitIo(partial, () => ok)
     expect((await flushFlowie(half.io, HOME, [wellbeing])).line).toBe('2026-10-07T07:30:00Z synced: wellbeing/2026-10-07.json (mod)')
-    expect(half.calls[2].args.join(' ')).toBe('add -- wellbeing/2026-10-07.json')
+    expect(must(half.calls[2], 'the third git call').args.join(' ')).toBe('add -- wellbeing/2026-10-07.json')
     const gone = gitIo({ [`${FLOWIE}/.git/HEAD`]: 'x' }, () => ok)
     const nothing = await flushFlowie(gone.io, HOME, [wellbeing])
     expect(nothing.outcome).toBe('skipped')
@@ -204,9 +205,9 @@ describe('the band line', () => {
     const snap = { ethics: null, prereg: null, deadlines: [], problems: [], loops: [], meetings: [], phase: null, recommendedPhases: [], loadedAt: 0, pluginVersion: null, runningVersion: null, wikiPending: 0 } as never
     const pending = bandItems(snap, true, { pending: ['wellbeing: 2026-10-07'], failure: null, isHeld: false })
     expect(pending.map(item => item.text)).toEqual(['flowie sync pending (wellbeing: 2026-10-07) — it runs before your next neuroflow command or when a turn ends, or /neuroflow:flowie --sync'])
-    expect(pending[0].actions?.map(action => `${action.command} ${action.args} ${action.hotkey}`)).toEqual(['neuroflow:flowie --sync s'])
+    expect(must(pending[0], 'the pending item').actions?.map(action => `${action.command} ${action.args} ${action.hotkey}`)).toEqual(['neuroflow:flowie --sync s'])
     const failed = bandItems(snap, true, { pending: ['idea: inbox'], failure: 'push failed — fatal: unable to access the remote', isHeld: true })
-    expect(failed[0].text).toBe('flowie not synced: push failed — fatal: unable to access the remote — /neuroflow:flowie --sync')
+    expect(must(failed[0], 'the failed item').text).toBe('flowie not synced: push failed — fatal: unable to access the remote — /neuroflow:flowie --sync')
     expect(bandItems(snap, true, { pending: [], failure: null, isHeld: false })).toEqual([])
   })
 })
@@ -228,7 +229,7 @@ const IDEAS = {
 /** With the self-reported check-in switched on and today's entry missing, the band offers the field. */
 const FILES = { ...IDEAS, [`${FLOWIE}/wellbeing/config.json`]: '{"collect": true}\n' }
 /** The band's remote check (#253) runs detached from the session's start: wait until it has answered. */
-const checkDone = () => new Promise(resolve => setTimeout(resolve, 30))
+const checkDone = () => pause(30)
 const TURN = { reason: 'answer', answer: 'done', durationMs: 1, isAborted: false, turnId: 't1' }
 
 /** $.store in memory, kept where the test can look. */
@@ -301,7 +302,7 @@ describe('the wellbeing band', () => {
     expect(hotkeys(asking)).toEqual(['x'])
     await ui.input({ key: 'nf-wellbeing', text: '3 6 7 slept badly' })
     expect(seen.git).toEqual([])
-    expect(JSON.parse(fs.files[`${FLOWIE}/wellbeing/2026-10-07.json`])).toEqual({ date: '2026-10-07', anxiety: 3, energy: 6, happiness: 7, notes: 'slept badly' })
+    expect(JSON.parse(must(fs.files[`${FLOWIE}/wellbeing/2026-10-07.json`], 'the wellbeing entry'))).toEqual({ date: '2026-10-07', anxiety: 3, energy: 6, happiness: 7, notes: 'slept badly' })
     expect(fs.files[`${FLOWIE}/wellbeing/.flow`]).toBe('| 2026-10-07.json | wellbeing entry |\n')
     expect(asQueue(seen.store.get(SYNC_QUEUE)).map(entry => entry.message)).toEqual(['wellbeing: 2026-10-07'])
     // The field is gone; the band says the sync is pending (no score anywhere but the file).
@@ -399,7 +400,7 @@ describe('idea capture and the queue in a session', () => {
     expect(seen.git.filter(line => line === 'push')).toHaveLength(2)
     expect(asQueue(seen.store.get(SYNC_QUEUE))).toEqual([])
     expect(JSON.stringify(await ui.drawn())).not.toContain('flowie not synced')
-    expect(fs.files[LOG].trim().split('\n').map(line => line.split(' ')[1])).toEqual(['synced:', 'push'])
+    expect(must(fs.files[LOG], 'the sync log').trim().split('\n').map(line => line.split(' ')[1])).toEqual(['synced:', 'push'])
     await ui.unmount()
   })
 
@@ -603,7 +604,7 @@ describe('the sync before a neuroflow command', () => {
 })
 
 describe('today\'s wellbeing entry made on another machine (#253)', () => {
-  const settle = () => new Promise(resolve => setTimeout(resolve, 20))
+  const settle = () => pause(20)
 
   test('checkRemoteEntry: a fetch, then the upstream decides; nothing in the clone is touched', async () => {
     const path = 'wellbeing/2026-10-07.json'
@@ -623,12 +624,13 @@ describe('today\'s wellbeing entry made on another machine (#253)', () => {
     expect(await checkRemoteEntry(noUpstream.io, HOME, path)).toBe('unknown')
     expect(await checkRemoteEntry(gitIo({}, () => ok).io, HOME, path)).toBe('unknown')
     // Hooks, LFS or a rebase in progress: no git at all, the band asks as before.
-    for (const extra of [
+    const holds: Record<string, string>[] = [
       { [`${FLOWIE}/.git/hooks/reference-transaction`]: '#!/bin/sh\n' },
       { [`${FLOWIE}/.git/config`]: '[core]\n\thooksPath = .githooks\n' },
       { [`${FLOWIE}/.gitattributes`]: '*.bin filter=lfs\n' },
       { [`${FLOWIE}/.git/rebase-merge/head-name`]: 'x' },
-    ]) {
+    ]
+    for (const extra of holds) {
       const held = gitIo({ ...repo, ...extra }, () => ok)
       expect(await checkRemoteEntry(held.io, HOME, path)).toBe('unknown')
       expect(held.calls).toEqual([])

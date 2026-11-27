@@ -37,7 +37,7 @@ export const splitFrontmatter = (text: string): { block: string | null; body: st
   const normalized = text.replace(/^﻿/, '').replace(/\r\n/g, '\n')
   const match = /^---[ \t]*\n([\s\S]*?)\n---[ \t]*(\n|$)/.exec(normalized)
   if (!match) return { block: null, body: normalized }
-  return { block: match[1], body: normalized.slice(match[0].length) }
+  return { block: match[1] ?? '', body: normalized.slice(match[0].length) }
 }
 
 export const parseYamlSubset = (block: string): Frontmatter => {
@@ -45,13 +45,14 @@ export const parseYamlSubset = (block: string): Frontmatter => {
   const lines = block.split('\n')
   let i = 0
   while (i < lines.length) {
-    const line = lines[i]
+    const line = lines[i] ?? ''
     const top = /^([A-Za-z_][\w-]*):[ \t]*(.*)$/.exec(line)
     if (!top) {
       i += 1
       continue
     }
-    const [, key, rest] = top
+    const key = top[1] ?? ''
+    const rest = top[2] ?? ''
     if (stripComment(rest).trim() !== '') {
       out[key] = scalar(rest)
       i += 1
@@ -61,17 +62,17 @@ export const parseYamlSubset = (block: string): Frontmatter => {
     const items: string[] = []
     const map: Record<string, string> = {}
     i += 1
-    while (i < lines.length && (/^\s+\S/.test(lines[i]) || lines[i].trim() === '')) {
-      const inner = lines[i].trim()
+    while (i < lines.length && (/^\s+\S/.test(lines[i] ?? '') || (lines[i] ?? '').trim() === '')) {
+      const inner = (lines[i] ?? '').trim()
       i += 1
       if (inner === '' || inner.startsWith('#')) continue
       const item = /^-\s*(.*)$/.exec(inner)
       if (item) {
-        items.push(unquote(stripComment(item[1])))
+        items.push(unquote(stripComment(item[1] ?? '')))
         continue
       }
       const pair = /^("[^"]+"|'[^']+'|[^:]+):\s*(.*)$/.exec(inner)
-      if (pair) map[unquote(pair[1])] = unquote(stripComment(pair[2]))
+      if (pair) map[unquote(pair[1] ?? '')] = unquote(stripComment(pair[2] ?? ''))
     }
     out[key] = items.length > 0 ? items : Object.keys(map).length > 0 ? map : null
   }
@@ -84,12 +85,13 @@ export const parseLegacyConfig = (body: string): Frontmatter => {
   for (const line of body.split('\n')) {
     const bold = /^\s*[-*]?\s*\*\*([^*]+?):?\*\*:?\s*(.+)$/.exec(line)
     if (bold) {
-      const key = bold[1].trim().toLowerCase().replace(/\s+/g, '_')
-      if (!(key in out)) out[key] = scalar(bold[2])
+      const key = (bold[1] ?? '').trim().toLowerCase().replace(/\s+/g, '_')
+      if (!(key in out)) out[key] = scalar(bold[2] ?? '')
       continue
     }
     const plain = /^([a-z_][\w-]*):\s+(.+)$/.exec(line)
-    if (plain && !(plain[1] in out)) out[plain[1]] = scalar(plain[2])
+    const name = plain?.[1]
+    if (plain && name !== undefined && !(name in out)) out[name] = scalar(plain[2] ?? '')
   }
   return out
 }

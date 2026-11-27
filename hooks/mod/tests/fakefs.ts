@@ -5,14 +5,14 @@
 // On Windows the engine hands ops absolute, drive-lettered paths ("C:\work\proj\…") even for
 // "/work/proj/…", so keys drop the drive and use forward slashes: fixtures use POSIX paths on every OS.
 // Entry kinds are the engine's own words (FsEntry.kind, FsStat.kind): `file` and `dir`.
-import type { On } from 'claude-code'
+import type { On, RenderSurface } from 'claude-code'
 
 export type FakeFs = { files: Record<string, string>; writes: string[] }
 
 export const fsKey = (path: string): string =>
   path.replace(/\\/g, '/').replace(/\/+$/, '').replace(/^[A-Za-z]:(?=\/)/, '')
 
-export const fakeFs = (on: On, initial: Record<string, string>, cwd = '/work/proj', surfaces: readonly string[] = ['terminal']): FakeFs => {
+export const fakeFs = (on: On, initial: Record<string, string>, cwd = '/work/proj', surfaces: readonly RenderSurface[] = ['terminal']): FakeFs => {
   const fs: FakeFs = { files: Object.fromEntries(Object.entries(initial).map(([path, text]) => [fsKey(path), text])), writes: [] }
   const abs = (path: string): string => (fsKey(path).startsWith('/') ? fsKey(path) : fsKey(`${cwd}/${path}`))
   const isDir = (path: string): boolean => Object.keys(fs.files).some(file => file.startsWith(`${abs(path)}/`))
@@ -38,7 +38,8 @@ export const fakeFs = (on: On, initial: Record<string, string>, cwd = '/work/pro
   })
   on('fs.stat', ($, e) => {
     const path = abs(e.path)
-    if (path in fs.files) return { value: { kind: 'file', size: fs.files[path].length, mtimeMs: 0, isLink: false, ...(e.resolve ? { realPath: path } : {}) } }
+    const text = fs.files[path]
+    if (text !== undefined) return { value: { kind: 'file', size: text.length, mtimeMs: 0, isLink: false, ...(e.resolve ? { realPath: path } : {}) } }
     if (isDir(path)) return { value: { kind: 'dir', size: 0, mtimeMs: 0, isLink: false, ...(e.resolve ? { realPath: path } : {}) } }
     throw new Error(`ENOENT: ${e.path}`)
   })
@@ -47,7 +48,7 @@ export const fakeFs = (on: On, initial: Record<string, string>, cwd = '/work/pro
     const names = new Map<string, 'file' | 'dir'>()
     for (const file of Object.keys(fs.files)) {
       if (!file.startsWith(`${dir}/`)) continue
-      const [head, ...rest] = file.slice(dir.length + 1).split('/')
+      const [head = '', ...rest] = file.slice(dir.length + 1).split('/')
       names.set(head, rest.length > 0 ? 'dir' : 'file')
     }
     return { value: [...names].map(([name, kind]) => ({ name, kind, size: 0, mtimeMs: 0, isLink: false })) }

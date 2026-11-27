@@ -4,6 +4,7 @@ import { draftToast, parseDraft } from '../features/bookkeeping'
 import { answerAsks } from './ask'
 import { buttons, hotkeys, keyProblems, lines } from './drawn'
 import { fakeFs } from './fakefs'
+import { must } from './strict'
 
 describe('decision drafter', () => {
   test('parses one decision or none', () => {
@@ -43,7 +44,7 @@ describe('decision drafter', () => {
       },
     }))
     await $.session.start({ cwd: root, surface: 'terminal', isInteractive: true })
-    await $.command.run({ command: 'neuroflow:data-analyze', args: '' })
+    await $.command.run({ command: 'neuroflow:data-analyze', args: '' } as never)
     await $.turn.complete({ reason: 'answer', answer: 'We compared Bonferroni and FDR. '.repeat(10), durationMs: 1, isAborted: false, turnId: 't1' } as never)
 
     const band = await $.ui.mount({
@@ -64,7 +65,7 @@ describe('decision drafter', () => {
     expect(keyProblems(tree, 'band')).toEqual([])
     expect(buttons(tree).filter(button => button.autoFocus).map(button => button.key)).toEqual(['nf-band-dashboard'])
     await band.press({ key: 'nf-draft-keep' })
-    const line = JSON.parse(fs.files[`${root}/.neuroflow/reasoning/data-analyze.jsonl`].trim())
+    const line = JSON.parse(must(fs.files[`${root}/.neuroflow/reasoning/data-analyze.jsonl`], 'the reasoning log').trim())
     expect(line.statement).toBe('Use FDR (BH) across electrodes')
     expect(line.drafted_by).toBe('mod')
     expect(line.approved_by).toBe('person')
@@ -97,9 +98,9 @@ describe('decision drafter', () => {
       },
     }))
     await $.session.start({ cwd: root, surface: 'terminal', isInteractive: true })
-    await $.command.run({ command: 'neuroflow:data-analyze', args: '' })
+    await $.command.run({ command: 'neuroflow:data-analyze', args: '' } as never)
     await $.turn.complete({ reason: 'answer', answer: 'We compared Bonferroni and FDR. '.repeat(10), durationMs: 1, isAborted: false, turnId: 't1' } as never)
-    await $.command.run({ command: 'neuroflow:dashboard', args: '' })
+    await $.command.run({ command: 'neuroflow:dashboard', args: '' } as never)
     const pane = await $.ui.mount({
       plugin: 'neuroflow', surface: 'terminal', component: 'Pane', requestId: 'nf-dashboard',
       props: { title: 'neuroflow', isFocused: true, bodyColumns: 116, placement: 'inline', scroll: { offset: 0, bodyRows: 18 }, view: {} },
@@ -155,9 +156,9 @@ describe('decision drafter', () => {
       },
     }))
     await $.session.start({ cwd: root, surface: 'terminal', isInteractive: true })
-    await $.command.run({ command: 'neuroflow:data-analyze', args: '' })
+    await $.command.run({ command: 'neuroflow:data-analyze', args: '' } as never)
     await $.turn.complete({ reason: 'answer', answer: 'We compared Bonferroni and FDR. '.repeat(10), durationMs: 1, isAborted: false, turnId: 't1' } as never)
-    await $.command.run({ command: 'neuroflow:dashboard', args: '' })
+    await $.command.run({ command: 'neuroflow:dashboard', args: '' } as never)
     const pane = await $.ui.mount({
       plugin: 'neuroflow', surface: 'terminal', component: 'Pane', requestId: 'nf-dashboard',
       props: { title: 'neuroflow', isFocused: true, bodyColumns: 116, placement: 'inline', scroll: { offset: 0, bodyRows: 18 }, view: {} },
@@ -165,7 +166,7 @@ describe('decision drafter', () => {
     await clock.advance(500)
     await pane.press({ key: 'nf-now-draft-keep' })
     expect(dialog.asked).toHaveLength(1)
-    const line = JSON.parse(fs.files[`${root}/.neuroflow/reasoning/data-analyze.jsonl`].trim())
+    const line = JSON.parse(must(fs.files[`${root}/.neuroflow/reasoning/data-analyze.jsonl`], 'the reasoning log').trim())
     expect([line.statement, line.drafted_by, line.approved_by]).toEqual(['Use FDR (BH) across electrodes', 'mod', 'person'])
     await pane.unmount()
   })

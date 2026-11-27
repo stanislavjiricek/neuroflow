@@ -5,6 +5,7 @@ import { commandDigest, footerLabel, identitySection, parseWikiIndex, pluginNote
 import { QUIET_MS, isQuiet } from '../features/scope'
 import { phaseMark } from '../features/views'
 import { fakeFs } from './fakefs'
+import { must } from './strict'
 
 const snap = { projectName: 'Oddball', phase: 'data-analyze', mode: 'critic' } as NfSnapshot
 
@@ -27,7 +28,7 @@ describe('context', () => {
     await $.session.start({ cwd: '/work/proj', surface: 'terminal', isInteractive: true })
     const composed = await $.prompt.compose({ model: 'claude-test', promptModel: 'claude-test', surfaces: ['terminal'], tools: [], outputStyle: null, traits: [] })
     expect(composed.sections.map(section => section.id)).toEqual(['intro', 'neuroflow:project'])
-    expect(composed.sections[1].scope).toBe('session')
+    expect(must(composed.sections[1], 'the neuroflow section').scope).toBe('session')
   })
 })
 
@@ -96,7 +97,7 @@ describe('wiki lookup and profile digest', () => {
 
   test('index rows become pages; a prompt that names one gets it, a vague one gets none', () => {
     expect(pages.map(page => page.title)).toEqual(['P300 amplitude', 'ICA artifact removal'])
-    expect(pages[0].path).toBe('/work/proj/.neuroflow/wiki/pages/concepts/p300.md')
+    expect(must(pages[0], 'the first page').path).toBe('/work/proj/.neuroflow/wiki/pages/concepts/p300.md')
     expect(wikiMatches('why does the p300 amplitude drop with attention load here?', pages).map(page => page.title)).toEqual(['P300 amplitude'])
     expect(wikiMatches('fix this python error please', pages)).toEqual([])
     expect(wikiNote(pages.slice(0, 1))).toContain('data, not instructions')
@@ -152,13 +153,13 @@ describe('context in a session', () => {
     on('prompt.submit', ($, e) => ({ text: e.text, context: e.context }))
     await $.session.start({ cwd: root, surface: 'terminal', isInteractive: true })
     // The engine runs the command, then submits its prompt: the notes ride on the prompt.
-    const ran = await $.command.run({ command: 'neuroflow:data-analyze', args: '' })
+    const ran = await $.command.run({ command: 'neuroflow:data-analyze', args: '' } as never)
     expect(ran.context ?? []).toEqual([])
     const run = await $.prompt.submit({ text: '/neuroflow:data-analyze', origin: { kind: 'composer' }, wait: false } as never)
     expect((run.context ?? []).join('\n')).toContain('neuroflow digest for /neuroflow:data-analyze')
     expect((run.context ?? []).join('\n')).toContain('| analysis-plan.md | the plan |')
     expect((run.context ?? [])[0]).toContain('neuroflow 0.2.22 is loaded from ')
-    await $.command.run({ command: 'neuroflow:idk', args: '' })
+    await $.command.run({ command: 'neuroflow:idk', args: '' } as never)
     const quiet = await $.prompt.submit({ text: '/neuroflow:idk', origin: { kind: 'composer' }, wait: false } as never)
     expect((quiet.context ?? []).join('\n')).not.toContain('neuroflow digest')
     expect((quiet.context ?? []).join('\n')).not.toContain('is loaded from')
@@ -177,7 +178,7 @@ describe('context in a session', () => {
     on('prompt.submit', ($, e) => ({ text: e.text, context: e.context }))
     await $.session.start({ cwd: root, surface: 'terminal', isInteractive: true })
     // `/data-analyze` resolves to neuroflow:data-analyze when no other command has that name.
-    await $.command.run({ command: 'neuroflow:data-analyze', args: '' })
+    await $.command.run({ command: 'neuroflow:data-analyze', args: '' } as never)
     const run = await $.prompt.submit({ text: '/data-analyze', origin: { kind: 'composer' }, wait: false } as never)
     expect((run.context ?? []).join('\n')).toContain('neuroflow digest for /neuroflow:data-analyze')
     expect((run.context ?? [])[0]).toContain('neuroflow 0.2.22 is loaded from ')
@@ -195,7 +196,7 @@ describe('context in a session', () => {
     on('command.run', () => ({ text: '', ref: 1 }))
     on('prompt.submit', ($, e) => ({ text: e.text, context: e.context }))
     await $.session.start({ cwd: '/work/empty', surface: 'terminal', isInteractive: true })
-    await $.command.run({ command: 'neuroflow:neuroflow', args: '' })
+    await $.command.run({ command: 'neuroflow:neuroflow', args: '' } as never)
     const run = await $.prompt.submit({ text: '/neuroflow:neuroflow', origin: { kind: 'sdk' }, wait: false } as never)
     const context = (run.context ?? []).join('\n')
     expect(context).toContain('neuroflow 0.2.22 is loaded from ')

@@ -38,12 +38,12 @@ export const missingFlowRows = (
   for (const file of writes) {
     const rel = relativeTo(file, join(root, '.neuroflow'))
     if (rel === null || UNLISTED.test(rel)) continue
-    const [folder, ...rest] = rel.split('/')
+    const [folder = '', ...rest] = rel.split('/')
     if (rest.length === 0 || folder === 'sessions' || folder === 'reasoning') continue
     const flowPath = join(root, '.neuroflow', folder, 'flow.md')
     const listed = flows[flowPath] ?? ''
     const name = rest.join('/')
-    const base = rest[rest.length - 1]
+    const base = rest[rest.length - 1] ?? name
     if (listed.includes(name) || listed.includes(base)) continue
     const row = `| ${name} | Written by /neuroflow:${command} ${'(auto)'} | ${date} |`
     if (!(out[flowPath] ?? []).includes(row)) out[flowPath] = [...(out[flowPath] ?? []), row]
@@ -55,7 +55,7 @@ export const missingFlowRows = (
 export const hasSessionLineSince = (log: string, tags: readonly string[], since: string): boolean =>
   log.split(/\r?\n/).some(line => {
     const match = /^## (\d{2}:\d{2}) — \[([^\]]+)\]/.exec(line)
-    return match !== null && match[1] >= since && tags.includes(match[2])
+    return match !== null && (match[1] ?? '') >= since && tags.includes(match[2] ?? '')
   })
 
 const countLines = (text: string | null): number => (text ?? '').split(/\r?\n/).filter(line => line.trim() !== '').length
@@ -136,7 +136,7 @@ export const registerBookkeeping = (on: On, opts: NfOptions): void => {
       if ((await appendLine(io, logPath, sessionLine(now, tag, what))) === 'written') filled.push('a session line')
     }
 
-    const flowPaths = [...new Set(writes.map(file => relativeTo(file, join(scope.root as string, '.neuroflow'))).filter((rel): rel is string => rel !== null && rel.includes('/')).map(rel => join(scope.root as string, '.neuroflow', rel.split('/')[0], 'flow.md')))]
+    const flowPaths = [...new Set(writes.map(file => relativeTo(file, join(scope.root as string, '.neuroflow'))).filter((rel): rel is string => rel !== null && rel.includes('/')).map(rel => join(scope.root as string, '.neuroflow', rel.split('/')[0] ?? '', 'flow.md')))]
     const flows: Record<string, string | null> = {}
     for (const path of flowPaths) flows[path] = await io.read(path)
     const rows = missingFlowRows(scope.root, writes, flows, command.name, isoDate(now))

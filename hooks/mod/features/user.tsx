@@ -550,7 +550,7 @@ export const registerUser = (on: On, opts: NfOptions): void => {
       return { text: `X-ray ${view.title}: ${counts.red} red, ${counts.orange} orange open; ${counts.decided} decided.` }
     }
     const check = /^--xray\s+check\s+(.+)$/.exec(args)
-    if (check !== null) return { text: await quickCheck($, root, check[1].trim().replace(/^["']|["']$/g, '')) }
+    if (check !== null) return { text: await quickCheck($, root, (check[1] ?? '').trim().replace(/^["']|["']$/g, '')) }
     return next(e)
   }).catch(($, e, next) => next(e))
 

@@ -106,7 +106,7 @@ export const hiveFolderOf = (entry: { repo: string | null; local: string | null 
     .replace(/\.git$/i, '')
   const parts = path.split('/').filter(Boolean)
   if (parts.length === 0) return null
-  return parts.length === 1 ? parts[0] : `${parts[parts.length - 2]}-${parts[parts.length - 1]}`
+  return parts.length === 1 ? (parts[0] ?? null) : `${parts[parts.length - 2]}-${parts[parts.length - 1]}`
 }
 
 /** The hives `hives:` lists in ~/.neuroflow/user.yaml (neuroflow-core → Personal layer), as folder names in its order. */
@@ -116,7 +116,7 @@ export const userHives = (userYaml: string | null): string[] => {
   const at = lines.findIndex(line => /^hives\s*:/.test(line))
   if (at < 0) return []
   const entries: { repo: string | null; local: string | null }[] = []
-  const rest = lines[at].replace(/^hives\s*:/, '').replace(/\s+#.*$/, '').trim()
+  const rest = (lines[at] ?? '').replace(/^hives\s*:/, '').replace(/\s+#.*$/, '').trim()
   if (rest !== '') {
     for (const part of rest.replace(/^\[/, '').replace(/\]$/, '').split(',')) {
       const value = unquote(part)
@@ -128,7 +128,7 @@ export const userHives = (userYaml: string | null): string[] => {
       if (line.trim() === '' || line.trim().startsWith('#')) continue
       if (!/^\s/.test(line) && !line.startsWith('-')) break
       const item = /^\s*-\s*(.*)$/.exec(line)
-      const body = (item === null ? line : item[1]).replace(/\s+#.*$/, '').trim()
+      const body = (item === null ? line : (item[1] ?? '')).replace(/\s+#.*$/, '').trim()
       if (item !== null) {
         current = { repo: null, local: null }
         entries.push(current)
@@ -138,8 +138,8 @@ export const userHives = (userYaml: string | null): string[] => {
       if (pair === null) {
         // A bare entry is the `org/repo` string; another key of a map entry is not the contract's, and is skipped.
         if (item !== null && body !== '' && !/^[\w-]+\s*:(?!\/\/)/.test(body)) current.repo = unquote(body)
-      } else if (pair[1] === 'local') current.local = unquote(pair[2]) || null
-      else current.repo = unquote(pair[2]) || null
+      } else if (pair[1] === 'local') current.local = unquote(pair[2] ?? '') || null
+      else current.repo = unquote(pair[2] ?? '') || null
     }
   }
   return entries.map(hiveFolderOf).filter((name): name is string => name !== null)
@@ -198,6 +198,9 @@ export const loadLevel = async (io: NfIo, ref: LevelRef, today: string, linked: 
   const dir = join(ref.dir, 'tasks')
   const columns = columnsFromConfig(await io.read(join(dir, 'config.json')))
   const cards: Record<string, NfCard[]> = Object.fromEntries(columns.map(column => [column.id, [] as NfCard[]]))
+  const add = (id: string, card: NfCard): void => {
+    (cards[id] ??= []).push(card)
+  }
   const counted = (slug: string): NfCard => ({ slug, title: slug, owner: null, due: null, overdue: false, project: null, isMine: false })
   const read = (text: string, slug: string): NfCard => {
     const card = parseTask(text, slug, today, false)
@@ -209,11 +212,11 @@ export const loadLevel = async (io: NfIo, ref: LevelRef, today: string, linked: 
       if (entry.isDir || !entry.name.endsWith('.md')) continue
       const slug = entry.name.replace(/\.md$/, '')
       if (isClosed(column)) {
-        cards[column.id].push(counted(slug))
+        add(column.id, counted(slug))
         continue
       }
       const text = await io.read(join(dir, column.id, entry.name))
-      if (text !== null) cards[column.id].push(read(text, slug))
+      if (text !== null) add(column.id, read(text, slug))
     }
   }
   // Legacy files flat in tasks/ stay readable (commands/tasks.md → Legacy files): a .md with frontmatter.
@@ -225,9 +228,9 @@ export const loadLevel = async (io: NfIo, ref: LevelRef, today: string, linked: 
     const column = legacyColumn(asString(parseYamlSubset(block).status), columns)
     const slug = entry.name.replace(/\.md$/, '')
     if (column === null) cards.done = [...(cards.done ?? []), counted(slug)]
-    else cards[column.id].push(isClosed(column) ? counted(slug) : read(text, slug))
+    else add(column.id, isClosed(column) ? counted(slug) : read(text, slug))
   }
-  const open = columns.filter(column => !isClosed(column)).flatMap(column => cards[column.id])
+  const open = columns.filter(column => !isClosed(column)).flatMap(column => cards[column.id] ?? [])
   return {
     id: ref.id,
     kind: ref.kind,
@@ -270,7 +273,7 @@ export const originUrl = (gitConfig: string): string | null => {
       continue
     }
     const url = inOrigin ? /^url\s*=\s*(.+)$/i.exec(line) : null
-    if (url !== null) return url[1].trim()
+    if (url !== null) return (url[1] ?? '').trim()
   }
   return null
 }
@@ -362,11 +365,12 @@ export const repoKey = (url: string): string | null => {
   const scheme = /^(https?|ssh|git):\/\/(?:[^@/]+@)?([^/:]+)(?::\d+)?\/(.+)$/i.exec(text)
   const scp = scheme ? null : /^[^@/:]+@([^:/]+):(.+)$/.exec(text)
   const bare = scheme || scp ? null : /^([^/:]+\.[^/:]+)\/(.+)$/.exec(text)
-  const found = scheme ? [scheme[2], scheme[3]] : scp ? [scp[1], scp[2]] : bare ? [bare[1], bare[2]] : null
+  const found = scheme ? [scheme[2] ?? '', scheme[3] ?? ''] : scp ? [scp[1] ?? '', scp[2] ?? ''] : bare ? [bare[1] ?? '', bare[2] ?? ''] : null
   if (found === null) return null
-  const path = found[1].replace(/^\/+|\/+$/g, '').replace(/\.git$/i, '')
-  const parts = [found[0], ...path.split('/')].map(part => part.toLowerCase())
-  if (parts.length !== 3 || !parts[0].includes('.') || parts.some(part => part === '.' || part === '..' || !SAFE_PART.test(part))) return null
+  const [host = '', rest = ''] = found
+  const path = rest.replace(/^\/+|\/+$/g, '').replace(/\.git$/i, '')
+  const parts = [host, ...path.split('/')].map(part => part.toLowerCase())
+  if (parts.length !== 3 || !(parts[0] ?? '').includes('.') || parts.some(part => part === '.' || part === '..' || !SAFE_PART.test(part))) return null
   return parts.join('/')
 }
 

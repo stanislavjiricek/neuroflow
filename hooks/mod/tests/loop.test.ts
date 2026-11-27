@@ -40,7 +40,7 @@ describe('driving in a session', () => {
     mock.env(on, { HOME: '/home/me' })
     mock.clock(on, { now: new Date(2026, 9, 7, 11, 0).getTime() })
     on('session.start', ($, e) => ({ cwd: e.cwd }))
-    on('session.usage', () => ({ value: { startedAt: 0, context: {}, rateLimits: [] } }))
+    on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200_000 }, rateLimits: [] } }))
     on('ui.toast', () => ({ value: undefined }))
     on('ui.status', () => ({ value: undefined }))
     on('ui.log', () => ({ value: undefined }))
@@ -51,12 +51,12 @@ describe('driving in a session', () => {
       return { text: e.text }
     })
     const statuses = [
-      { exitCode: 0, stdout: JSON.stringify({ caps: { max_consecutive_errors: '3', max_cost: 'n/a' }, findings: [] }), stderr: '' },
-      { exitCode: 0, stdout: JSON.stringify({ findings: [] }), stderr: '' },
-      { exitCode: 1, stdout: JSON.stringify({ findings: [{ kind: 'cap', detail: 'max_iterations reached' }] }), stderr: '' },
+      { exitCode: 0, stdout: JSON.stringify({ caps: { max_consecutive_errors: '3', max_cost: 'n/a' }, findings: [] }), stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
+      { exitCode: 0, stdout: JSON.stringify({ findings: [] }), stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
+      { exitCode: 1, stdout: JSON.stringify({ findings: [{ kind: 'cap', detail: 'max_iterations reached' }] }), stderr: '', isStdoutTruncated: false, isStderrTruncated: false },
     ]
     // Only ar.py answers from the queue; other scripts (the guards' start checks) find no Python.
-    on('process.run', ($, e) => ({ value: (/ar\.py/.test(JSON.stringify(e)) ? statuses.shift() : undefined) ?? { exitCode: 2, stdout: '', stderr: 'x' } }))
+    on('process.run', ($, e) => ({ value: (/ar\.py/.test(JSON.stringify(e)) ? statuses.shift() : undefined) ?? { exitCode: 2, stdout: '', stderr: 'x', isStdoutTruncated: false, isStderrTruncated: false } }))
     let ranProse = ''
     on('command.run', ($, e) => {
       ranProse = (e as { args: string }).args
@@ -64,7 +64,7 @@ describe('driving in a session', () => {
     })
     await $.session.start({ cwd: root, surface: 'terminal', isInteractive: true })
 
-    await $.command.run({ command: 'neuroflow:autoresearch', args: 'drive connectivity' })
+    await $.command.run({ command: 'neuroflow:autoresearch', args: 'drive connectivity' } as never)
     expect(ranProse).toBe('drive connectivity')
     expect(submitted.length).toBe(0)
 
@@ -74,7 +74,7 @@ describe('driving in a session', () => {
 
     await $.turn.complete({ reason: 'answer', answer: 'iteration 6 done', durationMs: 1, isAborted: false, turnId: 't2' } as never)
     expect(submitted.length).toBe(1)
-    expect((await $.command.run({ command: 'neuroflow:autoresearch', args: 'stop' })).text).toBe('No loop is being driven.')
+    expect((await $.command.run({ command: 'neuroflow:autoresearch', args: 'stop' } as never)).text).toBe('No loop is being driven.')
   })
 
   test('the band shows the drive with x to stop it, and the start says which keys stop it', { options: { runtime: 'on' } }, async ($, on) => {
@@ -83,7 +83,7 @@ describe('driving in a session', () => {
     mock.clock(on, { now: new Date(2026, 9, 7, 11, 0).getTime() })
     mock.store(on)
     on('session.start', ($, e) => ({ cwd: e.cwd }))
-    on('session.usage', () => ({ value: { startedAt: 0, context: {}, rateLimits: [] } }))
+    on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200_000 }, rateLimits: [] } }))
     const toasts: string[] = []
     on('ui.toast', ($, e) => {
       toasts.push(JSON.stringify(e))
@@ -93,12 +93,12 @@ describe('driving in a session', () => {
     on('ui.log', () => ({ value: undefined }))
     on('process.run', ($, e) => ({
       value: /ar\.py/.test(JSON.stringify(e))
-        ? { exitCode: 0, stdout: JSON.stringify({ caps: { max_consecutive_errors: '3', max_cost: 'n/a' }, findings: [] }), stderr: '' }
-        : { exitCode: 2, stdout: '', stderr: 'x' },
+        ? { exitCode: 0, stdout: JSON.stringify({ caps: { max_consecutive_errors: '3', max_cost: 'n/a' }, findings: [] }), stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+        : { exitCode: 2, stdout: '', stderr: 'x', isStdoutTruncated: false, isStderrTruncated: false },
     }))
     on('command.run', () => ({ text: '', ref: 7 }))
     await $.session.start({ cwd: root, surface: 'terminal', isInteractive: true })
-    await $.command.run({ command: 'neuroflow:autoresearch', args: 'drive connectivity' })
+    await $.command.run({ command: 'neuroflow:autoresearch', args: 'drive connectivity' } as never)
     expect(toasts.join(' ')).toContain('or your stop (Esc, /neuroflow:autoresearch stop, or ^X Tab then x on the band)')
     const band = await $.ui.mount({
       plugin: 'neuroflow', surface: 'terminal', component: 'AbovePrompt',
@@ -110,7 +110,7 @@ describe('driving in a session', () => {
     expect(keyProblems(tree, 'band')).toEqual([])
     await band.press({ key: 'nf-drive-stop' })
     expect(Object.values(fs.files).join('\n')).toContain('driver stopped after 1 turn(s): stopped by the person')
-    expect((await $.command.run({ command: 'neuroflow:autoresearch', args: 'stop' })).text).toBe('No loop is being driven.')
+    expect((await $.command.run({ command: 'neuroflow:autoresearch', args: 'stop' } as never)).text).toBe('No loop is being driven.')
     await band.unmount()
   })
 
@@ -131,8 +131,8 @@ describe('driving in a session', () => {
     })
     on('process.run', ($, e) => ({
       value: /ar\.py/.test(JSON.stringify(e))
-        ? { exitCode: 0, stdout: JSON.stringify({ caps: { max_consecutive_errors: '3', max_cost: 'n/a' }, findings: [] }), stderr: '' }
-        : { exitCode: 2, stdout: '', stderr: 'x' },
+        ? { exitCode: 0, stdout: JSON.stringify({ caps: { max_consecutive_errors: '3', max_cost: 'n/a' }, findings: [] }), stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+        : { exitCode: 2, stdout: '', stderr: 'x', isStdoutTruncated: false, isStderrTruncated: false },
     }) as never)
     on('command.run', () => ({ text: '', ref: 7 }))
     await $.session.start({ cwd: root, surface: 'terminal', isInteractive: true })
@@ -171,8 +171,8 @@ describe('driving in a session', () => {
     on('ui.log', () => ({ value: undefined }))
     on('process.run', ($, e) => ({
       value: /ar\.py/.test(JSON.stringify(e))
-        ? { exitCode: 0, stdout: JSON.stringify({ caps: { max_consecutive_errors: '3', max_cost: 'n/a' }, findings: [] }), stderr: '' }
-        : { exitCode: 2, stdout: '', stderr: 'x' },
+        ? { exitCode: 0, stdout: JSON.stringify({ caps: { max_consecutive_errors: '3', max_cost: 'n/a' }, findings: [] }), stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+        : { exitCode: 2, stdout: '', stderr: 'x', isStdoutTruncated: false, isStderrTruncated: false },
     }) as never)
     on('command.run', () => ({ text: '', ref: 7 }))
     await $.session.start({ cwd: root, surface: 'terminal', isInteractive: true })
@@ -195,7 +195,7 @@ describe('driving in a session', () => {
     mock.clock(on, { now: 0 })
     on('session.start', ($, e) => ({ cwd: e.cwd }))
     await $.session.start({ cwd: root, surface: 'terminal', isInteractive: true })
-    const answer = await $.command.run({ command: 'neuroflow:autoresearch', args: 'drive connectivity' })
+    const answer = await $.command.run({ command: 'neuroflow:autoresearch', args: 'drive connectivity' } as never)
     expect(answer.text).toContain('needs the neuroflow mod runtime set to on')
   })
 })

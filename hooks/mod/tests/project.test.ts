@@ -4,6 +4,7 @@ import { appendLine } from '../lib/memory'
 import { compareVersions, computeScope, loadSnapshot, versionNotice } from '../lib/project'
 import { runScript } from '../lib/scripts'
 import { memIo } from './memio'
+import { must } from './strict'
 
 const CONFIG = [
   '---',
@@ -60,7 +61,7 @@ describe('snapshot', () => {
     expect(snap.prereg?.plannedN).toBe(48)
     expect(snap.prereg?.setBy).toBe('model')
     expect(snap.deadlines.map(d => d.what)).toEqual(['Poster', 'ethics approval expires'])
-    expect(snap.deadlines[0].gates).toBe('poster')
+    expect(must(snap.deadlines[0], 'the first deadline').gates).toBe('poster')
     expect(snap.problems).toEqual([])
   })
 

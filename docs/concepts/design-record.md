@@ -273,7 +273,7 @@ warning, kept as a rule of the mod's charter.
 | M183 | Context-budget and skill-listing audit | X | Built differently | Acted on the findings instead of building a gauge (/context already shows this): Miro leaves the manifest (integrator request), the notebooklm skill description is shortened from about 523 to about 330 characters, and… |
 | M184 | Maintainer inbox: CI, bot reports and agent-PR intake | X | Built differently | New neuroflow-develop section 'Reviewing a contributor PR': fetch the PR into a worktree, run validate_pr.py --base origin/main and the unit tests, read the diff, and merge by hand. |
 | M185 | Capability policy and PR capability diff | T0 | Built | `hooks/mod/policy.json` and `mod_policy.py`: anything new the mod does fails CI until reviewed. |
-| M186 | API drift radar | T0 | Built | A weekly canary runs the mod's checks on the newest Claude Code release. |
+| M186 | API drift radar | T0 | Built | A daily canary runs the mod's checks on the newest Claude Code release, and every pull request runs them on it too. |
 | M187 | Nightly headless smoke tests on fixture projects | X | Not built | Not built: nothing owned by the mod exists yet to assert, and a paid nightly claude -p job would be flaky. |
 
 ## Privacy safety
