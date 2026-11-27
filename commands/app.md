@@ -28,7 +28,9 @@ The app is a local web page beside Claude Code, never instead of it: the app sho
 the conversation and does the work. Read the `neuroflow:phase-app` skill for what the app shows, how it syncs and what
 it never does; neuroflow-core → **Sharing tiers** → **Live sync** holds the one consent the app adds.
 
-**With the neuroflow mod**, `/neuroflow:app` runs `app.py open` itself, without a model turn.
+**With the neuroflow mod**, `/neuroflow:app`, `--status`, `--stop` and `--screen` are answered in code, without a
+model turn: the mod runs the same `app.py` mode as below, from the session's working folder, and says the one line its
+step names. `--remote` comes to you. The mod also brings the app's requests into this session (**The bridge**, below).
 
 ## Step 0 — no project needed
 
@@ -50,23 +52,29 @@ In every mode, `app.py` means `python "${CLAUDE_PLUGIN_ROOT}/skills/phase-app/sc
 python "${CLAUDE_PLUGIN_ROOT}/skills/phase-app/scripts/app.py" open --json
 ```
 
-- **Exit 0:** the browser opens on the app for this folder. Say one line: *"The app is open (port {port})."* — and,
-  because a browser may not open from every terminal, the `url` from the JSON as a link to click. The link holds the
-  app's sign-in token for this machine: show it to the person here, never paste it anywhere else.
-- **Exit 2:** say the message. `the server did not start` names `~/.neuroflow/app/server.log`: show its last lines.
-  The usual causes: Python older than 3.10, or a home folder that cannot be written.
+- **Exit 0:** the browser opens on the app for this folder. Say one line, with the `url` from the JSON as a link to
+  click, because a browser may not open from every terminal: *"✔ app open (port {port}): {url}"* (*"(port {port},
+  started)"* when `started` is true). The link holds the app's sign-in token for this machine: show it to the person
+  here, never paste it anywhere else.
+- **Exit 2:** *"✖ app did not open: {message} — /neuroflow:app --status says whether a server runs"*. When the message
+  is `the server did not start`, it names `~/.neuroflow/app/server.log`: *"✖ app did not start: {message} — its last
+  lines say why; the usual causes are Python older than 3.10 or a home folder that cannot be written"*, then show
+  those last lines (the mod's one line only names the file). With no Python at all: *"✖ app: no Python found —
+  install Python 3.10 or newer (python.org), then run /neuroflow:app again"*.
 
 Nothing to install: the app is part of the plugin and needs only Python.
 
 ### `/app --status`
 
-`app.py status --json`. Exit `0`: the port, the process, the neuroflow version and how many windows are open. Exit
-`1`: it is not running — `/app` starts it.
+`app.py status --json`. Exit `0`: the port, the process, the neuroflow version and how many windows are open —
+*"✔ app running on port {port} (process {pid}, neuroflow {version}, {clients} windows open)"*. Exit `1`: *"○ app not
+running — /neuroflow:app starts it"*.
 
 ### `/app --stop`
 
-`app.py stop --json`. Exit `0`: stopped. Exit `1`: nothing was running. Exit `2`: the process did not stop — say its
-`pid`. The server also stops on its own 2 hours after the last window closed.
+`app.py stop --json`. Exit `0`: *"✔ app stopped"*. Exit `1`: *"○ app was not running"*. Exit `2`: the process did not
+stop — *"✖ app did not stop: process {pid} is still running"*, and how to end it by hand (`taskkill /PID {pid} /F` on
+Windows, `kill {pid}` elsewhere). The server also stops on its own 2 hours after the last window closed.
 
 ### `/app --remote` — the app of a lab server, in your browser
 
@@ -85,7 +93,24 @@ command closes the tunnel.
 ### `/app --screen` — a shared screen
 
 For a projector or a screen share: `app.py open --screen --json`. The window it opens never shows the flowie, your
-settings, session logs or a Claude thread, and its search never reaches the flowie. Exit codes as in `/app`.
+settings, session logs or a Claude thread, and its search never reaches the flowie. Exit codes and lines as in `/app`,
+the first one *"✔ app open as a shared screen (port {port}): {url}"*.
+
+## The bridge — the app's requests in this session
+
+A command the person sends from the app to the live session (`POST /api/bridge`) is appended to
+`~/.neuroflow/app/requests.jsonl` as `{id, at, command, context, project, status: "pending"}`. The file is
+append-only, and a request's state is its **last line**: a later `{id, at, status: "taken" | "dismissed", by}` line
+settles it. Nothing edits a line in place.
+
+- **With the mod**, the band offers the newest pending request for this project (its `project` is this project's
+  folder, or none) asked within the last day: `◌ app asks: {command}`, with `(+N)` when more wait. It looks as the
+  session starts, when a turn ends, and every 5 seconds while no turn runs. **Enter** (after `^X Tab`, which gives the
+  band the keys) puts the command in the prompt for the person to send — it never runs it — and appends the request's
+  `taken` line; **x** appends `dismissed`. Either way no other session offers it again.
+- **Without the mod**, nothing reads the file on its own. When the person says the app asked for something, read the
+  file's pending requests for this project and offer them; once one is run or turned down, append its `taken` or
+  `dismissed` line as above.
 
 ## At end
 

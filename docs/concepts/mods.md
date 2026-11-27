@@ -146,8 +146,8 @@ pause  logs  <span class="nf-key"><i>j:</i> ▾</span>  <span class="nf-key"><i>
 | Feature | What you see | Needs |
 |---|---|---|
 | Views | `/neuroflow:dashboard` opens a pane (now — every band item with its action —, phase map, deadlines, integrity, open tasks at every level, the autoresearch loop); `/neuroflow:phase` opens a picker (arrows and Enter, or a click); `/neuroflow:tasks` the task boards of the project, your flowie and each hive, the digits picking the level (team tasks you took marked ⬡); `/neuroflow:glia` the glia pane (rules, queue, recent jobs, limits); `/neuroflow:meeting --live` a pane beside the prompt for the running meeting; `/neuroflow:paper --auto status`, `/neuroflow:paper --xray view` and `/neuroflow:wiki --review` open panes for the living paper, the paper X-ray and the wiki review queue. Each opens holding the keyboard ([Keyboard and SSH](#keyboard-and-ssh)) — the live meeting pane beside the prompt, so your notes go on — and lays itself out for the width and height it gets | — |
-| Band, status line, footer | One line above the prompt when something needs attention (a deadline, a meeting of the project, your flowie or a hive — the next one within a day with `· N to report`: the tasks in the `meeting` column of the levels its `--prepare` reads and the open tensions —, a drafted decision, a loop being driven, a plugin update the project has not been [migrated](../upgrading.md) to, what's new for three days after an update (`◌ neuroflow X · what's new — /news`, until you run [`/news`](../commands/news.md)), a flowie sync of the mod's that is pending or did not go through, a [wiki consolidation](memory.md#consolidation) that is due); a status line that speaks only about exceptions; `neuroflow · phase · mode` in the footer | `band` |
-| Instant answers | `/neuroflow:doctor`, `/neuroflow:phase <name>`, `idea: …` and live note capture answered in code, with no model turn | — |
+| Band, status line, footer | One line above the prompt when something needs attention (a deadline, a meeting of the project, your flowie or a hive — the next one within a day with `· N to report`: the tasks in the `meeting` column of the levels its `--prepare` reads and the open tensions —, a drafted decision, a loop being driven, a request from the [app](../commands/app.md), a plugin update the project has not been [migrated](../upgrading.md) to, what's new for three days after an update (`◌ neuroflow X · what's new — /news`, until you run [`/news`](../commands/news.md)), a flowie sync of the mod's that is pending or did not go through, a [wiki consolidation](memory.md#consolidation) that is due); a status line that speaks only about exceptions; `neuroflow · phase · mode` in the footer | `band` |
+| Instant answers | `/neuroflow:doctor`, `/neuroflow:phase <name>`, `/neuroflow:app` (with `--status`, `--stop` or `--screen`), `idea: …` and live note capture answered in code, with no model turn | — |
 | Bookkeeping | Missing session lines and `flow.md` rows filled after a command's turn and marked `(auto)`; a decision drafted when a command logged none, kept only on your key press | `runtime: on` |
 | Integrity | The guards below; freezing, verifying and unfreezing the preregistration from the dashboard; frozen files re-hashed at start | `guards: enforce` to deny |
 | Checks | Text hidden from human readers in documents from outside, reported after the model reads them; DOIs checked after manuscript writes and weekly for notices | `citations` and `runtime: on` for DOIs |
@@ -161,6 +161,21 @@ When changes you made on your claude.ai [workbench](workbench.md) wait for Claud
 last recorded them), the band says how many and `a` puts `/neuroflow:tasks --apply-web` in the prompt for you to send;
 the boards mark those cards `↻`. The mod reads that file only — it never calls the workbench or uploads anything, and
 `/neuroflow:dashboard --web` always runs the full command.
+
+`/neuroflow:app` runs `app.py` from the [app's skill](../skills/phase-app/SKILL.md) with your working folder, as the
+command's own steps do, and answers in one line: `✔ app open (port 47820): http://127.0.0.1:47820/auth?t=…` — the link
+holds the app's sign-in token for this machine, so keep it here — or `✖` with the error and its fix (`○` when the app
+is not running). `--status`, `--stop` and `--screen` are answered the same way; `--remote` goes to the model, which
+gives you the SSH tunnel's steps.
+
+When you send a command from the app to the live session, the app appends it to `~/.neuroflow/app/requests.jsonl`
+and the band offers it: `◌ app asks: /neuroflow:tasks --level hive`, with `(+N)` when more wait — the newest request
+for this project, or for none, from the last day. It shows on a band hidden for today and in quiet mode too, since you
+just asked for it. The mod looks as a session starts, when a turn ends and every 5 seconds while no turn runs (it reads
+the file only when its size or time changed), so a request appears without you typing. Enter on `Enter: run` (after
+^X Tab; the ring starts there) puts the command in the prompt for you to send — it never runs it — and `x` dismisses
+it. Either appends the request's `taken` or `dismissed` line to the file, its new last line and the state every
+session reads; the mod never edits a line in place.
 
 When you open the boards (`/neuroflow:tasks`, the dashboard's tasks tab) or press `r` there, the mod refreshes the cache of the project's other repositories' boards in `~/.neuroflow/boards/` in the background — a shallow, sparse fetch of their `.neuroflow/tasks/` only, with git hooks off and no password prompt; nothing leaves — at most once a minute, and ten minutes after a fetch that failed. Those boards are read-only in the pane.
 
@@ -236,7 +251,7 @@ the keys, so a number you type into the prompt ("2026", "128 channels") never pr
 
 | View | Its keys |
 |---|---|
-| Band | `d` dashboard (opens on now, on loop while a loop is driven; the band keeps the keys) · `x` hide today, not today, stop a driven loop or a note capture · `p` prepare and `o` notes for a meeting soon · `c` close a meeting left open · `m` migrate · `i` what's new (`/neuroflow:news`) · `w` review wiki cards · `s` sync the flowie · `a` apply your workbench changes (puts the command in the prompt for you to send) · `y` keep and `n` drop a drafted decision · the wellbeing check-in is a field: ^X Tab lands in it |
+| Band | `d` dashboard (opens on now, on loop while a loop is driven; the band keeps the keys) · `x` hide today, not today, stop a driven loop or a note capture, dismiss a request from the app · Enter on `Enter: run` puts the app's request in the prompt for you to send · `p` prepare and `o` notes for a meeting soon · `c` close a meeting left open · `m` migrate · `i` what's new (`/neuroflow:news`) · `w` review wiki cards · `s` sync the flowie · `a` apply your workbench changes (puts the command in the prompt for you to send) · `y` keep and `n` drop a drafted decision · the wellbeing check-in is a field: ^X Tab lands in it |
 | Dashboard | `1` now · `2` phase · `3` deadlines · `4` integrity · `5` tasks · `6` loop · `h` `l` · `r` · `q`; on phase `g` go to a phase; on integrity `v` verify, and Enter on freeze or unfreeze, each after a yes; on tasks `b` the boards. On now every action is Enter on its row, after a yes (the workbench's apply only fills the prompt); `j` and `k` walk the rows from the tab's own name |
 | Task boards | `1`–`9` level · `h` `j` `k` `l` or Tab to a card, `j` past a column's fifth to its next five · Enter picks it (▸), Enter on a column moves it — after a yes at project and flowie level, into the prompt for you to send at a hive's and for a team task (⬡) · on a hive's board, `t` takes the picked card onto your flowie board (into the prompt for you to send) · `x` cancel · `r` · `q` |
 | Phase picker | Down or Enter opens the list · the arrows move · a letter jumps to the phases that start with it · Enter switches after a yes · Esc closes (no `q`) |

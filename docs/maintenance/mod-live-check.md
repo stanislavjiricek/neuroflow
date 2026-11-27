@@ -7,7 +7,7 @@ title: Mod live check
 `claude plugin test .` exercises the mod's hooks and the trees they draw — never focus, key dispatch or paint. Who
 holds the keys after which open, where ^X Tab lands, whether a hotkey moves the highlight, whether a rule lines up
 under its tab: that shows only in a real terminal. Run this check before a release that changes the views
-(`hooks/mod/features/views.tsx`, `user.tsx`, `meeting.tsx`, `glia.tsx`, `hooks/mod/lib/keys.ts`, `layout.ts`, `complete.ts`), on the Claude Code
+(`hooks/mod/features/views.tsx`, `user.tsx`, `meeting.tsx`, `glia.tsx`, `app.ts`, `hooks/mod/lib/keys.ts`, `layout.ts`, `complete.ts`), on the Claude Code
 version the mod is tested from and on the newest one, and write the outcome into the pull request.
 
 ## 1. A fixture project outside the plugin repository
@@ -224,6 +224,14 @@ python make_fixture.py ~/nf-live-check/oddball --band <state> --plugin <path to 
 - [ ] a note capture — `/neuroflow:notes` in live mode: `x: stop`, which ends it as `done` does;
 - [ ] the wellbeing check-in — your flowie's `wellbeing/config.json` with `"collect": true` and no entry today, on a band
   whose first item is no alert (`--band notice`, say): ^X Tab lands in the field; `x: not today` hides it.
+- [ ] a request from the app — `/neuroflow:app` in the fixture, then send a command to the live session from the app
+  (or append a line yourself: `{"id": "r-live1", "at": "<now, ISO 8601 UTC>", "command": "/neuroflow:tasks", "context":
+  "live", "project": "<the fixture's folder>", "status": "pending"}` to `~/.neuroflow/app/requests.jsonl`) and wait
+  at the prompt without typing: within 5 seconds `◌ app asks: /neuroflow:tasks  Enter: run  x: dismiss`, on a band
+  hidden for today too. ^X Tab puts the highlight on `Enter: run`; Enter puts `/neuroflow:tasks` in the prompt
+  without sending it and the file gains `"status": "taken"` for that id; a second request's `x` gains `"dismissed"`
+  and nothing goes into the prompt. *Note* whether the request appears while a turn runs (it should wait for the
+  turn's end).
 
 And on every state:
 
@@ -231,6 +239,13 @@ And on every state:
   again, in later sessions too.
 - [ ] Every letter acts once the band holds the keys; no digit does anything there.
 - [ ] *Note* the colour the key letters are drawn in (`k: label`), in a dark and a light theme.
+
+### /neuroflow:app
+
+- [ ] `/neuroflow:app` answers at once, with no model turn, `✔ app open (port …, started): http://127.0.0.1:…` and the
+  browser opens; a second `/neuroflow:app` says the same without `started`.
+- [ ] `/neuroflow:app --status` says `✔ app running on port …`; `--stop` says `✔ app stopped`; `--status` then says
+  `○ app not running — /neuroflow:app starts it`; `--remote` starts a model turn with the SSH tunnel's steps.
 
 ### The dashboard
 
