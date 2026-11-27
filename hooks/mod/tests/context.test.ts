@@ -1,7 +1,7 @@
 import { describe, expect, mock, test } from 'claude-code/testing'
 
 import type { NfSnapshot } from '../../../types'
-import { RECALL_CHARS, RECALL_TIMEOUT_MS, commandDigest, footerLabel, identitySection, parseRecall, parseWikiIndex, pluginNote, profileDigest, recallArgs, recallNote, recallWorthy, wikiMatches, wikiNote } from '../features/context'
+import { CHECK_MAX, HABITS_TIMEOUT_MS, RECALL_CHARS, RECALL_TIMEOUT_MS, checkCandidates, checkLines, commandDigest, footerLabel, identitySection, parseHabit, parseRecall, parseWikiIndex, pluginNote, profileDigest, recallArgs, recallNote, recallWorthy, wikiMatches, wikiNote } from '../features/context'
 import type { RecallHit } from '../features/context'
 import { QUIET_MS, isQuiet } from '../features/scope'
 import { phaseMark } from '../features/views'
@@ -347,5 +347,99 @@ describe('recall in a session', () => {
     const entered = await $.prompt.submit({ text: 'why did we choose FDR across electrodes?', origin: { kind: 'composer' } } as never)
     expect((entered.context ?? []).join('\n')).not.toContain('neuroflow memory')
     expect(asked).toEqual([])
+  })
+})
+
+describe('the finished-task check in the digest', () => {
+  const root = '/work/oddball'
+  const home = '/home/me'
+  const task = (title: string, extra = ''): string => `---\ntitle: ${title}\n${extra}---\n`
+  const files: Record<string, string> = {
+    [`${root}/.neuroflow/project_config.md`]: '---\nnf_schema: 1\nproject_name: Oddball\nactive_phase: data-analyze\n---\n',
+    [`${root}/.git/config`]: '[remote "origin"]\n\turl = git@github.com:example-lab/oddball-eeg.git\n',
+    [`${root}/.neuroflow/tasks/active/rerun-ica.md`]: task('Rerun ICA'),
+    [`${root}/.neuroflow/tasks/meeting/report.md`]: task('Already waiting for the meeting'),
+    [`${root}/.neuroflow/tasks/done/old.md`]: task('Old'),
+    [`${home}/.neuroflow/flowie/projects/projects.json`]: JSON.stringify({ projects: [{ id: 'oddball-eeg', repos: ['git@github.com:example-lab/oddball-eeg.git'] }] }),
+    [`${home}/.neuroflow/flowie/tasks/review/check-stats.md`]: task('Check stats', 'project: oddball-eeg\n'),
+    [`${home}/.neuroflow/flowie/tasks/inbox/thesis.md`]: task('Thesis chapter', 'project: thesis\n'),
+    [`${home}/.neuroflow/flowie/tasks/inbox/team.md`]: '---\nref: hive:example-lab/hive#poster\n---\nnotes\n',
+    [`${home}/.neuroflow/hives/lab-team/.git/config`]: '[remote "origin"]\n\turl = https://github.com/example-lab/hive.git\n',
+    [`${home}/.neuroflow/hives/lab-team/tasks/ready/poster.md`]: task('Review the poster', 'project: oddball-eeg\n'),
+    '*/commands/data-analyze.md': '---\nname: data-analyze\nphase: data-analyze\nlifecycle: full\n---\n',
+    '*/commands/tasks.md': '---\nname: tasks\nphase: utility\nlifecycle: light\n---\n',
+    '*/.claude-plugin/plugin.json': '{"name": "neuroflow-fixture", "version": "0.2.22"}',
+  }
+  const done = (stdout: string, exitCode = 0) => ({ value: { exitCode, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } })
+  const habit = (level: string, recommend: string, reason: string) => JSON.stringify({ level, finished: 6, via_meeting: 4, share: 0.67, recommend, reason })
+
+  test('candidates: this project\'s open tasks in inbox, ready, active and review at every level, pointers too; at most ten', () => {
+    const card = (slug: string) => ({ slug, title: slug, owner: null, due: null, overdue: false, project: null, isMine: true })
+    const column = (id: string, slugs: string[]) => ({ id, label: id, cards: slugs.map(card), total: slugs.length })
+    const view = {
+      levels: [
+        { id: 'project', kind: 'project' as const, name: 'project', project: null, open: 0, mine: 0, top: [], board: { columns: [column('active', ['a']), column('meeting', ['m'])], openColumns: [], done: 0, archived: 0 } },
+        { id: 'hive:lab', kind: 'hive' as const, name: 'lab', project: null, open: 0, mine: 0, top: [], board: { columns: [column('inbox', Array.from({ length: 12 }, (_, at) => `h${at}`))], openColumns: [], done: 0, archived: 0 } },
+      ],
+    }
+    const found = checkCandidates(view)
+    expect(found).toHaveLength(CHECK_MAX)
+    expect(found[0]).toEqual({ level: 'project', slug: 'a', title: 'a', column: 'active', team: null })
+    expect(found.map(item => item.slug)).not.toContain('m')
+    expect(must(found[1], 'a hive candidate').level).toBe('hive lab')
+    expect(checkLines([], [])).toEqual([])
+    expect(parseHabit(habit('flowie', 'meeting', 'x'))).toEqual({ level: 'flowie', recommend: 'meeting', reason: 'x' })
+    expect(parseHabit('{"recommend": "somewhere"}')).toBe(null)
+    expect(parseHabit('not json')).toBe(null)
+  })
+
+  test('a command\'s digest names the candidates and each level\'s habit; habits run once per session; /tasks gets none', { options: { runtime: 'observe' } }, async ($, on) => {
+    fakeFs(on, files, root)
+    mock.env(on, { HOME: home })
+    mock.clock(on, { now: new Date(2026, 9, 7, 9, 0).getTime() })
+    const runs: { args: string[]; timeoutMs: number | undefined }[] = []
+    on('process.run', ($$, e) => {
+      const run = e as unknown as { argv: string[]; init?: { timeoutMs?: number } }
+      const at = run.argv.findIndex(arg => /tasks\.py$/.test(arg))
+      if (at < 0) return done('', 2)
+      const args = run.argv.slice(at + 1)
+      runs.push({ args, timeoutMs: run.init?.timeoutMs })
+      const level = args[args.indexOf('--level') + 1] ?? ''
+      // The hive's history does not answer in time: its habit is skipped, silently.
+      if (level === 'hive') return done('', 2)
+      return done(level === 'flowie' ? habit('flowie', 'meeting', '4 of the last 6 finished tasks went through meeting first') : habit('project', 'done', 'only 2 finished task(s) in the history - too few to learn from'))
+    })
+    on('session.start', ($$, e) => ({ cwd: e.cwd }))
+    on('ui.status', () => ({ value: undefined }))
+    on('ui.toast', () => ({ value: undefined }))
+    on('command.run', () => ({ text: '', ref: 1 }))
+    on('prompt.submit', ($$, e) => ({ text: e.text, context: e.context }))
+    await $.session.start({ cwd: root, surface: 'terminal', isInteractive: true })
+    await $.command.run({ command: 'neuroflow:data-analyze', args: '' } as never)
+    const first = (await $.prompt.submit({ text: '/neuroflow:data-analyze', origin: { kind: 'composer' }, wait: false } as never)).context ?? []
+    const digest = must(first.find(note => note.startsWith('neuroflow digest')), 'the digest')
+    expect(digest).toContain('- open tasks of this project, for the finished-task check (neuroflow-core → Command lifecycle, At end step 9): ')
+    expect(digest).toContain('[project:rerun-ica] Rerun ICA (active)')
+    expect(digest).toContain('[flowie:check-stats] Check stats (review)')
+    expect(digest).toContain('[flowie:team] Review the poster (ready, team task in example-lab/hive)')
+    expect(digest).toContain('[hive lab-team:poster] Review the poster (ready)')
+    // Another project's task, one waiting in `meeting` and a done one are no candidates.
+    for (const not of ['Thesis chapter', 'Already waiting', 'Old']) expect(digest).not.toContain(not)
+    expect(digest).toContain('- where a finished task goes by habit (tasks.py habits; task_finish in ~/.neuroflow/user.yaml decides first): project → done (only 2 finished task(s)')
+    expect(digest).toContain('flowie → meeting (4 of the last 6 finished tasks went through meeting first)')
+    expect(digest).not.toContain('hive lab-team →')
+    expect(runs.map(run => run.args.slice(0, run.args.indexOf('--root')).join(' ')).sort()).toEqual(['habits --level flowie', 'habits --level hive --hive lab-team', 'habits --level project'])
+    expect(runs.every(run => run.timeoutMs === HABITS_TIMEOUT_MS)).toBe(true)
+    // The next command: the habits are the session's, not run again (the hive's failed run is not retried either).
+    const before = runs.length
+    await $.command.run({ command: 'neuroflow:data-analyze', args: '' } as never)
+    const second = (await $.prompt.submit({ text: '/neuroflow:data-analyze', origin: { kind: 'composer' }, wait: false } as never)).context ?? []
+    expect(second.join('\n')).toContain('flowie → meeting')
+    expect(runs.length).toBe(before)
+    // /tasks itself gets no candidates (At end step 9 skips it).
+    await $.command.run({ command: 'neuroflow:tasks', args: '--list' } as never)
+    const tasks = (await $.prompt.submit({ text: '/neuroflow:tasks --list', origin: { kind: 'composer' }, wait: false } as never)).context ?? []
+    expect(tasks.join('\n')).toContain('neuroflow digest for /neuroflow:tasks')
+    expect(tasks.join('\n')).not.toContain('finished-task check')
   })
 })
