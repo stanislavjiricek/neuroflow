@@ -10,6 +10,7 @@ import type { AppEvent, Board, InboxItem, RepoSync } from '../api/types'
 import { api, boardUrl } from './data'
 import { invalidate, query } from './query'
 import { removeLocal } from './tasks'
+import { refreshAfter } from '../views/knowledge/data'
 
 export const live = signal<'connecting' | 'open' | 'closed'>('connecting')
 /** Finished background jobs seen in this window, for the inbox. */
@@ -31,6 +32,7 @@ export function applySyncEvent(repos: RepoSync[], repo: RepoSync): RepoSync[] {
 }
 
 export function applyEvent(event: AppEvent): void {
+  refreshAfter(event.type) // the knowledge views' reads (wiki, glia, paper, release…)
   switch (event.type) {
     case 'board': {
       const q = query<Board>(boardUrl(event.level))
