@@ -204,6 +204,10 @@ export const bandItems = (snap: NfSnapshot, quiet: boolean, sync: NfFlowieSync |
         actions: [{ key: 'nf-wiki-review', label: 'review', hotkey: BAND.review, command: 'neuroflow:wiki', args: '--review' }],
       })
     }
+    // The wiki consolidation the prose offers at most once a day (neuroflow-core → Command lifecycle, step 9).
+    if (snap.consolidation) {
+      items.push({ level: 'info', glyph: '✎', text: `wiki consolidation due: ${snap.consolidation} — /neuroflow:wiki --consolidate` })
+    }
     for (const loop of snap.loops.filter(item => /running/i.test(item.status))) {
       items.push({ level: 'info', glyph: '↻', text: `autoresearch ${loop.name}: iteration ${loop.iterations}, best ${loop.best}` })
     }

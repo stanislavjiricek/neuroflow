@@ -79,6 +79,7 @@
     "neuroflow.profileDigest",
     "neuroflow.quietSince",
     "neuroflow.reasoningBaseline",
+    "neuroflow.recall",
     "neuroflow.scope",
     "neuroflow.snapshot",
     "neuroflow.statusAlerts",

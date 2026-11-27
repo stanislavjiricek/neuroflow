@@ -96,6 +96,11 @@ export type NfSnapshot = {
   loadedAt: number
   /** Changes on the person's claude.ai workbench waiting for /neuroflow:tasks --apply-web (pending.json); null when none. */
   workbench?: NfWebPending | null
+  /**
+   * Why a consolidation of the project wiki is due (neuroflow-core → Command lifecycle, Consolidation check), in plain
+   * words; null when it is not, or the project has no wiki.
+   */
+  consolidation?: string | null
 }
 
 /**
@@ -289,6 +294,12 @@ export type NfDrive = {
   costAtStart: number | null
 }
 
+/**
+ * The recall index as the mod uses it (neuroflow-core → Recall index): `warming` while the session's first update
+ * runs, `ready` once it answered (with the Python that ran it), `off` when it cannot run here (no Python, no FTS5).
+ */
+export type NfRecall = { state: 'warming' | 'ready' | 'off'; python: string[] | null; reason: string | null }
+
 /** The neuroflow command running in this turn, if any. */
 export type NfActiveCommand = { name: string; phase: string; lifecycle: string; startedAt: number }
 
@@ -325,6 +336,8 @@ declare module 'claude-code' {
       wikiIndex: NfWikiPage[]
       /** The flowie profile digest for the system prompt (identity and wellbeing left out), or null. */
       profileDigest: string | null
+      /** The recall index for prompt-time snippets: null until the session started it. */
+      recall: NfRecall | null
       // </feature:context>
       // <feature:bookkeeping>
       /** Lines in the command's reasoning log when it started (to see whether a decision was logged). */

@@ -3,6 +3,7 @@
 // entry, never an exception, so a broken file can only make the mod show less.
 import type { NfDeadline, NfEthics, NfLoop, NfMeeting, NfPrereg, NfScope, NfSnapshot } from '../../../types'
 import { manifestVersion } from './config'
+import { loadConsolidation } from './consolidate'
 import { asList, asMap, asNumber, asString, parseLegacyConfig, parseYamlSubset, splitFrontmatter } from './frontmatter'
 import type { Frontmatter } from './frontmatter'
 import type { NfIo } from './io'
@@ -224,6 +225,7 @@ export const loadSnapshot = async (io: NfIo, root: string): Promise<NfSnapshot> 
     problems,
     loadedAt: nowMs,
     workbench: await loadPending(io, home ? toSlash(home) : null),
+    consolidation: await loadConsolidation(io, root, home ? toSlash(home) : null, nowMs, asString(config.wiki_capture)),
   }
 }
 
