@@ -129,3 +129,32 @@ JSON; errors are `{error, finding?}` with a 4xx or 5xx status. Levels are `proje
 - Keep productivity statistics: presence (`refs/presence/{handle}`, opt-in with `app_presence: on`) is one commit
   replaced each time, with no history.
 - Listen on anything but `127.0.0.1`.
+
+## Knowledge and research (A7)
+
+`app_area_knowledge.py` (an area, `app_areas.py`) adds the knowledge routes. Every read goes through neuroflow's own
+scripts — `nf_check.py`'s frontmatter reader, `freeze.py verify`, `ledger.py`'s tables and totals, `cite_check.py`'s
+cache and verdicts (offline), `nf_provenance.py`'s hashes, `glia.py`'s status, ledgers and commands; the core routes
+keep `/api/wiki`, `/api/wiki/page`, `/api/search` and `/api/glia`.
+
+| Route | What |
+|---|---|
+| `GET /api/wiki/review?level=` | the last `consolidate` mark, what came after it, whether a consolidation is due (the `user.yaml` thresholds), and the cards in `wiki/.pending/` (project level); a hive answers `consolidates: false` |
+| `POST /api/wiki/review` `{file, action: "skip"}` | marks a pending card `skipped`; accepting is `/neuroflow:wiki --add --from-pending <card>` in Claude Code, through the bridge |
+| `GET /api/knowledge/decisions?phase=` | every reasoning line with `who`: `person`, `model-approved` or `model` (from `drafted_by`, `approved_by`), and the counts |
+| `GET /api/knowledge/paper` | the skeleton (synced, open Results slots, frozen), the ledger's latest row per key, `gaps.md`, citation cards, attribution, and the X-ray (never on a shared screen) |
+| `GET /api/knowledge/figures` | each figure a run record lists: `match`, `changed`, `missing` or `not-hashed`, with its `figure-notes.md` rows |
+| `GET /api/knowledge/integrity` | ethics (`effective`, `ai_effective`: a `set_by: model` value counts as not set), `freeze.py verify`, deviations, raw-data folders |
+| `GET /api/knowledge/finance` | `ledger.py` totals and the budget comparison; 403 on a shared screen, never in the warm cache |
+| `GET /api/knowledge/release` | the readiness checks, each with its test and date and no overall score, and the DOI register |
+| `GET`, `POST /api/knowledge/optins` `{id, on, confirm?}` | the opt-ins (`knowledge_optins` in `flowie/app/settings.json`), all off by default; switching on one that reaches a network needs `confirm: true` |
+| `POST /api/knowledge/citations/check` `{confirm: true}` | retraction alerts, run now: `cite_check.py` online through the runner, only with the opt-in on; a `project` event when done |
+| `GET /api/glia/day` | the last 24 hours of runs (`runs.jsonl`), the next 24 hours of schedule slots, and the day's usage |
+| `GET /api/glia/rule?id=` | one rule as `rules.json` holds it, its sha256, and whether this machine approved it |
+| `POST /api/glia/action` `{action, rule?, machine?, retry_failed?, confirm?}` | `pause`, `resume`, `approve` or `stop` through `glia.py`; `approve` needs `confirm: true` after the person read the rule |
+
+A shared screen never gets the review queue, the X-ray, finance, the opt-ins or any write. The views are `/wiki`,
+`/search`, `/glia`, `/decisions`, `/paper`, `/figures`, `/integrity`, `/finance` and `/release`. The wiki graph and the
+24-hour glia dial are rings of the ring language, drawn from its geometry (`web/src/views/knowledge/rings.tsx`): the
+graph puts each page on the ring, grouped by folder, its links as chords through the centre; the dial puts now at the
+top like the current phase, the last day's runs counter-clockwise and the next day's schedule on an inner ring.

@@ -65,3 +65,29 @@ Claude, and what Claude cannot settle comes to you as a conflict card; your work
 - [`/tasks`](tasks.md), [`/meeting`](meeting.md), [`/hive`](hive.md), [`/flowie`](flowie.md) — what the app shows,
   as commands
 - The [`phase-app` skill](../skills/phase-app/SKILL.md) — the API, the sync rules and the conflict tiers in full
+
+## Knowledge and research
+
+The app reads your project's knowledge the way the commands write it, and starts the work in Claude Code:
+
+- **Wiki** — the project, flowie and hive wikis as a ring: every page a dot, grouped by folder, its links as lines
+  through the middle. Pick a page to read it; its links light up. Below it, the consolidation review: when the next
+  consolidation is due, and the drafts and capture cards waiting for you. *Accept* asks Claude Code to write the page
+  (`/neuroflow:wiki --add --from-pending`); *Skip* marks the card skipped. A hive wiki never consolidates.
+- **Search** — your memory through the recall index, as you type; a wiki hit opens in the wiki.
+- **glia** — a 24-hour dial: now at the top, the last day's runs counter-clockwise, the next day's scheduled runs on
+  the inner ring. The rules with their state, every limit with what it used, and pause, resume, approve (after you
+  read the rule) and the kill switch.
+- **Decisions** — every phase's reasoning log, with who wrote each line: a person, or the model (approved or not).
+- **Paper** — the living paper skeleton and its reporting gaps, the X-ray of your manuscript (on this machine only),
+  who wrote what, and a card for each cited DOI from the last citation check.
+- **Figures** — each figure against the run record that made it: unchanged, changed or missing.
+- **Integrity** — ethics approval, the frozen preregistration with each file's hash checked, deviations, raw data.
+- **Finance** — your expense logs totalled by `ledger.py`, read on this machine only: never on a shared screen,
+  never cached, synced or exported by the app.
+- **Release** — what a submission or data release needs, each check naming its test and date (never a score), and the
+  DOI register.
+
+**Opt-in items**, all off until you switch them on: retraction alerts (checks your cited DOIs with Crossref), a
+trusted timestamp of the frozen hashes, a witness sign-off, and a reviewer bundle. Anything that would reach a network
+service says which, and asks you before it switches on and again before each run.
