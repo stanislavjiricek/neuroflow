@@ -62,6 +62,7 @@ import { KNOWN_SCHEMA, loadSnapshot, versionNotice } from '../lib/project'
 import { parseJson, runScript } from '../lib/scripts'
 import { MINE, TEAM, levelArgs, levelCardLine, levelSummary, loadTaskView, moveCommand, moveTargets, openColumnsOf, openingLevel, takeCommand, takenKeys, topCards } from '../lib/tasks'
 import { pendingBandItem, pendingText } from '../lib/workbench'
+import { TURN_ENDS } from '../lib/matchers'
 import { isQuiet } from './scope'
 import { NEWS_COMMAND, newsShows } from './status'
 
@@ -91,6 +92,8 @@ const DASHBOARD = 'nf-dashboard'
 const PROJECTS_SCRIPT = 'skills/neuroflow-core/scripts/projects.py'
 const PICKER = 'nf-phase'
 const BOARD = 'nf-board'
+/** The panes whose focus ring the mod follows (j, k, h and l go on from where it is). */
+const PANES_WITH_RING = /^(nf-dashboard|nf-board)$/
 /** $.store key: the ISO date on which the person hid the band (a preference, not research state). */
 const BAND_HIDDEN_ON = 'band.hiddenOn'
 /** The band's elements its ring starts on when it takes the keys: never one that writes or consents. */
@@ -1525,7 +1528,7 @@ export const registerViews = (on: On, opts: NfOptions): void => {
 
   // The boards and the tasks tab follow the files: once read this session, they are read again as each turn
   // ends (a /tasks --move the board ran has run by then). Only the local files are read, never pulled.
-  on('turn.complete', { reason: ['answer', 'aborted', 'error', 'refusal'] }, async ($, e, next) => {
+  on('turn.complete', { reason: TURN_ENDS }, async ($, e, next) => {
     const result = await next(e)
     if (e.agentId === undefined && (await read($, taskViewAtom)) !== null) await loadTasks($).catch(() => undefined)
     // The wellbeing remote check, if the one the session's start began did not finish (#253).
@@ -1548,7 +1551,7 @@ export const registerViews = (on: On, opts: NfOptions): void => {
   // recorded, onto a row or anywhere else (a tab key, the legend), and one onto an engine stop forgets it, so the
   // record never points at a row the ring has left. The panes and the nf- keys are the mod's own, whatever name the
   // engine gives the plugin's copy.
-  on('ui.focus', { requestId: [DASHBOARD, BOARD] }, async ($, e, next) => {
+  on('ui.focus', { requestId: PANES_WITH_RING }, async ($, e, next) => {
     const result = await next(e)
     if (result.deny !== undefined) return result
     const element = e.element

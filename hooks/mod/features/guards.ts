@@ -32,6 +32,7 @@ import { PHASES } from '../lib/phases'
 import { parseJson, runScript } from '../lib/scripts'
 import { artifactViolations, artifactWrites, workbenchContext } from '../lib/workbench'
 import type { ArtifactDataInput } from '../lib/workbench'
+import { TURN_ENDS } from '../lib/matchers'
 import { statusLine } from './status'
 
 const scopeAtom = atom({ plugin: 'neuroflow', key: 'scope' } as const, null)
@@ -706,7 +707,7 @@ export const registerGuards = (on: On, opts: NfOptions): void => {
     return next(e)
   }).catch(($, e, next) => next(e))
 
-  on('turn.complete', { reason: ['answer', 'aborted', 'error', 'refusal'] }, async ($, e, next) => {
+  on('turn.complete', { reason: TURN_ENDS }, async ($, e, next) => {
     const result = await next(e)
     if (e.agentId === undefined) await update($, gitAliasAtom, () => null)
     return result
@@ -745,7 +746,7 @@ export const registerGuards = (on: On, opts: NfOptions): void => {
   }).catch(($, e, next) => (next.called ? next(e) : mayEnforce(opts) ? { deny: 'neuroflow: a guard could not check this read — try again, or set the neuroflow mod to observe' } : next(e)))
 
   // nf-rule: GIT-NO-SECRETS · nf-rule: RAW-READONLY · nf-rule: PARTICIPANT-ROUTE · nf-rule: PREREG-FROZEN · nf-rule: EGRESS-CONFIRM · nf-rule: LOGIN-NODE
-  on('tool.call', { tool: ['Bash', 'PowerShell'] }, async ($, e, next) => {
+  on('tool.call', { tool: /^(Bash|PowerShell)$/ }, async ($, e, next) => {
     const scope = await read($, scopeAtom)
     const snap = await read($, snapshotAtom)
     if (!scope?.isActive || scope.root === null || snap === null) return next(e)
@@ -762,7 +763,7 @@ export const registerGuards = (on: On, opts: NfOptions): void => {
   // Workbench snapshot). The prose previews each upload and asks; this guard catches what the prose cannot: a write
   // to another artifact or outside the person's mirrored levels (asks), and Claude creating or rewriting an intent,
   // which only the page does from a person's click (denies).
-  on('tool.call', { tool: ['ArtifactData'] }, async ($, e, next) => {
+  on('tool.call', { tool: 'ArtifactData' }, async ($, e, next) => {
     const scope = await read($, scopeAtom)
     if (!scope?.isActive) return next(e)
     const input = e as unknown as ArtifactDataInput

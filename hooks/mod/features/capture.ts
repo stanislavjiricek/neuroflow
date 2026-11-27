@@ -18,6 +18,7 @@ import type { NfIo } from '../lib/io'
 import { appendLine, sessionLine, sessionLogPath } from '../lib/memory'
 import type { NfOptions } from '../lib/options'
 import { join, toSlash } from '../lib/paths'
+import { TURN_ENDS } from '../lib/matchers'
 
 const scopeAtom = atom({ plugin: 'neuroflow', key: 'scope' } as const, null)
 const snapshotAtom = atom({ plugin: 'neuroflow', key: 'snapshot' } as const, null)
@@ -369,7 +370,7 @@ export const registerCapture = (on: On, _opts: NfOptions): void => {
 
   // ... and when a main-loop turn ends — a hook dispatch that runs to its end, unlike a drawing's closure. A held
   // (failed) sync is not retried here either, only checked for a sync that ran elsewhere.
-  on('turn.complete', { reason: ['answer', 'aborted', 'error', 'refusal'] }, async ($, e, next) => {
+  on('turn.complete', { reason: TURN_ENDS }, async ($, e, next) => {
     const result = await next(e)
     if (e.agentId !== undefined) return result
     const scope = await read($, scopeAtom)

@@ -48,6 +48,7 @@ import { MARK, fit, isCompact, measuredRows, paneColumns, rememberViewport, rule
 import type { NfOptions } from '../lib/options'
 import { join, relativeTo, resolveFrom } from '../lib/paths'
 import { runScript } from '../lib/scripts'
+import { TURN_ENDS } from '../lib/matchers'
 import { isQuiet } from './scope'
 
 const scopeAtom = atom({ plugin: 'neuroflow', key: 'scope' } as const, null)
@@ -231,7 +232,7 @@ export const registerGlia = (on: On, opts: NfOptions): void => {
     return next(e)
   }).catch(($, e, next) => next(e))
 
-  on('turn.complete', { reason: /^(answer|aborted|error|refusal)$/ }, async ($, e, next) => {
+  on('turn.complete', { reason: TURN_ENDS }, async ($, e, next) => {
     const result = await next(e)
     if (e.agentId === undefined) await refresh($).catch(() => undefined)
     return result
