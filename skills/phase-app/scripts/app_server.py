@@ -66,6 +66,33 @@ CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' 
        "frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
 
 
+CREATE_NO_WINDOW = 0x08000000
+NEW_CONSOLE_OR_DETACHED = 0x00000010 | 0x00000008  # CREATE_NEW_CONSOLE, DETACHED_PROCESS
+
+
+def hide_child_windows(windows: bool = os.name == "nt") -> None:
+    """On Windows, no child of this process opens a console window.
+
+    The app server runs without a console (pythonw, or detached), and Windows gives every console program it then
+    starts (git, taskkill, claude) a window of its own: a terminal flashing up every few seconds. From here on, each
+    child gets CREATE_NO_WINDOW unless its caller asked for a console or a detached process on purpose. Idempotent.
+    """
+    if not windows or getattr(subprocess.Popen, "nf_quiet", False):
+        return
+    base = subprocess.Popen
+
+    class QuietPopen(base):  # type: ignore[misc, valid-type]
+        nf_quiet = True
+
+        def __init__(self, *args, **kwargs):
+            flags = kwargs.get("creationflags", 0) or 0
+            if not flags & NEW_CONSOLE_OR_DETACHED:
+                kwargs["creationflags"] = flags | CREATE_NO_WINDOW
+            super().__init__(*args, **kwargs)
+
+    subprocess.Popen = QuietPopen  # subprocess.run and check_output build their children through this name
+
+
 def utc_iso(ts: float | None = None) -> str:
     return datetime.fromtimestamp(ts if ts is not None else time.time(), timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 

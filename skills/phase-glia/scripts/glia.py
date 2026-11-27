@@ -1285,13 +1285,46 @@ if __name__ == "__main__":
         sys.stderr.write("glia: no installed neuroflow plugin found\\n")
         sys.exit(2)
     script = root / "skills" / "phase-glia" / "scripts" / "glia.py"
-    sys.exit(subprocess.call([sys.executable, str(script), *sys.argv[1:], "--home", str(home)]))
+    # Under pythonw (the logon service) glia runs on the console python.exe beside it, in a hidden console that
+    # everything it starts (git, claude) shares: no terminal window ever opens.
+    exe = Path(sys.executable)
+    console = exe.with_name(exe.name.lower().replace("pythonw", "python"))
+    python = str(console) if console.is_file() else sys.executable
+    sys.exit(subprocess.call([python, str(script), *sys.argv[1:], "--home", str(home)],
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)))
 '''
 
 
 def launcher_text() -> str:
     import inspect
     return LAUNCHER.replace("{find}", inspect.getsource(find_plugin_root))
+
+
+CREATE_NO_WINDOW = 0x08000000
+NEW_CONSOLE_OR_DETACHED = 0x00000010 | 0x00000008  # CREATE_NEW_CONSOLE, DETACHED_PROCESS
+
+
+def hide_child_windows(windows: bool = os.name == "nt") -> None:
+    """On Windows, no child of this process opens a console window.
+
+    The glia service runs without a console (pythonw, or detached), and Windows gives every console program it then
+    starts (git, taskkill, claude) a window of its own: a terminal flashing up every few seconds. From here on, each
+    child gets CREATE_NO_WINDOW unless its caller asked for a console or a detached process on purpose. Idempotent.
+    """
+    if not windows or getattr(subprocess.Popen, "nf_quiet", False):
+        return
+    base = subprocess.Popen
+
+    class QuietPopen(base):  # type: ignore[misc, valid-type]
+        nf_quiet = True
+
+        def __init__(self, *args, **kwargs):
+            flags = kwargs.get("creationflags", 0) or 0
+            if not flags & NEW_CONSOLE_OR_DETACHED:
+                kwargs["creationflags"] = flags | CREATE_NO_WINDOW
+            super().__init__(*args, **kwargs)
+
+    subprocess.Popen = QuietPopen  # subprocess.run and check_output build their children through this name
 
 
 def service_python(platform: str, executable: str) -> str:
@@ -1392,6 +1425,7 @@ def cmd_scan(args, ctx: Ctx) -> int:
 
 
 def cmd_run(args, ctx: Ctx) -> int:
+    hide_child_windows()  # the service starts at logon without a console: its children open no window
     if args.unit or args.rule:
         root = project_of(args, ctx)
         if root is None or not args.rule:

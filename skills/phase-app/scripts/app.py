@@ -132,11 +132,11 @@ def start_detached(home: Path, root: Path | None, screen: bool, port: int, home_
     kwargs: dict = {"stdin": subprocess.DEVNULL, "stdout": log, "stderr": log, "close_fds": True,
                     "cwd": str(root or home)}
     if os.name == "nt":
-        windowless = Path(sys.executable).with_name("pythonw.exe")
-        if windowless.exists():
-            argv[0] = str(windowless)
-        kwargs["creationflags"] = (subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
-                                   | getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        # A hidden console of its own, never DETACHED_PROCESS or pythonw: a process without a console makes Windows
+        # open a terminal window for every console program it starts, and `python.exe` is often a launcher (uv, pyenv,
+        # the py shim) that starts the real interpreter as such a program. Everything under the hidden console shares
+        # it, so neither the interpreter nor git opens a window; the server survives its parent all the same.
+        kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
     else:
         kwargs["start_new_session"] = True
     try:
@@ -240,6 +240,7 @@ def cmd_stop(args, home: Path) -> int:
 
 
 def cmd_serve(args, home: Path) -> int:
+    app_server.hide_child_windows()  # the server polls git every few seconds: never a flashing terminal
     root = None
     if args.root:
         root = app_data.find_project(Path(args.root).expanduser(), home)
