@@ -91,9 +91,9 @@ The kill switch: `glia.py stop` (every project on this machine) or `glia.py stop
 
 ### `/glia --install` and `/glia --uninstall`
 
-1. Show what will happen first: `glia.py install --dry-run` prints the registration (Windows Task Scheduler at logon under `pythonw`, a systemd `--user` unit, or a launchd agent) and the files it writes. Install only after the person's yes: `glia.py install`. Exit `1`: say which step failed and its message.
+1. Show what will happen first: `glia.py install --dry-run` prints the registration (on Windows the per-user `Run` key, started at logon under `pythonw` with no window and no administrator rights; a systemd `--user` unit on Linux; a launchd agent on macOS) and the files it writes. Install only after the person's yes: `glia.py install`; it also starts the service at once. Exit `1`: say which step failed and its message.
 2. Say that the service runs the person's own Claude Code with their login, that scheduled use is subject to their plan's terms, and point to `docs/concepts/glia.md` (login, `claude setup-token`, limits).
-3. `glia.py uninstall` removes the registration and the launcher (after a yes); `glia.py uninstall --project <root>` only stops watching this project on this machine.
+3. `glia.py uninstall` removes the registration and the launcher (after a yes); the running service ends within seconds; `glia.py uninstall --project <root>` only stops watching this project on this machine.
 
 ## What glia never does
 

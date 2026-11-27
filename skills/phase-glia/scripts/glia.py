@@ -42,10 +42,12 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 from typing import Callable
+from xml.sax.saxutils import escape as xml_escape
 
 SCHEMA = 1
 STATUS_SCHEMA = 1
 DEFAULT_INTERVAL = 60
+SERVICE_POLL = 5  # seconds: how soon an uninstalled service notices and ends
 DEFAULT_SETTLE = 120
 DEFAULT_TIMEOUT_MIN = 60
 AUTH_EVERY = 24 * 3600
@@ -170,6 +172,7 @@ class Ctx:
     tz: timezone | None = None  # None: local time
     platform: str = sys.platform
     env: dict | None = None
+    spawn: Callable[[list[str], Path], None] | None = None  # starts the service now, detached (tests inject it)
 
     @property
     def gdir(self) -> Path:
@@ -180,6 +183,16 @@ class Ctx:
 
     def run(self, *args, **kwargs) -> RunResult:
         return (self.runner or default_runner)(*args, **kwargs)
+
+
+def decode_output(data: bytes) -> str:
+    """A child's output as text: UTF-8, else (Windows) the console's OEM code page, so a localized message stays legible."""
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        if sys.platform == "win32":
+            return data.decode("oem", "replace")
+        return data.decode("utf-8", "replace")
 
 
 def default_runner(argv: list[str], cwd: Path, timeout: float | None, env: dict | None = None,
@@ -208,10 +221,10 @@ def default_runner(argv: list[str], cwd: Path, timeout: float | None, env: dict 
                     kill_tree(proc)
                     break
             out.seek(0)
-            stdout = out.read().decode("utf-8", "replace")
+            stdout = decode_output(out.read())
             if log_path is None:
                 err.seek(0)
-                tail = err.read().decode("utf-8", "replace")[-2000:]
+                tail = decode_output(err.read())[-2000:]
             else:
                 err.flush()
                 tail = log_path.read_text(encoding="utf-8", errors="replace")[-2000:]
@@ -1327,39 +1340,72 @@ def hide_child_windows(windows: bool = os.name == "nt") -> None:
     subprocess.Popen = QuietPopen  # subprocess.run and check_output build their children through this name
 
 
-def service_python(platform: str, executable: str) -> str:
-    """On Windows the service runs under pythonw.exe (no console window at logon) when it sits beside python.exe."""
+def service_python(platform: str, executable: str, base_prefix: str | None = None) -> str:
+    """On Windows the service runs under pythonw.exe, so no console window opens at logon.
+
+    The pythonw.exe beside python.exe first (a venv has one); else the base interpreter's: python.exe is often a launcher
+    (uv's or pyenv's shim, the py launcher) with no pythonw.exe beside it, and the service would open a window.
+    """
     if platform == "win32" and Path(executable).name.lower() == "python.exe":
-        windowless = Path(executable).with_name("pythonw.exe")
-        if windowless.is_file():
-            return str(windowless)
+        candidates = [Path(executable).with_name("pythonw.exe")]
+        if base_prefix:
+            candidates.append(Path(base_prefix) / "pythonw.exe")
+        for windowless in candidates:
+            if windowless.is_file():
+                return str(windowless)
     return executable
+
+
+# Windows starts what this key lists at the person's logon: per user, and no administrator needed (a Task Scheduler
+# logon trigger needs one: "Access is denied" for everyone else).
+RUN_KEY = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run"
+
+
+def spawn_service(argv: list[str], cwd: Path) -> None:
+    """Starts the installed service now, so it need not wait for the next logon. Under pythonw no console exists; under
+    python.exe CREATE_NO_WINDOW gives it a hidden one. It outlives this process either way."""
+    kwargs: dict = {"cwd": str(cwd), "stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL,
+                    "close_fds": True}
+    if sys.platform == "win32":
+        kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+    else:
+        kwargs["start_new_session"] = True
+    subprocess.Popen(argv, **kwargs)
+
+
+def systemd_quote(value: str) -> str:
+    """One ExecStart argument, quoted for systemd: spaces, quotes, backslashes, `%` and `$` survive."""
+    inner = value.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%").replace("$", "$$")
+    return f'"{inner}"'
 
 
 def install_plan(platform: str, home: Path, python: str, launcher: Path) -> dict:
     """The files and commands that register the service: generated here, run only by `install` (never by tests)."""
     if platform == "win32":
-        action = f'"{python}" "{launcher}" run'
-        return {"kind": "schtasks", "files": {},
-                "install": [["schtasks", "/Create", "/TN", SERVICE_NAME, "/SC", "ONLOGON", "/RL", "LIMITED", "/TR", action, "/F"],
-                            ["schtasks", "/Run", "/TN", SERVICE_NAME]],
-                "uninstall": [["schtasks", "/End", "/TN", SERVICE_NAME], ["schtasks", "/Delete", "/TN", SERVICE_NAME, "/F"]]}
+        action = f'"{python}" "{launcher}" run --service'
+        return {"kind": "run-key", "files": {},
+                "install": [["reg", "add", RUN_KEY, "/v", SERVICE_NAME, "/t", "REG_SZ", "/d", action, "/f"]],
+                "start": [python, str(launcher), "run", "--service"],
+                # The Task Scheduler entry of an earlier install goes too, where one exists; neither step's failure matters.
+                "uninstall": [["reg", "delete", RUN_KEY, "/v", SERVICE_NAME, "/f"],
+                              ["schtasks", "/Delete", "/TN", SERVICE_NAME, "/F"]]}
     if platform == "darwin":
         plist = home / "Library" / "LaunchAgents" / f"{LAUNCHD_LABEL}.plist"
         body = ('<?xml version="1.0" encoding="UTF-8"?>\n'
                 '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
                 '<plist version="1.0">\n<dict>\n'
                 f'  <key>Label</key><string>{LAUNCHD_LABEL}</string>\n'
-                f'  <key>ProgramArguments</key><array><string>{python}</string><string>{launcher}</string><string>run</string></array>\n'
+                f'  <key>ProgramArguments</key><array><string>{xml_escape(python)}</string><string>{xml_escape(str(launcher))}</string>'
+                '<string>run</string><string>--service</string></array>\n'
                 '  <key>RunAtLoad</key><true/>\n  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>\n'
-                f'  <key>StandardErrorPath</key><string>{home / ".neuroflow" / "glia" / "service.log"}</string>\n'
+                f'  <key>StandardErrorPath</key><string>{xml_escape(str(home / ".neuroflow" / "glia" / "service.log"))}</string>\n'
                 '</dict>\n</plist>\n')
         return {"kind": "launchd", "files": {str(plist): body},
                 "install": [["launchctl", "load", "-w", str(plist)]],
                 "uninstall": [["launchctl", "unload", "-w", str(plist)]], "remove": [str(plist)]}
     unit = home / ".config" / "systemd" / "user" / f"{SERVICE_NAME}.service"
     body = ("[Unit]\nDescription=neuroflow glia: watches glia projects and runs their approved rules\n\n"
-            f"[Service]\nExecStart={python} {launcher} run\nRestart=on-failure\nRestartSec=60\n\n"
+            f"[Service]\nExecStart={systemd_quote(python)} {systemd_quote(str(launcher))} run --service\nRestart=on-failure\nRestartSec=60\n\n"
             "[Install]\nWantedBy=default.target\n")
     return {"kind": "systemd", "files": {str(unit): body},
             "install": [["systemctl", "--user", "daemon-reload"], ["systemctl", "--user", "enable", "--now", f"{SERVICE_NAME}.service"]],
@@ -1446,11 +1492,17 @@ def cmd_run(args, ctx: Ctx) -> int:
             if (root / ".neuroflow").is_dir():
                 recover(ctx, root)
     while True:
+        if args.service and not (ctx.gdir / "service.json").is_file():
+            return 0  # uninstalled: the service ends (exit 0, so systemd and launchd do not restart it)
         results = tick(ctx, args.interval)
         if args.once:
             emit(args, {"runs": results}, [f"{r.get('status')}: {r.get('rule')} {r.get('unit', '')}" for r in results] or ["nothing to run"])
             return 0
-        ctx.sleep(args.interval)
+        slept = 0.0
+        while slept < args.interval and not (args.service and not (ctx.gdir / "service.json").is_file()):
+            step = min(SERVICE_POLL, args.interval - slept)
+            ctx.sleep(step)
+            slept += step
 
 
 def cmd_status(args, ctx: Ctx) -> int:
@@ -1576,7 +1628,7 @@ def cmd_install(args, ctx: Ctx) -> int:
         emit(args, {"unregistered": str(root)}, ["✔ this project is no longer watched on this machine"])
         return 0
     launcher = ctx.gdir / "launcher.py"
-    plan = install_plan(ctx.platform, ctx.home, service_python(ctx.platform, sys.executable), launcher)
+    plan = install_plan(ctx.platform, ctx.home, service_python(ctx.platform, sys.executable, sys.base_prefix), launcher)
     steps = plan["install" if args.cmd == "install" else "uninstall"]
     if args.dry_run:
         emit(args, plan, [" ".join(step) for step in steps] + [f"write {path}" for path in plan["files"]])
@@ -1595,6 +1647,11 @@ def cmd_install(args, ctx: Ctx) -> int:
             failed.append(f"{' '.join(step[:3])}: {(result.stderr or result.stdout).strip()[-200:]}")
     if args.cmd == "install" and not failed:
         write_json(ctx.gdir / "service.json", {"kind": plan["kind"], "installed_at": iso(ctx.now())})
+        if plan.get("start") and not loop_alive(ctx):
+            try:
+                (ctx.spawn or spawn_service)(plan["start"], ctx.home)
+            except OSError as exc:
+                failed.append(f"start: {exc}")
     if args.cmd == "uninstall":
         for path in plan.get("remove", []):
             try:
@@ -1646,6 +1703,7 @@ def main(argv: list[str] | None = None, ctx: Ctx | None = None) -> int:
     p.add_argument("--interval", type=float, default=DEFAULT_INTERVAL, help="seconds between passes")
     p.add_argument("--rule", help="a test run: this rule only")
     p.add_argument("--unit", help="a test run: this file or folder (project-relative), settled or not")
+    p.add_argument("--service", action="store_true", help=argparse.SUPPRESS)  # the installed service: ends once uninstalled
     p = sub.add_parser("status", parents=[common], help="write and print .neuroflow/glia/local/status.json")
     p.add_argument("--since-seen", action="store_true", help="report runs since you last looked, then mark them seen")
     p = sub.add_parser("approve", parents=[common], help="approve rules on this machine (their sha256)")

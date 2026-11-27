@@ -17,8 +17,10 @@ yours; the phase commands and [`/pipeline`](../commands/pipeline.md) still defin
 ## What it is
 
 - **Per machine.** You install it for your user on the machine that holds the data (`/neuroflow:glia --install`):
-  Windows Task Scheduler at logon, a systemd user unit on Linux, a launchd agent on macOS. A small launcher in
-  `~/.neuroflow/glia/` finds the installed neuroflow plugin each time it starts, so a plugin update does not strand it.
+  on Windows your user's `Run` key (it starts at logon under `pythonw`, with no window and without administrator
+  rights), a systemd user unit on Linux, a launchd agent on macOS. Install starts it at once and uninstall ends it
+  within seconds. A small launcher in `~/.neuroflow/glia/` finds the installed neuroflow plugin each time it starts,
+  so a plugin update does not strand it.
 - **Per project.** Rules live in the project, in `.neuroflow/glia/rules.json`, shared with the team through git. What
   one machine did with them — approvals, state, runs, logs, `status.json` — stays in `.neuroflow/glia/local/`, which is
   never committed.

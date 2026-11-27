@@ -1,5 +1,5 @@
 """Tests for skills/phase-glia/scripts/glia.py (stdlib unittest, temp folders, a fake clock and an injected runner:
-no real claude, no network, nothing registered with Task Scheduler, systemd or launchd)."""
+no real claude, no network, nothing registered in the registry, with systemd or with launchd)."""
 
 import importlib.util
 import io
@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "skills" / "phase-glia" / "scripts" / "glia.py"
@@ -682,14 +682,19 @@ class InstallTest(Base):
     def test_plans_per_os_are_generated_not_run(self):
         launcher = self.home / ".neuroflow" / "glia" / "launcher.py"
         win = glia.install_plan("win32", self.home, r"C:\Python\pythonw.exe", launcher)
-        create = win["install"][0]
-        self.assertEqual(create[:6], ["schtasks", "/Create", "/TN", "neuroflow-glia", "/SC", "ONLOGON"])
-        self.assertIn(f'"C:\\Python\\pythonw.exe" "{launcher}" run', create)
-        self.assertEqual(win["uninstall"][-1], ["schtasks", "/Delete", "/TN", "neuroflow-glia", "/F"])
+        # The per-user Run key: no administrator needed, unlike a Task Scheduler logon trigger.
+        self.assertEqual(win["install"], [["reg", "add", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", "/v",
+                                           "neuroflow-glia", "/t", "REG_SZ", "/d",
+                                           f'"C:\\Python\\pythonw.exe" "{launcher}" run --service', "/f"]])
+        self.assertEqual(win["start"], [r"C:\Python\pythonw.exe", str(launcher), "run", "--service"])
+        self.assertEqual(win["uninstall"][0], ["reg", "delete", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                                               "/v", "neuroflow-glia", "/f"])
+        self.assertEqual(win["uninstall"][1], ["schtasks", "/Delete", "/TN", "neuroflow-glia", "/F"], "an earlier install's task")
+        self.assertFalse(any("ONLOGON" in step for step in win["install"]))
         linux = glia.install_plan("linux", self.home, "/usr/bin/python3", launcher)
         (unit, body), = linux["files"].items()
         self.assertTrue(unit.endswith(os.path.join(".config", "systemd", "user", "neuroflow-glia.service")))
-        self.assertIn(f"ExecStart=/usr/bin/python3 {launcher} run", body)
+        self.assertIn(f'ExecStart="/usr/bin/python3" {glia.systemd_quote(str(launcher))} run --service', body)
         self.assertIn(["systemctl", "--user", "enable", "--now", "neuroflow-glia.service"], linux["install"])
         mac = glia.install_plan("darwin", self.home, "/usr/bin/python3", launcher)
         (plist, body), = mac["files"].items()
@@ -705,6 +710,88 @@ class InstallTest(Base):
         (folder / "pythonw.exe").write_text("", encoding="utf-8")
         self.assertEqual(glia.service_python("win32", str(folder / "python.exe")), str(folder / "pythonw.exe"))
         self.assertEqual(glia.service_python("linux", "/usr/bin/python3"), "/usr/bin/python3")
+
+    def test_a_launcher_python_takes_the_base_interpreters_pythonw(self):
+        # uv's, pyenv's or the py launcher's python.exe has no pythonw.exe beside it: the service would open a console
+        # window at every logon. The base interpreter (sys.base_prefix) has one.
+        shim, base = self.home / "bin", self.home / "cpython"
+        shim.mkdir()
+        base.mkdir()
+        (shim / "python.exe").write_text("", encoding="utf-8")
+        self.assertEqual(glia.service_python("win32", str(shim / "python.exe"), str(base)), str(shim / "python.exe"))
+        (base / "pythonw.exe").write_text("", encoding="utf-8")
+        self.assertEqual(glia.service_python("win32", str(shim / "python.exe"), str(base)), str(base / "pythonw.exe"))
+        (shim / "pythonw.exe").write_text("", encoding="utf-8")
+        self.assertEqual(glia.service_python("win32", str(shim / "python.exe"), str(base)), str(shim / "pythonw.exe"))
+        self.assertEqual(glia.service_python("darwin", "/opt/py/bin/python3", "/opt/py"), "/opt/py/bin/python3")
+
+    def test_paths_with_spaces_and_markup_survive_every_service_file(self):
+        home = PurePosixPath("/home/Jo Doe & Co")  # a Linux or macOS home, whatever runs the test
+        launcher = home / ".neuroflow" / "glia" / "launcher.py"
+        python = "/opt/My Python 100%/bin/python3"
+        (unit, body), = glia.install_plan("linux", home, python, launcher)["files"].items()
+        exec_line = next(line for line in body.splitlines() if line.startswith("ExecStart="))
+        self.assertEqual(exec_line, f'ExecStart="/opt/My Python 100%%/bin/python3" "{launcher}" run --service')
+        self.assertEqual(glia.systemd_quote('a "b" \\c $HOME'), '"a \\"b\\" \\\\c $$HOME"')
+        (plist, body), = glia.install_plan("darwin", home, python, launcher)["files"].items()
+        import xml.etree.ElementTree as ET
+        root = ET.fromstring(body.split("\n", 2)[2])  # past the XML declaration and the DOCTYPE
+        args = [node.text for node in root.iter("string")]
+        self.assertEqual(args[1:5], [python, str(launcher), "run", "--service"])  # after the label
+
+    def test_install_starts_the_windows_service_now_and_uninstall_ends_it(self):
+        started = []
+        self.ctx.platform = "win32"
+        self.ctx.spawn = lambda argv, cwd: started.append((argv, cwd))
+        code, _ = self.cli("install")
+        self.assertEqual(code, 0)
+        self.assertEqual(len(started), 1, "started at once, not at the next logon")
+        self.assertEqual(started[0][0][-2:], ["run", "--service"])
+        self.assertEqual(self.runner.calls[0]["argv"][:2], ["reg", "add"])
+        self.assertEqual(glia.read_json(self.home / ".neuroflow" / "glia" / "service.json", {})["kind"], "run-key")
+        # A fresh heartbeat: a loop already runs, so a second install starts none.
+        glia.write_json(self.home / ".neuroflow" / "glia" / "heartbeat.json", {"ts": self.ctx.now(), "pid": -1, "interval": 60})
+        self.cli("install")
+        self.assertEqual(len(started), 1)
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(glia.main(["uninstall", "--json"], self.ctx), 0)  # the machine's service, not --project
+        self.assertFalse((self.home / ".neuroflow" / "glia" / "service.json").exists())
+        self.assertEqual(self.runner.calls[-2]["argv"][:2], ["reg", "delete"])
+
+    def test_the_installed_service_ends_soon_after_uninstall(self):
+        gdir = self.home / ".neuroflow" / "glia"
+        gdir.mkdir(parents=True, exist_ok=True)
+        glia.write_json(gdir / "service.json", {"kind": "run-key"})
+        naps = []
+
+        def sleep(seconds):
+            naps.append(seconds)
+            if len(naps) == 3:
+                (gdir / "service.json").unlink()  # uninstall, mid-wait
+
+        self.ctx.sleep = sleep
+        code, _ = self.cli("run", "--service", "--interval", "60")
+        self.assertEqual(code, 0)
+        self.assertEqual(naps, [glia.SERVICE_POLL] * 3, "it noticed within one poll, not after the whole interval")
+
+    def test_a_loop_started_by_hand_ignores_service_json(self):
+        naps = []
+
+        def sleep(seconds):
+            naps.append(seconds)
+            if len(naps) >= 2:
+                raise KeyboardInterrupt
+
+        self.ctx.sleep = sleep
+        with self.assertRaises(KeyboardInterrupt):
+            self.cli("run", "--interval", "5")
+        self.assertEqual(len(naps), 2, "no service.json and no --service: the loop keeps going")
+
+    def test_localized_windows_messages_stay_legible(self):
+        message = "Přístup byl odepřen."
+        self.assertEqual(glia.decode_output(message.encode("utf-8")), message)
+        if sys.platform == "win32":
+            self.assertEqual(glia.decode_output(message.encode("oem", "replace")), message.encode("oem", "replace").decode("oem"))
 
     def test_install_and_uninstall_through_the_injected_runner(self):
         code, out = self.cli("install", "--dry-run")

@@ -26,7 +26,7 @@ glia is optional. Nothing else in neuroflow needs it. What it is, how it signs i
 | `--budget` | The limits, where each is set, and what they have used |
 | `--logs [job]` | The last runs, or one job's log |
 | `--stop` | The kill switch: the running job ends within seconds, no new one starts |
-| `--install` / `--uninstall` | Register or remove the service for your user: Task Scheduler at logon (Windows), a systemd user unit (Linux), a launchd agent (macOS) |
+| `--install` / `--uninstall` | Register or remove the service for your user, no administrator rights needed: the `Run` key at logon (Windows, no window), a systemd user unit (Linux), a launchd agent (macOS). Install starts it at once; uninstall ends it within seconds |
 
 ## A rule
 
