@@ -10,6 +10,7 @@
 import type { ApiError, Card, CommandInfo } from '../api/types'
 import type { WriteSync } from '../api/wire'
 import { CONTEXT_ID, makeFixtures, type Fixtures } from './fixtures'
+import { resetTeam, teamRoute } from './team'
 
 export interface MockResponse {
   status: number
@@ -71,6 +72,7 @@ export class MockApi {
     this.fx = makeFixtures(this.today, this.commands)
     this.counter = 0
     this.lastContext = null
+    resetTeam(this)
   }
 
   get fixtures(): Fixtures {
@@ -207,7 +209,7 @@ export class MockApi {
       case 'POST /api/claude/ask':
         return ok({ job: `j-${String(++this.counter).padStart(12, '0')}`, thread: null, stream: '/api/jobs/x/stream' })
       default:
-        return err(404, `no route ${path}`)
+        return teamRoute(this, method, path, q, data, screen) ?? err(404, `no route ${path}`)
     }
   }
 

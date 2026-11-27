@@ -13,6 +13,7 @@ import { href, navigate, prefetchRoute, startRouter } from './router'
 import { startKeys } from './shell/keys'
 import { api, boardLevels } from './store/data'
 import { connectEvents } from './store/events'
+import { startNotifications } from './views/team/notify'
 import { applyLook, applyStoredLook } from './store/settings'
 
 // The fonts load without blocking the first paint; the system fallbacks show until they arrive.
@@ -57,6 +58,7 @@ void first.then(ctx => {
 void api.sync().load()
 void api.settings().load().then(settings => settings && applyLook(settings.app))
 connectEvents()
+startNotifications()
 
 if ('serviceWorker' in navigator && import.meta.env.PROD && !new URLSearchParams(location.search).has('nosw')) {
   window.addEventListener('load', () => {

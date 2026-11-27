@@ -5,10 +5,12 @@
 import { signal } from '@preact/signals'
 import { api } from './store/data'
 import { prefetch } from './store/query'
+import { teamRouteData } from './views/team/api'
 
 export type RouteName =
   | 'home' | 'project' | 'board' | 'inbox' | 'news' | 'health' | 'settings'
   | 'meetings' | 'wiki' | 'search' | 'glia' | 'lounge' | 'lab'
+  | 'team' | 'notifications'
 
 export interface RouteInfo {
   name: RouteName
@@ -32,7 +34,9 @@ export const ROUTES: RouteInfo[] = [
   { name: 'wiki', path: '/wiki', label: 'Wiki', keys: 'g w', later: 'The wiki with its radial graph and consolidation review' },
   { name: 'search', path: '/search', label: 'Search', keys: 'g /', later: 'Search across every level, through the recall index' },
   { name: 'glia', path: '/glia', label: 'glia', keys: 'g a', later: 'The glia view with its 24-hour dial' },
-  { name: 'lounge', path: '/lounge', label: 'Lounge', keys: 'g l', later: 'The team lounge and the git-log feed' },
+  { name: 'lounge', path: '/lounge', label: 'Lounge', keys: 'g l', data: q => teamRouteData('lounge', q) },
+  { name: 'team', path: '/team', label: 'Team', keys: 'g t', data: q => teamRouteData('team', q) },
+  { name: 'notifications', path: '/notifications', label: 'Notifications', keys: 'g !', private: true },
   { name: 'lab', path: '/lab', label: 'Lab ops', keys: 'g o', later: 'Run mode, bookings and the participant slot planner' },
   { name: 'news', path: '/news', label: 'News', keys: 'g n', data: () => [api.news().url] },
   { name: 'health', path: '/health', label: 'Health', keys: 'g y', data: () => [api.sync().url, api.glia().url] },

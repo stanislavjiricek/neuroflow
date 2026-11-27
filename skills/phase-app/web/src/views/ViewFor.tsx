@@ -11,13 +11,15 @@ import { Health, News } from './NewsHealth'
 import { PageHead } from './parts'
 import { Project } from './Project'
 import { Settings } from './Settings'
+import { Lounge } from './team/Lounge'
+import { Notifications } from './team/Notifications'
+import { Team } from './team/Team'
 
 const TODAY: Record<string, string> = {
   meetings: '/neuroflow:meeting',
   wiki: '/neuroflow:wiki',
   search: '/neuroflow:search',
   glia: '/neuroflow:glia',
-  lounge: '/neuroflow:hive --view',
   lab: '/neuroflow:experiment',
 }
 
@@ -46,6 +48,9 @@ export function ViewFor({ route, peek = false }: { route: Route; peek?: boolean 
     case 'news': return <News peek={peek} />
     case 'health': return <Health peek={peek} />
     case 'settings': return <Settings peek={peek} />
+    case 'lounge': return <Lounge peek={peek} />
+    case 'team': return <Team peek={peek} />
+    case 'notifications': return <Notifications peek={peek} />
     default: return <Later name={route.name} />
   }
 }

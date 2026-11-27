@@ -75,6 +75,14 @@ export function applyEvent(event: AppEvent): void {
   }
 }
 
+/** Areas that react to events of their own (the Team area's notifications); each gets every event after the app applied it. */
+const areaListeners = new Set<(event: AppEvent) => void>()
+
+export function onEvent(listener: (event: AppEvent) => void): () => void {
+  areaListeners.add(listener)
+  return () => areaListeners.delete(listener)
+}
+
 let source: EventSource | null = null
 
 export function connectEvents(): void {
@@ -101,6 +109,13 @@ export function connectEvents(): void {
       return
     }
     applyEvent(event as AppEvent)
+    for (const listener of areaListeners) {
+      try {
+        listener(event as AppEvent)
+      } catch {
+        // one area's failure never stops the stream
+      }
+    }
   }
   // the server names its events (`event: ready`, `event: board`, …); unnamed ones arrive as messages
   source.onmessage = onData
