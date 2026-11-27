@@ -68,6 +68,7 @@
     "neuroflow.flowieSync",
     "neuroflow.gitAlias",
     "neuroflow.glia",
+    "neuroflow.gliaPane",
     "neuroflow.keyAt",
     "neuroflow.keysLearned",
     "neuroflow.liveMeeting",

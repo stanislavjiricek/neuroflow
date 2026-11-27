@@ -111,7 +111,7 @@ export type NfGliaStatus = {
   heartbeat: number | null
   stopped: boolean
   paused: boolean
-  running: { rule: string; unit: string; since: number | null } | null
+  running: { rule: string; unit: string; since: number | null; job?: string | null } | null
   queued: number
   settling: number
   rules: NfGliaRule[]
@@ -161,6 +161,8 @@ export type NfGliaPane = {
   attention: string[]
   /** The job whose details show (Enter on its row), with the last lines of its log once read. */
   detail: { job: string; log: string[] | null } | null
+  /** The recent job j and k last moved to (its row's key), null before they moved. */
+  at: string | null
   loadedAt: number
 }
 
