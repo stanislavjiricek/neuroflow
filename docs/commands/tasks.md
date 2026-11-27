@@ -35,7 +35,7 @@ At flowie and hive level, the tasks of **this project** come first in each colum
 | `--done {slug}` | Complete a task |
 | `--archive` | Archive done tasks older than `archive_after_days` (default 90) |
 | `--project {id}` | One project across every board: your flowie, each hive, this repository and the project's other repositories (their boards fetched into a local cache in `~/.neuroflow/boards/` each time, never synced) |
-| `--apply-web` | Apply the changes you made on [your claude.ai workbench](../concepts/workbench.md) (see below) |
+| `--apply-web` | Removed with the claude.ai workbench in 0.2.32 (see below) |
 
 **Where a task goes.** On the narrowest board that everyone who must see it can read: only you — your flowie; the team — the hive (the default for a team project); the people working in this repository, about its code or files — the project board. `--add` proposes the board and says why; you can pick another.
 
@@ -43,19 +43,13 @@ Every board display is a rendered ASCII Kanban — never a flat list, except `--
 
 ---
 
-## Changes from your workbench (`--apply-web`)
+## `--apply-web` — removed
 
-A card you move or add on [your claude.ai workbench](../concepts/workbench.md) is a request; `--apply-web` is where it
-lands in git. It picks up the waiting requests (a project's only when you run it in that project), claims them — after
-a one-line preview and your yes — so a second machine cannot apply them too, and checks each against git: a task that
-changed or moved since your snapshot is
-a conflict and nothing is written. Accepted changes move the task files exactly as `--move` does — two moves of one card
-become one move, a card you added on the page gets its slug here — and every flowie or hive commit names the requests it
-holds, so nothing is applied twice. Your flowie is synced; a hive's push waits for your yes; a project's change stays in
-your working tree. The outcomes and the refreshed boards go back to the page in one upload, after a one-line preview and
-your yes.
-
-`--move` warns you when a workbench change waits for the same card, and the board marks such cards `↻`.
+`--apply-web` applied the moves you made on the claude.ai workbench, which neuroflow 0.2.32 removed:
+[`/neuroflow:app`](app.md) replaced it, and a move there goes straight through the same `tasks.py` as `--move`.
+`--apply-web` now only says so. Clicks still waiting on the old page are not lost: [`/neuroflow:migrate`](migrate.md)
+lists them once, applies them through `tasks.py` after your yes (a card that moved or changed since asks on its own), and
+offers to delete the page.
 
 ---
 

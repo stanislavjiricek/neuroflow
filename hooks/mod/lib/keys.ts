@@ -18,7 +18,7 @@ import type { NfDashboardTab } from '../../../types'
 /** What a key does. One meaning per key across every view. */
 export type Meaning =
   | 'left' | 'down' | 'up' | 'right' | 'reread' | 'close' | 'yes' | 'no' | 'cancel'
-  | 'dashboard' | 'prepare' | 'notes' | 'close meeting' | 'migrate' | 'review' | 'sync' | 'apply'
+  | 'dashboard' | 'prepare' | 'notes' | 'close meeting' | 'migrate' | 'review' | 'sync'
   | 'go to phase' | 'boards' | 'verify' | 'pick' | 'news' | 'take'
 
 /**
@@ -40,8 +40,6 @@ export const BAND = {
   migrate: 'm',
   review: 'w',
   sync: 's',
-  /** the workbench changes waiting for /neuroflow:tasks --apply-web (it fills the prompt; the person sends it) */
-  apply: 'a',
   /** what's new after an update: runs /neuroflow:news */
   news: 'i',
   keep: 'y',
@@ -90,7 +88,6 @@ export const VIEW_KEYS: Readonly<Record<View, Readonly<Record<string, Meaning>>>
     [BAND.migrate]: 'migrate',
     [BAND.review]: 'review',
     [BAND.sync]: 'sync',
-    [BAND.apply]: 'apply',
     [BAND.news]: 'news',
     [BAND.keep]: 'yes',
     [BAND.drop]: 'no',

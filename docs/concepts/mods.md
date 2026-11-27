@@ -157,11 +157,6 @@ pause  logs  <span class="nf-key"><i>j:</i> ▾</span>  <span class="nf-key"><i>
 | Autoresearch driver | `/neuroflow:autoresearch drive <name>`: one iteration per turn, caps checked between turns, a stop key | `runtime: on` |
 | glia | In a project that uses [glia](glia.md): a card above the prompt as a session starts (what ran since your last visit, the queue, the running job, rules and limits, and why glia is not running here, a rule waiting for your approval, a login about to expire or rules that run on another machine), a line while a job runs, a toast when one fails, a warning when you edit a file the running job processes (its input or its recipe's script) — read from `.neuroflow/glia/local/status.json`; `/neuroflow:glia` with no flags opens the glia pane from `glia.py status` | `band` not `off` |
 
-When changes you made on your claude.ai [workbench](workbench.md) wait for Claude Code (as `~/.neuroflow/workbench/pending.json`
-last recorded them), the band says how many and `a` puts `/neuroflow:tasks --apply-web` in the prompt for you to send;
-the boards mark those cards `↻`. The mod reads that file only — it never calls the workbench or uploads anything, and
-`/neuroflow:dashboard --web` always runs the full command.
-
 `/neuroflow:app` runs `app.py` from the [app's skill](../skills/phase-app/SKILL.md) with your working folder, as the
 command's own steps do, and answers in one line: `✔ app open (port 47820): http://127.0.0.1:47820/auth?t=…` — the link
 holds the app's sign-in token for this machine, so keep it here — or `✖` with the error and its fix (`○` when the app
@@ -226,8 +221,7 @@ decision, migrating, a flowie sync, a meeting's prepare, notes or close, stoppin
 or flowie board, accepting or skipping a wiki card, accepting or rejecting an X-ray finding, syncing the living paper,
 and freezing or unfreezing the preregistration is Enter on its button — Tab, `j` or `k` put the highlight there — and
 asks first in Claude Code's question dialog, the safe answer on top, so a stray Enter there answers no; after a no the
-pane takes the keys back. (The
-workbench's apply only puts its command in the prompt, for you to send.) An Enter that comes within 400 ms of another
+pane takes the keys back. An Enter that comes within 400 ms of another
 key of the pane does nothing, and on the now tab `j` and `k` start on the tab's own name, never on an action: `ok` and
 Enter typed for the prompt press nothing. A letter that is no key of the pane gives the keys back to the prompt and lands
 there (Claude Code does this), so a message typed while a pane holds the keys still reaches the prompt. The band keeps its letters — `y` keeps, `n` drops — because it holds the
@@ -251,8 +245,8 @@ the keys, so a number you type into the prompt ("2026", "128 channels") never pr
 
 | View | Its keys |
 |---|---|
-| Band | `d` dashboard (opens on now, on loop while a loop is driven; the band keeps the keys) · `x` hide today, not today, stop a driven loop or a note capture, dismiss a request from the app · Enter on `Enter: run` puts the app's request in the prompt for you to send · `p` prepare and `o` notes for a meeting soon · `c` close a meeting left open · `m` migrate · `i` what's new (`/neuroflow:news`) · `w` review wiki cards · `s` sync the flowie · `a` apply your workbench changes (puts the command in the prompt for you to send) · `y` keep and `n` drop a drafted decision · the wellbeing check-in is a field: ^X Tab lands in it |
-| Dashboard | `1` now · `2` phase · `3` deadlines · `4` integrity · `5` tasks · `6` loop · `h` `l` · `r` · `q`; on phase `g` go to a phase; on integrity `v` verify, and Enter on freeze or unfreeze, each after a yes; on tasks `b` the boards. On now every action is Enter on its row, after a yes (the workbench's apply only fills the prompt); `j` and `k` walk the rows from the tab's own name |
+| Band | `d` dashboard (opens on now, on loop while a loop is driven; the band keeps the keys) · `x` hide today, not today, stop a driven loop or a note capture, dismiss a request from the app · Enter on `Enter: run` puts the app's request in the prompt for you to send · `p` prepare and `o` notes for a meeting soon · `c` close a meeting left open · `m` migrate · `i` what's new (`/neuroflow:news`) · `w` review wiki cards · `s` sync the flowie · `y` keep and `n` drop a drafted decision · the wellbeing check-in is a field: ^X Tab lands in it |
+| Dashboard | `1` now · `2` phase · `3` deadlines · `4` integrity · `5` tasks · `6` loop · `h` `l` · `r` · `q`; on phase `g` go to a phase; on integrity `v` verify, and Enter on freeze or unfreeze, each after a yes; on tasks `b` the boards. On now every action is Enter on its row, after a yes; `j` and `k` walk the rows from the tab's own name |
 | Task boards | `1`–`9` level · `h` `j` `k` `l` or Tab to a card, `j` past a column's fifth to its next five · Enter picks it (▸), Enter on a column moves it — after a yes at project and flowie level, into the prompt for you to send at a hive's and for a team task (⬡) · on a hive's board, `t` takes the picked card onto your flowie board (into the prompt for you to send) · `x` cancel · `r` · `q` |
 | Phase picker | Down or Enter opens the list · the arrows move · a letter jumps to the phases that start with it · Enter switches after a yes · Esc closes (no `q`) |
 | Wiki cards | Enter on accept (runs `/neuroflow:wiki --add`) or skip (for good), each after a yes · `j` `k` next, previous · `q` |
@@ -501,7 +495,7 @@ done. A guard that would ask denies instead in a headless run, where nobody is t
 | `GIT-NO-SECRETS` | `git clean -x`, staging local-only files (a project's, and any `integrations.json`; your flowie's other files are synced, so staging them by path is fine), `git add .` / `-A` / `-u` in your flowie or while `.gitignore` lacks the local-only lines; commands that throw work away (`reset --hard`, force push) | deny — ask for a broad `git add` and for discards |
 | `GIT-ALIAS-SCOPE` | A git verb beyond the endpoint of the running `/git` alias | deny |
 | `INTEGRITY-MARKER` | The model writing `set_by: person` into an ethics or preregistration status file | ask |
-| `EGRESS-CONFIRM` | Uploads to outside services (NotebookLM sources); `ArtifactData` writes to anything but your recorded [workbench](workbench.md) under `data/users/me` (or your resolved id there) for a level you mirror from this machine — as `workbench.py levels` decides it, from your consent and the team's opt-in; Claude creating or rewriting a workbench request, which only the page does | ask — deny for a workbench request |
+| `EGRESS-CONFIRM` | Uploads to outside services (NotebookLM sources) | ask |
 | `LOGIN-NODE` | Heavy compute on an HPC login node (a scheduler on `PATH`, no job around the session) | ask |
 | `MEMORY-PURITY` | Files outside the documented `.neuroflow/` structure (read from `nf_check.py --structure`), deliverables inside it | warn |
 

@@ -302,9 +302,9 @@ CONFLICT_MARK = re.compile(r"^(<{7}|>{7})( |$)", re.M)
 
 
 def task_hash(text: str) -> str:
-    """The content hash a workbench intent is checked against (neuroflow-core → Workbench snapshot): sha256 of the task
-    file as UTF-8 with its BOM dropped, LF line endings, and the frontmatter's top-level `status` and `updated` lines
-    left out. A move writes only those two, so a move half done still matches, while any other edit does not."""
+    """A task file's content hash: sha256 of the file as UTF-8 with its BOM dropped, LF line endings, and the
+    frontmatter's top-level `status` and `updated` lines left out. A move writes only those two, so a move half done
+    still matches, while any other edit does not (migrate.py checks a waiting workbench click against it)."""
     lines = text.lstrip("﻿").replace("\r\n", "\n").replace("\r", "\n").split("\n")
     if lines and lines[0].strip() == "---":
         end = next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), None)
@@ -325,7 +325,7 @@ def task_notes(text: str) -> str:
 
 def read_board(tasks: Path, details: bool = False) -> list[dict]:
     """Every task file of a board: one per `{column}/{slug}.md`; a legacy flat file counts in its `status` column.
-    With `details` (the workbench export) each task also carries its `status`, `created`, `updated`, `phase` and
+    With `details` each task also carries its `status`, `created`, `updated`, `phase` and
     `tags`, its notes, its content hash (task_hash), whether it is a legacy file and whether it holds conflict markers."""
     out: list[dict] = []
     if not tasks.is_dir():

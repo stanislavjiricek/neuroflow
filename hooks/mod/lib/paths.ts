@@ -59,5 +59,11 @@ export const relativeTo = (path: string, root: string): string | null => {
   return rest
 }
 
+/** A folder in one spelling: forward slashes, no trailing slash, a Windows path (drive-lettered or UNC) in lower case. */
+export const folderKey = (path: string): string => {
+  const slashed = toSlash(path.trim()).replace(/\/+$/, '')
+  return /^([A-Za-z]:|\/\/[^/])/.test(slashed) ? slashed.toLowerCase() : slashed
+}
+
 /** A network or device spelling (\\server\share, //server/share) the mod never touches. */
 export const isNetworkPath = (path: string): boolean => /^[\\/]{2}/.test(path)

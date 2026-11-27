@@ -2,7 +2,7 @@ import { describe, expect, test } from 'claude-code/testing'
 
 import { parseLegacyConfig, parseYamlSubset, splitFrontmatter } from '../lib/frontmatter'
 import { readOptions } from '../lib/options'
-import { fold, isInside, relativeTo, resolveFrom, toSlash } from '../lib/paths'
+import { fold, folderKey, isInside, relativeTo, resolveFrom, toSlash } from '../lib/paths'
 import { parseTimeline } from '../lib/project'
 import { must } from './strict'
 
@@ -58,6 +58,12 @@ describe('paths', () => {
     expect(resolveFrom('C:/work/proj', 'x.md')).toBe('C:/work/proj/x.md')
     expect(relativeTo('/work/proj/.neuroflow/flow.md', '/work/proj')).toBe('.neuroflow/flow.md')
     expect(toSlash('C:\\a\\b\\')).toBe('C:/a/b')
+  })
+
+  test('folderKey spells a folder one way: a Windows path in lower case, a POSIX path as it is', () => {
+    for (const path of ['C:\\JN\\Oddball', 'c:/jn/oddball/', ' C:/jn/oddball ']) expect(folderKey(path)).toBe('c:/jn/oddball')
+    expect(folderKey('\\\\Lab-Server\\Share\\Oddball')).toBe('//lab-server/share/oddball')
+    expect(folderKey('/Home/Jana/Proj/')).toBe('/Home/Jana/Proj')
   })
 })
 

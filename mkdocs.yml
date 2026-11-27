@@ -138,7 +138,6 @@ nav:
       - "tasks": commands/tasks.md
       - "dashboard": commands/dashboard.md
       - "app": commands/app.md
-      - Your workbench: concepts/workbench.md
       - "meeting": commands/meeting.md
       - "wiki": commands/wiki.md
   - Commands:

@@ -17,7 +17,6 @@
 
 - **Checked over SSH** — the mod's views work from the keys alone over SSH (Claude Code 2.1.306, inside tmux at 80×24), as in a local terminal. A pane without the keys says how to give them back: run its command again, typed or with one chord per view; `d` on the band shows the dashboard, but the band keeps the keys ([Keyboard and SSH](https://stanislavjiricek.github.io/neuroflow/concepts/mods/#keyboard-and-ssh))
 - **The mod, from the keyboard, in a new look** (0.2.27, finished in 0.2.28–0.2.30) — one key map for every view, holding the keys over SSH without a mouse; anything that writes, consents or starts a turn asks first, and a pane takes the keys back after *Not now*
-- **Your workbench on claude.ai** (0.2.27) — [`/neuroflow:dashboard --web`](commands/dashboard.md) and [`/neuroflow:tasks --apply-web`](commands/tasks.md): a private page with your boards, project lists and wikis, with git as the only store ([the workbench](https://stanislavjiricek.github.io/neuroflow/concepts/workbench/))
 
 Every earlier release is in the [changelog](https://stanislavjiricek.github.io/neuroflow/changelog/).
 
@@ -85,14 +84,14 @@ Run `/neuroflow:<command>` in any project folder. Start with `/neuroflow:neurofl
 | Command | What it does |
 |---|---|
 | [`/app`](commands/app.md) | The neuroflow app — a local cockpit in your browser beside Claude Code: boards, meetings, wiki, search, glia and sync for the project, its hive and your flowie; starts in under a second, runs on 127.0.0.1 only, pushes to the team only what you confirm (or what live sync covers) |
-| [`/dashboard`](commands/dashboard.md) | The project at a glance — phase map, deadlines, integrity state, task board counts, the running autoresearch loop (a live pane with the neuroflow mod); `--web` publishes your private claude.ai workbench |
+| [`/dashboard`](commands/dashboard.md) | The project at a glance — phase map, deadlines, integrity state, task board counts, the running autoresearch loop (a live pane with the neuroflow mod) |
 | [`/doctor`](commands/doctor.md) | Health check of the setup around a project — tools, backups, storage location, contracts, and whether the neuroflow mod is live |
 | [`/git`](commands/git.md) | Context-aware git utility — smart push/pull, commit messages, branches, PRs with shorthand aliases whose scope is final; never commits local-only files (sessions, reviews, credentials) |
 | [`/pipeline`](commands/pipeline.md) | Define and run a multi-step research pipeline — one step per invocation from a saved plan; interactive by default, or `--executor` for no questions |
 | [`/glia`](commands/glia.md) | Optional background automation on one machine — watches a project's folders and runs approved recipes (a script, or a capped Claude Code run) when new data settles or on a schedule; limits on runs, turns, tokens, cost, minutes and files; never commits or pushes |
 | [`/interview`](commands/interview.md) | Interview preparation from either side — tailored questions, practice Q&A, readiness evaluation; candidate notes stay private |
 | [`/phase`](commands/phase.md) | Show the phase map and switch phase (a picker you drive with the arrow keys or a click when the neuroflow mod is on) |
-| [`/tasks`](commands/tasks.md) | Single entry point for the 3-tier Kanban task board (project / flowie / hive) — view, add, move, complete, archive; `--apply-web` applies the moves made on your claude.ai workbench |
+| [`/tasks`](commands/tasks.md) | Single entry point for the 3-tier Kanban task board (project / flowie / hive) — view, add, move, complete, archive |
 | [`/sentinel`](commands/sentinel.md) | Full audit of `.neuroflow/` — deterministic checks (`nf_check.py`) first, then drift, broken references, preregistration vs progress |
 | [`/slideshow`](commands/slideshow.md) | Build a presentation from selected areas of the project — pick phases, figures, and key findings, then get a structured slide deck ready to export |
 | [`/poster`](commands/poster.md) | Generate a LaTeX conference poster from project memory — compiled and rendered between critic rounds |
