@@ -55,8 +55,8 @@ CHECKS: dict[str, str] = {
 ERROR, WARN, INFO = "error", "warn", "info"
 
 # Folders with their own structure instead of a flow.md index: daily logs (local
-# tier), the task board's columns, the wiki (index.md is its index), dated meeting files.
-FLOW_EXEMPT = {"sessions", "tasks", "wiki", "meetings"}
+# tier), the task board's columns, the wiki (index.md is its index), dated meeting files, glia's rules and local state.
+FLOW_EXEMPT = {"sessions", "tasks", "wiki", "meetings", "glia"}
 # Always-known root entries that the root tables may not list (sharing tiers: local).
 EXTRA_ROOT_FILES = {"integrations.json"}
 EXTRA_ROOT_FOLDERS = {"review"}

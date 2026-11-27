@@ -20,6 +20,7 @@ Defines the shared structure and lifecycle that every neuroflow command and agen
 ├── local-projects.json              ← machine-local project registry (flowie project name → local folder), written by /flowie --link, never synced
 ├── boards/                          ← machine-local cache of other repositories' task boards (shallow, sparse clones holding only .neuroflow/tasks/), written by projects.py view/refresh, never synced
 ├── workbench/                       ← machine-local state of your claude.ai workbench (Workbench snapshot): pending.json, ledger.json — never synced
+├── glia/                            ← this machine's glia service (glia): the launcher, the list of projects, the machine budget ledger — never synced
 ├── flowie-sync.log                  ← one line per failed flowie auto-sync, plus one per sync the neuroflow mod attempts (its `synced` lines are no failure), machine-local, cleared by /flowie --sync
 ├── flowie/                          ← ONE global clone of github.com/{handle}/flowie
 │   ├── .gitignore                   ← integrations.json
@@ -48,7 +49,7 @@ Defines the shared structure and lifecycle that every neuroflow command and agen
 - `~/.neuroflow/hives/{org-repo}/` is a git clone of the hive repo (shallow is fine) — one per hive the user belongs to
 - Integration settings live in `~/.neuroflow/integrations.json` (global, device-wide; non-secret — `/setup` never stores a token or key), with an optional per-project override at `.neuroflow/integrations.json` (gitignored, excluded from `/output` exports). `~/.neuroflow/flowie/integrations.json` carries **non-secret** settings only (custom LLM provider/base_url/model/proxy_port), kept on this machine: it is gitignored in the flowie repo and never committed (the auto-sync hook skips it) — `api_key` never enters the flowie repo
 - Neither `flowie/` nor `hive/` ever appears inside a project's `.neuroflow/`
-- `user.yaml`, `private/`, `local-projects.json`, `boards/`, `workbench/` and `flowie-sync.log` are local only: never copied into a project, pushed or exported
+- `user.yaml`, `private/`, `local-projects.json`, `boards/`, `workbench/`, `glia/` and `flowie-sync.log` are local only: never copied into a project, pushed or exported
 
 ---
 
@@ -121,6 +122,13 @@ workbench: on                     # optional: on | off — this person's own cla
 workbench_levels: ["flowie", "hive+example-lab+hive"]   # optional: the levels this person mirrors there (keys: Workbench snapshot)
 workbench_machine: laptop         # optional: a name this person gives this machine, shown on every level it exports
 pii_config: ~/keys/pii_scan.json  # optional: this person's pii_scan.py config (id_patterns, roster), kept outside every repository; every workbench export applies it
+glia: on                          # optional: on | off — the glia service may run approved rules on this machine (glia); absent means off
+glia_host: lab-pc                 # optional: this machine's label for glia rules' runs_on — a machine, never a person's name
+glia_limits:                      # optional: this person's glia limits on this machine (phase-glia skill → Limits)
+  - metric: usd                   #   20 USD a week across every project on this machine, then pause
+    max: 20
+    per: week
+    on_hit: pause
 ```
 
 - Consent is read **only** from this file. An `auto_issue_reporting` value in a project file is a legacy leftover: ignore it and offer `/neuroflow:migrate`, which moves personal fields here after asking.
@@ -128,6 +136,7 @@ pii_config: ~/keys/pii_scan.json  # optional: this person's pii_scan.py config (
 - `hives:` names the team hives the person joined, each as `org/repo` (inline, as above, or one `- org/repo` per line); its clone is `~/.neuroflow/hives/{org-repo}/`. An entry may instead be a map — `repo: org/repo` and `local: {path of the clone}` — for a clone whose folder has another name: the last folder of `local` is then the hive's folder. Readers take both forms; a writer keeps the form the file uses.
 - Team defaults the collaborators agree on (e.g. `default_mode`) may stay in `project_config.md`; a value here overrides them for this person only.
 - Merge, never replace: when writing a key, keep every other line of the file.
+- `glia`, `glia_host` and `glia_limits` are this person's own switch, machine label and limits for glia (**glia**); a machine label differs per machine, so a person who syncs `user.yaml` between machines keeps `glia_host` out of the copy.
 - The workbench keys — `workbench`, `workbench_levels`, `workbench_index_only`, `workbench_machine`, `workbench_account`, and `workbench_records` while no flowie is linked — are this person's own; **Workbench snapshot** says what each holds. So is `pii_config`, the path of their pii_scan.py config (ID patterns, a participant roster built with `pii_scan.py --build-roster`), which every workbench export applies. A project's or hive's consent is a different key, `workbench_mirror`, in the shared file.
 
 ### Root folders
@@ -143,6 +152,7 @@ pii_config: ~/keys/pii_scan.json  # optional: this person's pii_scan.py config (
 | `output/` | Output log — one `.md` per export run recording scope, format, destination, and excluded files. Created on first `/output` run. |
 | `tasks/` | Project-level Kanban task board — one file per task at `tasks/{column}/{slug}.md` (format: `/tasks`; git-tracked, shared with collaborators). Owned by `/tasks` — `/flowie --tasks --level project`, `/meeting` action items, and `/hive` delegate to its spec. Created by the scaffold. |
 | `meetings/` | Meeting files — agendas, notes, action items. Written by `/meeting`. Created on first meeting. |
+| `glia/` | glia's rules (`rules.json`, git-tracked) and this machine's `local/` (local tier). Owned by `/glia`; it has no `flow.md` (**glia**). |
 | `wiki/` | Project-level shared knowledge base (git-tracked; its `.pending/` review queue is local tier). Owned by `/wiki` at `level: project`. The scaffold creates the skeleton; `/wiki --schema` or the first ingest initialises it. |
 | `{phase}/` | One subfolder per pipeline command (e.g. `ideation/`, `experiment/`, `data/`). Each has its own `flow.md` and at least one `.md` memory file written by the command. |
 
@@ -289,7 +299,7 @@ set_at: 2026-09-12T09:00:00Z
 
 | Tier | What | Rule |
 |---|---|---|
-| `local` | `~/.neuroflow/integrations.json`, `~/.neuroflow/user.yaml`, `~/.neuroflow/local-projects.json`, `~/.neuroflow/boards/`, `~/.neuroflow/workbench/`, `~/.neuroflow/flowie-sync.log`, `.neuroflow/integrations.json`, `.neuroflow/review/` (manuscripts under confidential peer review), `.neuroflow/paper/xray-*` (sentence-level critique of an unpublished manuscript), `.neuroflow/wiki/.pending/` (wiki capture cards awaiting review), `.neuroflow/sessions/`, `.neuroflow/flowie/` | Never committed (scaffold `.gitignore`), never exported, never uploaded. |
+| `local` | `~/.neuroflow/integrations.json`, `~/.neuroflow/user.yaml`, `~/.neuroflow/local-projects.json`, `~/.neuroflow/boards/`, `~/.neuroflow/workbench/`, `~/.neuroflow/flowie-sync.log`, `.neuroflow/integrations.json`, `.neuroflow/review/` (manuscripts under confidential peer review), `.neuroflow/paper/xray-*` (sentence-level critique of an unpublished manuscript), `.neuroflow/wiki/.pending/` (wiki capture cards awaiting review), `.neuroflow/sessions/`, `.neuroflow/flowie/`, `.neuroflow/glia/local/` (this machine's glia approvals, state, runs and logs), `~/.neuroflow/glia/` | Never committed (scaffold `.gitignore`), never exported, never uploaded. |
 | `team` | everything else under `.neuroflow/` | Committed to the project repo; visible to collaborators. |
 | `public` | what `/output`, `/hive` share, NotebookLM, slides, posters and papers send outside | Only after the person confirms what leaves. Never includes `local` paths, `fails/`, `finance/`, or participant-identifying `ethics/` content. |
 | `workbench` | the levels a person mirrors into their own owner-only claude.ai workbench (**Workbench snapshot**) | Uploaded only after a one-line preview and the person's yes in that turn; hive and project data only with the team's `workbench_mirror` opt-in; never `local` paths, `fails/`, `finance/`, reasoning logs, the flowie's profile or wellbeing, wiki `raw/`, or an email address. |
@@ -303,6 +313,7 @@ The scaffold (and `/neuroflow:migrate`) adds these lines to the project's `.giti
 .neuroflow/flowie/
 .neuroflow/paper/xray-*
 .neuroflow/wiki/.pending/
+.neuroflow/glia/local/
 ```
 
 <!-- nf-rule: EGRESS-CONFIRM -->
@@ -375,6 +386,25 @@ A person may keep one private claude.ai page — the **workbench** — over thei
 **Machine-local** (`~/.neuroflow/workbench/`, local tier): `pending.json` (what waits on the workbench and since when — `oldest`, per level and overall —, as of when it was checked, with a project's folder both as it was reached and as it resolves, so a junction or a mapped drive matches; the mod's board and band read it) and `ledger.json` (every change `apply` made: a project's, which stays in its working tree, for 60 days; a flowie's or hive's until its `Neuroflow-Intent` commit exists).
 
 **Limits.** 256 KiB per document (parts stay under 200 KB), 25,000 documents per artifact, 50 writes and 1 MiB per batch. A level's `core` part is one document, so a panel text is clipped at 40 KB and a panel list keeps its newest 200 entries; an item larger than a part is held back, a core that still does not fit loses its panel, then its registry — each said why — and a level whose columns and people alone overflow is skipped with its reason. One level never stops the export of the others. An export over 8 MB is flagged as slow to load, naming `workbench_index_only` for the level whose wiki weighs most. Finished intents are deleted after 7 days. A level is purged — every part first, listed for that purpose, then its meta (deleting a document never deletes the ones below it) — when its team no longer allows mirroring it, or when the person takes it off with `/dashboard --web --levels` and the preview names it; never only because one machine lacks the level or leaves it out of its own `workbench_levels`, since another machine may mirror it. A `quota_exceeded` refusal is shown to the person and never retried in a loop.
+
+### glia
+
+glia is an optional, per-machine background service: it watches the folders of the projects registered on one machine and runs fixed recipes — a project script, or a capped `claude -p` run — when new data settles or on a schedule. It is separate from every other command, and nothing else depends on it. `/glia` (`commands/glia.md`) runs it; `neuroflow:phase-glia` holds the rule format, the limits model and example rules; `python <phase-glia skill base dir>/scripts/glia.py` is the one executable home of every rule below (`--help` lists its subcommands).
+
+| Where | What | Tier |
+|---|---|---|
+| `.neuroflow/glia/rules.json` | the project's rules and file-wide limits | `team` (git-tracked) |
+| `.neuroflow/glia/local/` | `approved.json` (the sha256 of each rule this machine approved), `state.json` (what is done, paused or running), `runs.jsonl` (one line per run: rule, unit, status, turns, tokens, usd, minutes, files), `jobs/`, `logs/`, `status.json` (what the mod, `/glia` and `/doctor` read), `seen.json` (when the person last looked), an optional `STOP` file | `local` — gitignored, and the folder holds its own `.gitignore` (`*`) |
+| `~/.neuroflow/glia/` | the launcher, `projects.json` (the projects this machine watches), `usage.jsonl` (the machine budget ledger), `machine.json`, the heartbeat, an optional `STOP` file | `local` |
+
+- **Who switches it on:** the person, with `glia: on` in `~/.neuroflow/user.yaml` (**Personal layer**), and each rule with `"enabled": true`.
+- **Approval per machine:** a rule runs only when its sha256 (the rule plus the file-wide limits) is in this machine's `approved.json`, so a rule changed by a pull pauses until a person approves it again here — after the rule was shown and their yes in that turn.
+- **Never commits, never pushes:** glia never runs git; every Claude Code run is denied `git commit` and `git push`, and a rule that allows them does not validate. Results stay in the working tree for the person. No web or MCP tools unless a rule allows the network, and never `--bare`.
+- **The ethics gate:** a command rule runs only when the project's `ai_processing` lets the model read that rule's data (**Participant data**, under Integrity markers): `data: participant` needs `identifiable`, `pseudonymised` needs `pseudonymised` or `identifiable`, `none` passes unless the folder is inside `raw_roots`; a value with `set_by: model` counts as `none`, and `ethics: not-applicable` passes. Script rules run without it: no model reads the data. A refused rule is reported, never rewritten to pass.
+- **Limits:** any number of `{metric, max, per, scope, on_hit}` entries from `glia_limits` in `user.yaml`, `limits` in `rules.json` and a rule's own `limits` — all apply (`neuroflow:phase-glia` → **Limits**).
+- **The kill switch:** `glia.py stop` or a `STOP` file (machine or project) ends the running job and starts no new one.
+- **Never contacts participants** and never stores their contact details.
+- **Finding the plugin:** the service runs outside Claude Code, where `${CLAUDE_PLUGIN_ROOT}` does not exist, so its launcher reads Claude Code's install record (`~/.claude/plugins/installed_plugins.json`, read only) on every start, then the plugin cache, then the folder it was installed from. This is the one exception to **The plugin's own files**; inside a session, glia's script is addressed from the skill's base directory like any other.
 
 ---
 
@@ -826,6 +856,6 @@ write-report → output
 - `notes` is also a valid phase with its own subfolder, but is cadence-free — note-taking happens at any point, so it sits outside the ordered chain.
 - `finance` starts at funding and then runs alongside the whole project.
 
-**`utility`** — commands outside the pipeline, owning no phase subfolder with a `flow.md` (`/git`, `/quiz`, `/search`, `/sentinel`, `/setup`, `/phase`, `/pipeline`, `/interview`, `/idk`, `/fails`, `/wiki`, `/flowie`, `/hive`, `/meeting`, `/slideshow`, `/autoresearch`, `/neuroflow`, `/migrate`, `/dashboard`, `/doctor`, `/ethics`, `/tasks`). Some keep a memory folder of their own — `/ethics` → `ethics/`, `/tasks` → `tasks/`.
+**`utility`** — commands outside the pipeline, owning no phase subfolder with a `flow.md` (`/git`, `/quiz`, `/search`, `/sentinel`, `/setup`, `/phase`, `/pipeline`, `/interview`, `/idk`, `/fails`, `/wiki`, `/flowie`, `/hive`, `/meeting`, `/slideshow`, `/autoresearch`, `/neuroflow`, `/migrate`, `/dashboard`, `/doctor`, `/ethics`, `/tasks`, `/glia`). Some keep a memory folder of their own — `/ethics` → `ethics/`, `/tasks` → `tasks/`, `/glia` → `glia/`.
 
 **Valid `phase:` frontmatter values:** `ideation`, `preregistration`, `grant-proposal`, `finance`, `experiment`, `tool-build`, `tool-validate`, `data`, `data-preprocess`, `data-analyze`, `brain-build`, `brain-optimize`, `brain-run`, `paper`, `review`, `poster`, `notes`, `write-report`, `output`, `utility`
