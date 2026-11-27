@@ -223,6 +223,12 @@ export type NfCard = {
   isMine: boolean
   /** A change from the claude.ai workbench waits for this card (pending.json). */
   web?: boolean
+  /**
+   * A pointer task on the flowie board (commands/tasks.md → Pointer tasks), drawn `⬡`: the hive (`org/repo` as its
+   * `ref:` names it), the clone's folder under ~/.neuroflow/hives/ and the hive task's slug. Every other field of the
+   * card is the hive task's.
+   */
+  team?: { hive: string; folder: string; slug: string }
 }
 
 /** One level's task board as the board pane draws it (commands/tasks.md format). */
@@ -260,6 +266,10 @@ export type NfTaskLevel = {
   board: NfBoard
   /** The level's first open cards: this project's first, overdue first, then by due date. */
   top: NfCard[]
+  /** Flowie pointers whose hive is not cloned on this machine (not drawn; the foot counts them). */
+  unreachable?: number
+  /** Flowie pointers whose hive task is gone (not drawn; the foot counts them, `projects.py check`: dangling-ref). */
+  dangling?: number
 }
 
 /** The task boards of every level, for the dashboard's tasks tab and the board pane. */

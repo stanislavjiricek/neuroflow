@@ -26,7 +26,7 @@ import { completions } from '../lib/complete'
 import { setActivePhase } from '../lib/config'
 import { NO_SYNC, SYNC_QUEUE, asQueue, checkRemoteEntry, enqueue, syncState } from '../lib/flowiesync'
 import type { NfIo } from '../lib/io'
-import { BAND, CHORD, DASH, DASHBOARD_TABS, DIGITS, KEYS_LEARNED, LEARNED_AFTER, NAV, gridNeighbour, isPastTypeThrough, lineNeighbour, paneRows, tabNeighbour, unfocusedHint } from '../lib/keys'
+import { BAND, BOARD_KEYS, CHORD, DASH, DASHBOARD_TABS, DIGITS, KEYS_LEARNED, LEARNED_AFTER, NAV, gridNeighbour, isPastTypeThrough, lineNeighbour, paneRows, tabNeighbour, unfocusedHint } from '../lib/keys'
 import type { Direction } from '../lib/keys'
 import {
   BOARD_GAP,
@@ -59,7 +59,7 @@ import { join, resolveFrom, toSlash } from '../lib/paths'
 import { PHASES, PHASE_GLYPH, isPhase, nextPhase, phaseLegend, phaseMap, phaseNodes, phaseStateMark, phaseSummary, pickerOrder, travelledTo } from '../lib/phases'
 import { KNOWN_SCHEMA, loadSnapshot, versionNotice } from '../lib/project'
 import { parseJson, runScript } from '../lib/scripts'
-import { MINE, levelArgs, levelCardLine, levelSummary, loadTaskView, moveCommand, moveTargets, openColumnsOf, openingLevel, topCards } from '../lib/tasks'
+import { MINE, TEAM, levelArgs, levelCardLine, levelSummary, loadTaskView, moveCommand, moveTargets, openColumnsOf, openingLevel, takeCommand, takenKeys, topCards } from '../lib/tasks'
 import { pendingBandItem, pendingText } from '../lib/workbench'
 import { isQuiet } from './scope'
 import { NEWS_COMMAND, newsShows } from './status'
@@ -349,17 +349,23 @@ export const cardColumn = (board: NfBoard, slug: string): string | null =>
 
 /**
  * The board's foot: what is done and archived, the level, and a word for each mark its cards carry — `◆ Oddball EEG
- * (this project)` at flowie and hive level, `⚠ overdue` (commands/tasks.md → Rendering).
+ * (this project)` at flowie and hive level, `⬡ team` for a pointer to a hive task, `⚠ overdue` (commands/tasks.md →
+ * Rendering, Pointer tasks) — then the pointers it could not draw: a hive not cloned here, a hive task that is gone.
  */
-export const boardFoot = (level: Pick<NfTaskLevel, 'kind' | 'name' | 'mine' | 'project' | 'board'>): string => {
+export const boardFoot = (level: Pick<NfTaskLevel, 'kind' | 'name' | 'mine' | 'project' | 'board' | 'unreachable' | 'dangling'>): string => {
   const marked = (level.kind === 'flowie' || level.kind === 'hive') && level.mine > 0 && level.project !== null
-  const overdue = level.board.columns.some(column => column.cards.some(card => card.overdue))
+  const cards = level.board.columns.flatMap(column => column.cards)
+  const unreachable = level.unreachable ?? 0
+  const dangling = level.dangling ?? 0
   return [
     `done ${level.board.done}`,
     `archived ${level.board.archived}`,
     `level: ${level.name}`,
     ...(marked ? [`${MINE} ${level.project} (this project)`] : []),
-    ...(overdue ? ['⚠ overdue'] : []),
+    ...(cards.some(card => card.team !== undefined) ? [`${TEAM} team`] : []),
+    ...(cards.some(card => card.overdue) ? ['⚠ overdue'] : []),
+    ...(unreachable > 0 ? [`${unreachable} team task${unreachable === 1 ? '' : 's'} not reachable here`] : []),
+    ...(dangling > 0 ? [`${dangling} pointer${dangling === 1 ? ' leads' : 's lead'} nowhere — /neuroflow:tasks`] : []),
   ].join(' · ')
 }
 
@@ -530,12 +536,12 @@ export const dateRows = (snap: NfSnapshot, max = 12): DateRow[] =>
     gates: deadline.gates,
   }))
 
-/** One row of the tasks tab: its marks (◆ ⚠ ↻), the title, owner, due date and level. */
+/** One row of the tasks tab: its marks (◆ ⬡ ⚠ ↻), the title, owner, due date and level. */
 export type CardRow = { marks: string; title: string; owner: string; due: string; level: string; overdue: boolean }
 
 export const cardRows = (view: NfTaskView, max = 5): CardRow[] =>
   topCards(view, max).map(({ level, card }) => ({
-    marks: [card.isMine && level.kind !== 'project' && level.kind !== 'remote' ? MINE : '', card.overdue ? '⚠' : '', card.web ? '↻' : ''].filter(Boolean).join(' '),
+    marks: [card.isMine && level.kind !== 'project' && level.kind !== 'remote' ? MINE : '', card.team ? TEAM : '', card.overdue ? '⚠' : '', card.web ? '↻' : ''].filter(Boolean).join(' '),
     title: card.title,
     owner: card.owner ? `@${card.owner}` : '',
     due: card.due ? `due ${card.due.slice(5)}` : '',
@@ -552,6 +558,7 @@ export const cardLegend = (view: NfTaskView, max = 5): string[] => {
   )
   return [
     ...(names.length > 0 ? [`${MINE} this project (${names.join(', ')})`] : []),
+    ...(cards.some(({ card }) => card.team !== undefined) ? [`${TEAM} team task`] : []),
     ...(cards.some(({ card }) => card.overdue) ? ['⚠ overdue'] : []),
     ...(cards.some(({ card }) => card.web === true) ? ['↻ a workbench change waits'] : []),
   ]
@@ -931,10 +938,13 @@ export const moveQuestion = (level: Pick<NfTaskLevel, 'kind' | 'name'>, slug: st
 /**
  * Enter on a move target. At project and flowie level the move runs after the person's yes (runKey, with the safe
  * answer first: the board holds the keys while the person may type); at a hive's it only goes into the prompt: the
- * push to the team's repository is the person's to send (rule 16). A move not made leaves the card picked.
+ * push to the team's repository is the person's to send (rule 16). So does the move of a pointer card on the flowie
+ * board: `/tasks --level flowie --move` moves its hive task first (commands/tasks.md → Pointer tasks), and that move
+ * is pushed only after the person's yes. A move not made leaves the card picked.
  */
 const runMove = async ($: EngineInterface, level: NfTaskLevel, slug: string, target: string): Promise<void> => {
-  if (level.kind === 'hive') {
+  const isTeam = level.kind === 'flowie' && level.board.columns.some(column => column.cards.some(card => card.slug === slug && card.team !== undefined))
+  if (level.kind === 'hive' || isTeam) {
     await update($, boardPickAtom, () => null)
     const text = moveCommand(level, slug, target)
     const filled = await $.prompt.fill({ text }).then(
@@ -943,8 +953,8 @@ const runMove = async ($: EngineInterface, level: NfTaskLevel, slug: string, tar
     )
     $.ui.toast(
       filled
-        ? 'neuroflow: the move is in the prompt — Esc, then Enter sends it; /tasks shows what goes to the hive and pushes only after your yes'
-        : `neuroflow: a hive move is yours to send — type ${text}`,
+        ? `neuroflow: the move is in the prompt — Esc, then Enter sends it; ${isTeam ? 'it moves the team task, and ' : ''}/tasks shows what goes to the hive and pushes only after your yes`
+        : `neuroflow: a ${isTeam ? 'team task' : 'hive'} move is yours to send — type ${text}`,
     )
     return
   }
@@ -953,6 +963,20 @@ const runMove = async ($: EngineInterface, level: NfTaskLevel, slug: string, tar
   if (await runKey($, 'neuroflow:tasks', args, { question: moveQuestion(level, slug, title, target), yes: 'Move it', header: 'Tasks', pane: BOARD_PANE })) {
     await update($, boardPickAtom, () => null)
   }
+}
+
+/**
+ * `t` on a picked hive card: puts `/neuroflow:tasks --level flowie --take {slug} --hive {org-repo}` in the prompt for the
+ * person to send (commands/tasks.md → Pointer tasks), as a hive move does; the pick is put back.
+ */
+const takeCard = async ($: EngineInterface, level: NfTaskLevel, slug: string): Promise<void> => {
+  await update($, boardPickAtom, () => null)
+  const text = takeCommand(level.name, slug)
+  const filled = await $.prompt.fill({ text }).then(
+    result => result.isFilled,
+    () => false,
+  )
+  $.ui.toast(filled ? 'neuroflow: the take is in the prompt — Esc, then Enter sends it; the task goes on your flowie board as a pointer' : `neuroflow: type ${text}`)
 }
 
 const hideBandToday = async ($: EngineInterface): Promise<void> => {
@@ -1362,6 +1386,8 @@ export const registerViews = (on: On, opts: NfOptions): void => {
     const keysHere = e.surface !== 'terminal' || e.props.isFocused
     const canStep = first !== null
     const layout = boardLayout(width, board.columns.length)
+    // A picked hive card can go on the person's flowie board as a pointer, unless it is there already.
+    const canTake = picked !== null && level.kind === 'hive' && view.levels.some(item => item.kind === 'flowie') && !takenKeys(view).has(`${level.name.toLowerCase()}/${picked.slug}`)
     /** A card as the board draws it: ▸ when picked, this project's ◆, ⚠ overdue, ↻ a web change; cut with `…`. */
     const card = (item: NfCard, room: number): JSX.Element =>
       isRemote ? (
@@ -1448,6 +1474,7 @@ export const registerViews = (on: On, opts: NfOptions): void => {
             {moveTargets(board, cardColumn(board, picked.slug)).map(target => (
               <Button key={`nf-move-${target}`} label={target} plain onPress={runOn(() => runMove($, level, picked.slug, target))} />
             ))}
+            {canTake ? <Button key="nf-board-take" label="take" hotkey={BOARD_KEYS.take} plain onPress={run(() => takeCard($, level, picked.slug))} /> : null}
             <Button key="nf-board-cancel" label="cancel" hotkey={NAV.cancel} plain dimColor onPress={run(() => cancelPick($))} />
           </Box>
         ) : null}
