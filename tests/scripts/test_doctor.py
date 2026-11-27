@@ -259,5 +259,44 @@ class FlowieGitTest(unittest.TestCase):
         self.assertEqual((code, checks["flowie-uncommitted"]["status"]), (1, "warn"))
 
 
+
+class RecallIndexTest(unittest.TestCase):
+    """The recall index check is information only and never builds or changes the index."""
+
+    def recall_check(self, home: Path) -> dict:
+        checks: list = []
+        doctor.check_recall(checks, home)
+        return {item["id"]: item for item in checks}["recall"]
+
+    def test_not_built_yet(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            item = self.recall_check(Path(tmp))
+            self.assertEqual(item["status"], "info")
+            self.assertIn("not built yet", item["message"])
+            self.assertFalse((Path(tmp) / ".neuroflow" / "index").exists())
+
+    def test_built_index_is_reported_with_size_and_update(self):
+        recall = doctor._load_recall()
+        if not recall.fts5_available():
+            self.skipTest("this Python's SQLite has no FTS5")
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home / ".neuroflow" / "flowie").mkdir(parents=True)
+            (home / ".neuroflow" / "flowie" / "ideas.md").write_text("# Ideas\n\nTheta bursts.\n", encoding="utf-8")
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(recall.main(["build", "--home", str(home), "--project", str(home)]), 0)
+            item = self.recall_check(home)
+            self.assertEqual(item["status"], "ok")
+            self.assertRegex(item["message"], r"recall index: 1 chunks, [0-9.]+ MB, updated \d{4}-\d{2}-\d{2}T")
+
+    def test_missing_fts5_is_named(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            recall = doctor._load_recall()
+            with mock.patch.object(doctor, "_load_recall", return_value=recall), mock.patch.object(recall, "fts5_available", return_value=False):
+                item = self.recall_check(Path(tmp))
+            self.assertEqual(item["status"], "info")
+            self.assertIn("no FTS5", item["message"])
+
+
 if __name__ == "__main__":
     unittest.main()

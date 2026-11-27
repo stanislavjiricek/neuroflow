@@ -8,6 +8,7 @@ reads:
   - .gitattributes
   - ~/.neuroflow/flowie/           # git state only: commits not pushed, uncommitted paths
   - ~/.neuroflow/flowie-sync.log
+  - ~/.neuroflow/index/recall.sqlite  # read-only: size, last update
   - skills/neuroflow-core/scripts/doctor.py
 writes: []
 lifecycle: light
@@ -54,5 +55,6 @@ The checks it runs:
 | `.gitignore` local-only paths, `.gitattributes` union merge | keeps private files out of git and makes append-only logs merge cleanly |
 | your flowie, if set up: commits in `~/.neuroflow/flowie` not pushed to its upstream, failures in `~/.neuroflow/flowie-sync.log` (count and first timestamp) | profile, task and wiki changes that never reached your private repo exist on this machine only — `/neuroflow:flowie --sync`; nothing is reported when flowie is not set up |
 | your flowie, if set up: uncommitted changes in `~/.neuroflow/flowie` (a count and up to three paths, never file contents; `integrations.json` aside) | they exist on this machine only, and changes to tracked files stop every pull with rebase, so your flowie stops updating — `/neuroflow:flowie --sync` commits and pushes them |
+| the recall index (`~/.neuroflow/index/recall.sqlite`): its size, last update, and whether this Python's SQLite has FTS5 — read only, never built here | past context is found through it (`neuroflow:neuroflow-core` → **Recall index**); information only: without it `/search memory` reads the `flow.md` files instead, and the first query builds it |
 
 This command writes nothing, so it adds no session line.

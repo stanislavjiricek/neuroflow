@@ -18,6 +18,9 @@ reads:
   - ~/.neuroflow/flowie/wiki/index.md
   - ~/.neuroflow/flowie/wiki/log.md
   - ~/.neuroflow/flowie/wiki/pages/**
+  - .neuroflow/sessions/*.md                 # --wiki-consolidate
+  - .neuroflow/reasoning/*.jsonl             # --wiki-consolidate
+  - ~/.neuroflow/user.yaml                   # wiki_consolidate and the consolidation thresholds
   - ~/.neuroflow/local-projects.json
   - ~/.neuroflow/flowie-sync.log
   - skills/wiki-protocol/SKILL.md
@@ -428,6 +431,7 @@ flowie — what would you like to do?
   --wiki-lint   Health-check the wiki — orphans, contradictions, stale pages
   --wiki-add    Manually create or update a wiki page
   --wiki-schema View or update the wiki's operating conventions
+  --wiki-consolidate  Turn this project's sessions and decisions since the last consolidation into wiki pages
 ```
 
 Wait for the user to choose.
@@ -907,6 +911,7 @@ wiki — personal knowledge base
   --wiki-lint     Health check
   --wiki-add      Create a page manually
   --wiki-schema   View/edit wiki conventions
+  --wiki-consolidate  Sessions and decisions → wiki pages
 ```
 
 If `wiki/` does not exist: tell the user and offer to initialize via `--wiki-schema`.
@@ -948,6 +953,14 @@ Load `neuroflow:wiki-protocol` skill. Follow the **Add workflow** defined there.
 ### Mode: --wiki-schema
 
 Load `neuroflow:wiki-protocol` skill. Follow the **Schema workflow** defined there. If `wiki/` does not exist, run **Initialization** to scaffold the full structure and generate a starter `schema.md` through a brief interview.
+
+### Mode: --wiki-consolidate
+
+Load `neuroflow:wiki-protocol` skill. Follow the **Consolidate workflow** defined there at `level: flowie`: the inputs are the current project's `.neuroflow/sessions/` and `.neuroflow/reasoning/` since the last `## [date] consolidate` line in `wiki/log.md`, and the pages it proposes are the person's own knowledge — methods and reasoning that travel across projects, not this project's internals. Without a project (Step 0) there is nothing to consolidate: say so. A project with `wiki_capture: forbid` is left out.
+
+- By default the proposal is shown as a diff and written only after the person's yes; then Sync as for every wiki write.
+- With `wiki_consolidate: auto` in `~/.neuroflow/user.yaml`, it writes without the question and reports in one line which pages it wrote (the flowie is the person's own; a project wiki never consolidates this way).
+- No `--draft` here: the draft queue (`.pending/`) is the project wiki's.
 
 ---
 
