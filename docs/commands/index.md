@@ -98,6 +98,7 @@ flowchart LR
 | [`/interview`](interview.md) | Interview preparation from either side — generate tailored questions, run practice Q&A, evaluate readiness |
 | [`/phase`](phase.md) | Show the phase map and switch phase — a picker with the neuroflow mod |
 | [`/dashboard`](dashboard.md) | The project at a glance — phase map, deadlines, integrity state, task board, autoresearch loop |
+| [`/news`](news.md) | What's new in neuroflow — the changes you have not seen yet, one version's, or the whole changelog |
 | [`/doctor`](doctor.md) | Health check of the setup around a project — tools, backups, storage location, contracts, and whether the mod is live |
 | [`/sentinel`](sentinel.md) | Full audit of `.neuroflow/` — deterministic checks first (`nf_check.py`), then drift, broken references, preregistration vs progress |
 | [`/quiz`](quiz.md) | Neuroscience quiz — flashcards, pub quiz, or rapid-fire throw questions |
