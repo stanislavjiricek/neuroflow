@@ -1,0 +1,30 @@
+// The shared setup of the end-to-end tests: a fresh mock, the day pinned to the fixtures' today, the
+// web fonts blocked (the system fallbacks render the same on every run; no network needed), and no
+// service worker between tests.
+
+import { test as base, expect, type Page } from '@playwright/test'
+
+export const TODAY = '2026-11-27'
+
+export const test = base.extend<{ app: Page }>({
+  app: async ({ page, request }, use) => {
+    await request.post('/__mock/reset')
+    await page.clock.setFixedTime(new Date(`${TODAY}T10:00:00Z`))
+    await page.route(/fonts\.(googleapis|gstatic)\.com/, route => route.abort())
+    await use(page)
+  },
+})
+
+export { expect }
+
+/** Opens a path and waits until the app has painted its data. */
+export async function open(page: Page, path = '/?nosw'): Promise<void> {
+  const url = path.includes('nosw') ? path : `${path}${path.includes('?') ? '&' : '?'}nosw`
+  await page.goto(url)
+  await expect(page.locator('#ap-main h1')).toBeVisible()
+}
+
+/** Presses keys one after another as a person would. */
+export async function keys(page: Page, ...list: string[]): Promise<void> {
+  for (const key of list) await page.keyboard.press(key)
+}
