@@ -37,6 +37,7 @@ from typing import Callable
 from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import app_areas  # noqa: E402
 import app_data  # noqa: E402
 import app_sync  # noqa: E402
 from app_data import AppData, Context, DataError, encode, script  # noqa: E402
@@ -365,6 +366,7 @@ class App:
         self.clock = clock
         self.data = AppData(home, plugin, sig_ttl=sig_ttl, clock=clock)
         self.hub = EventHub(clock)
+        self.areas = app_areas.Areas()  # the app_area_*.py modules: meetings, team, knowledge, lab, AI
         self.watcher = app_data.Watcher(self.data)
         self.runner = runner
         self.claude = claude
@@ -864,7 +866,7 @@ class Handler(BaseHTTPRequestHandler):
         match = re.match(r"^/api/jobs/([^/]+)/stream$", path)
         if match:
             return self.job_stream(match.group(1))
-        raise DataError(404, f"no route {path}")
+        return self.area_route("GET", path, ctx, query, {})
 
     # ── POST routes ──
 
@@ -897,7 +899,15 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"ok": True, "stopping": True})
             threading.Thread(target=app.stop, daemon=True).start()
             return
-        raise DataError(404, f"no route {path}")
+        return self.area_route("POST", path, ctx, query, body)
+
+    def area_route(self, method: str, path: str, ctx: Context, query: dict, body: dict) -> None:
+        """A route an app_area_*.py module declares (app_areas.py); 404 when none does."""
+        found = self.app.areas.find(method, path)
+        if found is None:
+            raise DataError(404, f"no route {path}")
+        handler, params = found
+        return self.send_json(handler(self.app, ctx, query, body, **params))
 
     def sync_key(self, ctx: Context, level) -> str:
         lv = self.app.data.level(ctx, level if isinstance(level, str) else None)

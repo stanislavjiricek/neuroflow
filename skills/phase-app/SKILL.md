@@ -20,10 +20,11 @@ All in `scripts/` of this skill, Python 3.10+, standard library only:
 
 | File | What it holds |
 |---|---|
-| `app.py` | The command line: `open`, `serve`, `stop`, `status` (`--json`, exit `0` / `1` / `2` — `commands/app.md` says what each means) |
+| `app.py` | The command line: `open`, `serve`, `stop`, `status`, `mark` (`--json`, exit `0` / `1` / `2` — `commands/app.md` says what each means) |
 | `app_server.py` | HTTP on `127.0.0.1`, sign-in, the API, server-sent events, the Claude jobs, the bridge |
 | `app_data.py` | Every read, through neuroflow's scripts — `tasks.py`, `projects.py`, `news.py`, `recall.py`, `glia.py`, `meeting_close.py`, `nf_check.py` — never a second parser; change signatures and the warm cache |
 | `app_sync.py` | The sync engine (below) |
+| `app_areas.py` | Loads the areas: each `app_area_<name>.py` (meetings, team, knowledge, lab, AI) declares its own API routes, so an area never edits the server; two areas claiming one route stop the server at start |
 
 The page itself is `assets/app/` (the committed build of `web/`). Its colours are `docs/stylesheets/nf.css`, served
 as `/nf.css` — never copied (neuroflow-develop → **Visual style**). Without a build, the server shows a short
