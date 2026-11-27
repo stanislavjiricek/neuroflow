@@ -33,5 +33,65 @@
     "statement": "Renamed `references/` folder to `reasoning/` and migrated decisions tracking to structured per-phase JSON files",
     "source": "copilot | 2026-03-10",
     "reasoning": "Makes decisions machine-readable with explicit statement/source/reasoning fields; per-phase structure enables granular tracking of what was decided and why at each research stage"
+  },
+  {
+    "statement": "0.2.32 ships as one release with one patch bump; the plan is .neuroflow/plan-0.2.32.md",
+    "source": "maintainer planning session | 2026-11-27",
+    "reasoning": "Work is large and interdependent; one branch, commit per step, merge only on green CI"
+  },
+  {
+    "statement": "The claude.ai workbench is removed and replaced by a local app (/app)",
+    "source": "maintainer planning session | 2026-11-27",
+    "reasoning": "The artifact cannot touch git, so every click needed a round trip through Claude Code (#265); a local app reads and writes files directly"
+  },
+  {
+    "statement": "glia (folder-watching automation) and /app are separate processes and separate ideas",
+    "source": "maintainer planning session | 2026-11-27",
+    "reasoning": "Each is optional on its own, testable on its own, and /app must start instantly without installing a service"
+  },
+  {
+    "statement": "Sync uses plain git only, no host-specific API",
+    "source": "maintainer planning session | 2026-11-27",
+    "reasoning": "Works with any git host and keeps neuroflow vendor-neutral"
+  },
+  {
+    "statement": "Live sync is a narrow, opt-in standing consent per person per hive (presence, live-meeting events, own task moves, chat)",
+    "source": "maintainer planning session | 2026-11-27",
+    "reasoning": "A real-time team app cannot ask before every push; everything else keeps EGRESS-CONFIRM"
+  },
+  {
+    "statement": "Conflicts are avoided by data shape first: per-person append-only files, merge=union, a field-level task merge driver; an agent and then the person resolve the rest",
+    "source": "maintainer planning session | 2026-11-27",
+    "reasoning": "An agent resolving every conflict would be slow and untrustworthy"
+  },
+  {
+    "statement": "A task's project: is always the card id; no fallback to a repo or folder name",
+    "source": "maintainer planning session | 2026-11-27",
+    "reasoning": "/tasks already forbids guessing a project from names (#266)"
+  },
+  {
+    "statement": "Pointer tasks sit in column folders, carry ref:, and read every field from the hive task",
+    "source": "maintainer planning session | 2026-11-27",
+    "reasoning": "One source of truth, like project pointers (#256)"
+  },
+  {
+    "statement": "Memory gets a derived local recall index (SQLite FTS5) and confirmed wiki consolidation; no fine-tuned model; embeddings later",
+    "source": "maintainer planning session | 2026-11-27",
+    "reasoning": "Git stays the source of truth; weights cannot be audited, corrected or kept private"
+  },
+  {
+    "statement": "Do-not-build: productivity analytics, inferred mood or health signals, glia contacting participants, AI reading raw MRI/video/faces without ethics approval, automatic authorship ranking, cursor chat",
+    "source": "maintainer planning session | 2026-11-27",
+    "reasoning": "Trust, GDPR special categories, consent and the git-only transport"
+  },
+  {
+    "statement": "Neuroscience spinner verbs alternate 1:1 with built-in ones, weighted 70/30 by phase, marked by an animated spike in place of the star",
+    "source": "maintainer planning session | 2026-11-27",
+    "reasoning": "neuroflow's verbs must be recognisable as neuroflow's"
+  },
+  {
+    "statement": "Neuroflow tips under the spinner are dropped",
+    "source": "maintainer planning session | 2026-11-27",
+    "reasoning": "A mod cannot change the spinner tips and a plugin cannot add them"
   }
 ]
