@@ -8,10 +8,9 @@
 //    dismisses it on the band, and never edits a line in place.
 import type { NfAppRequest } from '../../../types'
 import type { NfIo } from './io'
-import { join, toSlash } from './paths'
+import { folderKey, join, toSlash } from './paths'
 import { parseJson, runScript } from './scripts'
 import type { ScriptRun } from './scripts'
-import { folderKey } from './workbench'
 
 export const APP_SCRIPT = 'skills/phase-app/scripts/app.py'
 export const APP_COMMAND = 'neuroflow:app'
