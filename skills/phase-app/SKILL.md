@@ -129,3 +129,35 @@ JSON; errors are `{error, finding?}` with a 4xx or 5xx status. Levels are `proje
 - Keep productivity statistics: presence (`refs/presence/{handle}`, opt-in with `app_presence: on`) is one commit
   replaced each time, with no history.
 - Listen on anything but `127.0.0.1`.
+
+## Team (area A6)
+
+`scripts/app_area_team.py` and `web/src/views/team/`: the lounge (`/lounge`), the Team view (`/team`) and
+notifications (`/notifications`, the header's "Enable notifications", a section in Settings).
+
+| Route | What |
+|---|---|
+| `GET /api/lounge?level=hive:{key}` | the hive's rooms (`general` first, then by last message) and the handles to offer after `@` |
+| `GET /api/lounge/{room}?level=&months=` | a room's messages of its last `months` months (default 2), oldest first, at most 500; each message's author is its file's owner |
+| `POST /api/lounge/{room}` `{level, text, reply_to?}` | one line in the person's own `app/lounge/{room}/{YYYY-MM}/{handle}.jsonl`, through the sync engine's `append` (live-sync category `chat`); the answer carries `sync` and the line arrives as a `chat` event at once |
+| `GET /api/team/feed?days=` | `git log` of the context's hives and project and the person's other projects on this machine (never the flowie, never a path): task moves, health, milestones and commits; chat and the app's bookkeeping left out |
+| `GET /api/team/pulse?days=` | the whole team's changes per day (count and a level 0-4) — never per person |
+| `GET /api/team/review?days=7` | the week: tasks done, milestones reached, health updates, meetings held, and the next seven days; team totals only |
+| `GET /api/team/health?level=`, `POST /api/team/health` `{level, project, status, text}` | health updates in `app/health/{project}.jsonl` (`on-track`, `at-risk`, `blocked`, `done`) |
+| `POST /api/team/milestone` `{level, project, name, due?, state, type, id?}` | a named milestone in the same file; a new line with the same `id` changes its state; `reached` is celebrated, type `paper` is a paper submitted |
+| `GET /api/views`, `POST /api/views` `{level, name, path}`, `POST /api/views/delete` `{level, slug}` | saved views, `app/views/{slug}.json` in the flowie or a hive |
+| `GET /api/team/invite?level=` | the invite: a text to copy, naming the hive's repository; no link service, no token |
+
+- **What leaves:** chat follows the live-sync consent (without it, a message waits for the push like any hive
+  change, and the lounge says so); a health update, a milestone and a team view always wait for the person's
+  confirmed push; the flowie's views sync privately.
+- **Celebrations** are a small ring whose nineteen dots light up one after another (all lit at once with reduced
+  motion), for a milestone reached or a paper submitted in the last seven days; each browser remembers what it
+  celebrated. The **lab pulse** is one dot per day around the ring, its size the team's activity that day.
+- **Notifications:** "Enable notifications" asks the browser's permission from the click (`Notification.requestPermission()`);
+  the person's choice and a switch per kind (assigned to you, mention, meeting starts in 10 min, glia failure,
+  conflict needs you, chat; chat starts off) are kept in `flowie/app/settings.json` under `notifications`. Notices
+  come from the event stream while a window is open, in a background tab too, and from a once-a-minute meeting check;
+  a desktop notification pops up only while the app is in the background, and the Notifications page keeps every
+  notice of the window. A refused permission shows how to allow it in the browser; "Send a test notification"
+  proves it works. A shared screen shows no notices and has no message box.

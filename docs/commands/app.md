@@ -65,3 +65,19 @@ Claude, and what Claude cannot settle comes to you as a conflict card; your work
 - [`/tasks`](tasks.md), [`/meeting`](meeting.md), [`/hive`](hive.md), [`/flowie`](flowie.md) — what the app shows,
   as commands
 - The [`phase-app` skill](../skills/phase-app/SKILL.md) — the API, the sync rules and the conflict tiers in full
+
+## The team
+
+- **Lounge:** your hive's chat, in rooms. Write `@` and a handle to mention someone: they get a notification.
+  Every message is a line in your own file in the hive, so two people never write the same file. With live sync
+  on, a message goes out a couple of seconds after you send it; without it, it waits for your push.
+- **Team:** milestones just reached and papers just submitted get a small celebration; the lab pulse shows how busy
+  the whole team was each day (never one person, never a ranking); the weekly review lists what was finished and
+  what comes next; projects post health updates and name their milestones; "What happened" is the git log of the
+  hive and your projects; saved views keep an address in the app for you or the team; the invite is a text you
+  copy and send a colleague.
+- **Notifications:** press **Enable notifications** in the header or in Settings and allow them in the browser.
+  You choose which kinds pop up: a card assigned to you, a mention, a meeting starting in ten minutes, a glia
+  failure, a conflict that needs you, chat. They pop up while the app is in the background; the Notifications
+  page keeps them all. **Send a test notification** checks that they reach you; if the browser blocks them, the
+  page says how to allow them.
