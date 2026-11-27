@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 from datetime import date
@@ -98,15 +99,19 @@ def _resolve(path: Path) -> Path:
         return path.expanduser().absolute()
 
 
-def find_project_root(start: Path, home: Path) -> Path | None:
+def find_project_root(start: Path, home: Path, keep_spelling: bool = False) -> Path | None:
     """Walk up from `start` to the first folder whose .neuroflow/ holds project_config.md.
 
     Stops at the git repository root and never looks at or above the home
     directory: `~/.neuroflow/` is the user-level folder, never project memory.
+    With `keep_spelling` the result keeps the spelling `start` was reached by
+    (a junction or a mapped drive stays as the person opened it); otherwise it
+    is resolved.
     """
-    current, home = _resolve(start), _resolve(home)
+    home = _resolve(home)
+    current = Path(os.path.abspath(start.expanduser())) if keep_spelling else _resolve(start)
     while True:
-        if current == home:
+        if _resolve(current) == home:
             return None
         if (current / ".neuroflow" / "project_config.md").is_file():
             return current

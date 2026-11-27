@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -480,11 +481,17 @@ def local_projects(home: Path) -> list[dict]:
     return entries
 
 
-def find_root(start: Path) -> Path | None:
-    for folder in [start, *start.parents]:
-        if (folder / ".neuroflow" / "project_config.md").is_file():
-            return folder
-    return None
+def find_root(start: Path, home: Path | None = None) -> Path | None:
+    """The project above `start` (neuroflow-core -> Finding the project): scaffold.py's walk-up, which stops at the git
+    repository root and never looks at or above the home folder, whose ~/.neuroflow/ is the user level."""
+    return _scaffold().find_project_root(start, home or Path.home(), keep_spelling=True)
+
+
+def _scaffold():
+    spec = importlib.util.spec_from_file_location("nf_scaffold_for_projects", Path(__file__).with_name("scaffold.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def linked_id(home: Path, levels: list[Level], root: Path) -> str | None:

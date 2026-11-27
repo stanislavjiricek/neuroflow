@@ -44,6 +44,7 @@ Stdlib only. Python 3.10+.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -252,10 +253,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def find_root(start: Path) -> Path:
-    for candidate in [start, *start.parents]:
-        if (candidate / ".neuroflow").is_dir():
-            return candidate
-    return start
+    """The project above `start`, by neuroflow-core's walk-up (scaffold.py: stops at the git repository root, never at
+    or above the home folder, whose ~/.neuroflow/ is the user level); `start` itself when there is none."""
+    path = Path(__file__).resolve().parents[2] / "neuroflow-core" / "scripts" / "scaffold.py"
+    spec = importlib.util.spec_from_file_location("nf_scaffold_for_erasure", path)
+    scaffold = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(scaffold)
+    return scaffold.find_project_root(start, Path.home()) or start
 
 
 def render_text(report: dict, limit: int) -> list[str]:

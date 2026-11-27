@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import re
 import sys
@@ -253,10 +254,13 @@ def now_utc() -> str:
 
 
 def find_root(start: Path) -> Path:
-    for candidate in [start, *start.parents]:
-        if (candidate / ".neuroflow").is_dir():
-            return candidate
-    return start
+    """The project above `start`, by neuroflow-core's walk-up (scaffold.py: stops at the git repository root, never at
+    or above the home folder, whose ~/.neuroflow/ is the user level); `start` itself when there is none."""
+    path = Path(__file__).resolve().parents[2] / "neuroflow-core" / "scripts" / "scaffold.py"
+    spec = importlib.util.spec_from_file_location("nf_scaffold_for_freeze", path)
+    scaffold = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(scaffold)
+    return scaffold.find_project_root(start, Path.home()) or start
 
 
 def rel_to_root(path: Path, root: Path) -> str:
