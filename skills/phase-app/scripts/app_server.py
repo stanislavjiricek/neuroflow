@@ -974,6 +974,11 @@ class Handler(BaseHTTPRequestHandler):
             fh.write((json.dumps(row, ensure_ascii=False) + "\n").encode("utf-8"))
 
     def bridge(self, ctx: Context, body: dict) -> dict:
+        """Appends a `pending` request to requests.jsonl for the live session (commands/app.md → The bridge).
+
+        The file is append-only and a request's state is its last line: the neuroflow mod (or the prose) appends
+        `{id, at, status: "taken" | "dismissed", by}` when the person takes or dismisses it. Nothing rewrites a line.
+        """
         if ctx.screen:
             raise DataError(403, "not on a shared screen")
         command = body.get("command")

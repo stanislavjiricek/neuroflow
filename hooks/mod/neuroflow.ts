@@ -11,6 +11,7 @@
 import type { Register } from 'claude-code'
 
 import { readOptions } from './lib/options'
+import { registerApp } from './features/app'
 import { registerBookkeeping } from './features/bookkeeping'
 import { registerCapture } from './features/capture'
 import { registerChecks } from './features/checks'
@@ -41,5 +42,6 @@ export const register: Register = (on, options) => {
   registerCapture(on, opts)
   registerChecks(on, opts)
   registerUser(on, opts)
+  registerApp(on, opts)
   registerSpinner(on, opts)
 }

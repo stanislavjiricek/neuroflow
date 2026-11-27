@@ -46,7 +46,7 @@ export const BAND = {
   news: 'i',
   keep: 'y',
   drop: 'n',
-  /** hide today, not today, stop driving, stop the note capture */
+  /** hide today, not today, stop driving, stop the note capture, dismiss a request from the app */
   dismiss: NAV.cancel,
 } as const
 
