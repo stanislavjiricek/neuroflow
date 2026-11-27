@@ -36,6 +36,8 @@ In every step below, `glia.py` means `python <phase-glia skill base dir>/scripts
 
 ### `/glia` — status (no flag)
 
+With the neuroflow mod active, a bare `/neuroflow:glia` is answered in code: the mod opens the glia pane (rules, queue, recent jobs, limits; its buttons fill the prompt with the matching `/glia` flag) and the steps below do not run. Without the mod:
+
 1. Run `glia.py status --since-seen --project <root> --json`. It writes `.neuroflow/glia/local/status.json`, reports the runs since the person last looked, and marks them seen.
 2. No `rules.json` yet (`rule_errors` names it): say glia is not set up in this project and offer `--add`.
 3. Otherwise show, in this order: since last visit (`since_seen`: done, failed, cost in USD), the running job, the queue (`queued` ready, `settling` still settling), each rule with its state, each limit as `used / max per period (scope, on_hit)`, the login (`auth`), and every line of `attention`, each with its fix.
