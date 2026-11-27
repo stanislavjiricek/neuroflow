@@ -411,7 +411,7 @@ class PreMergeTests(RegistryTests):
 
 
 class BoardDetailsTests(unittest.TestCase):
-    """read_board(details=True): the fields the workbench snapshot carries (neuroflow-core → Workbench snapshot)."""
+    """read_board(details=True): every raw field of a task, its notes and its content hash."""
 
     def setUp(self) -> None:
         self.tasks = Path(tempfile.mkdtemp()) / "tasks"
