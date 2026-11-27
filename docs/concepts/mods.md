@@ -111,7 +111,7 @@ move "Rerun ICA" →  inbox  ready  <span class="nf-ring">review</span>  meeting
 | Checks | Text hidden from human readers in documents from outside, reported after the model reads them; DOIs checked after manuscript writes and weekly for notices | `citations` and `runtime: on` for DOIs |
 | Context | A digest of the project's integrity facts as a neuroflow command starts; wiki pages a prompt names; a capped digest of a linked flowie profile (no identity or wellbeing); the current and next phase marked in the slash menu | — |
 | Quiet | A `quiet` command such as `/idk` silences the band, status line and footer label until the next neuroflow command | — |
-| Spinner | Every other turn, a neuroscience verb after the neuroflow spike in place of Claude Code's own word ([Spinner](#spinner)) | `neuro_verbs` |
+| Spinner | In a project, every other turn a neuroscience verb behind neuroflow's `◌` in place of Claude Code's own word, its stats kept ([Spinner](#spinner)) | `neuro_verbs` |
 | Autoresearch driver | `/neuroflow:autoresearch drive <name>`: one iteration per turn, caps checked between turns, a stop key | `runtime: on` |
 
 When changes you made on your claude.ai [workbench](workbench.md) wait for Claude Code (as `~/.neuroflow/workbench/pending.json`
@@ -240,7 +240,7 @@ opens holding the keys; it works while the prompt has them (Esc first when a pan
   and `a` there (screen's way to send a Ctrl+A through). ^X Tab works as it is.
 - **Colours and glyphs.** The views use your theme's colours, never fixed ones or background fills, and pair each with
   a glyph and a word, so 8- and 16-colour terminals and light themes read the same. Claude Code itself needs a UTF-8
-  terminal; the views' glyphs need nothing more: `◌ ◉ ◎ ● → ○ · ▸ ◂ ▾ ▴ ‹ › ◆ ⚠ ✔ ✖ ✎ ✓ ↻ ↑ ↓ ■`, the sparkline's
+  terminal; the views' glyphs need nothing more: `◌ ◉ ● → ○ · ▸ ◂ ▾ ▴ ‹ › ◆ ⚠ ✔ ✖ ✎ ✓ ↻ ↑ ↓ ■`, the sparkline's
   `▁▂▃▄▅▆▇█` and the box-drawing lines. Some fonts draw `⚠ ✔ ✖ ✎` as emoji or two cells wide, which pushes the rest
   of the row out of line; a terminal font that has them keeps each glyph to one cell.
 
@@ -248,13 +248,12 @@ opens holding the keys; it works while the prompt has them (Esc first when a pan
 
 ## Spinner
 
-While Claude works, Claude Code's spinner line alternates, turn by turn, between its own word and a neuroscience verb —
-Claude Code's first. A neuroscience turn draws the neuroflow spike where the spinner's star stands, the ring's dot
-charging and firing (`◌ ○ ◎ ◉ ● ◉ ◎ ○`) in your theme's suggestion colour, then the verb and the time the turn has
-taken:
+In a neuroflow project, Claude Code's spinner alternates, turn by turn, between its own word and a neuroscience verb —
+Claude Code's first. A neuroscience turn changes only the word: neuroflow's mark `◌` and the verb. Claude Code keeps
+drawing the rest of the line — its star and animation, the elapsed time, the tokens and the effort:
 
 ```text
-◉ Bootstrapping… (12s)
+✻ ◌ Bootstrapping… (12s · ↓ 1.2k tokens)
 ```
 
 - **Fifty verbs in four groups.** Neuron (`Firing`, `Depolarizing`, `Pruning`, …), signal and dynamics
@@ -263,20 +262,18 @@ taken:
 - **Weighted by the phase.** Seven verbs in ten come from the groups of the project's active phase (or of the running
   command), three from the others: `data` and `data-preprocess` signal; `data-analyze` statistics; `brain-build`,
   `brain-run` and `brain-optimize` neuron and dynamics; `ideation`, `paper` and `/neuroflow:wiki` memory and neuron.
-  Another phase, or no project, draws from all fifty alike.
+  Any other phase gives each of the four groups a quarter of the verbs.
 - **No repeats.** The verbs come from shuffle bags: none comes twice before its round is over.
-- **Reduce motion.** With Claude Code's own *Reduce motion* setting on (`prefersReducedMotion` in its settings), the
-  spike stands still as `◉`. Claude Code does not hand the setting to mods, so the mod reads that one key from your user
-  settings and the project's `.claude/settings.json` and `.claude/settings.local.json` as a session starts, and nothing
-  else from them.
-- **Left alone:** with `neuro_verbs: off`; during a `quiet` command such as `/idk` and the quiet after it; while
+- **Nothing that moves.** The mark is static; the only animation is Claude Code's own, under its own *Reduce motion*
+  setting. So the mod reads no settings file for it.
+- **Left alone:** outside a neuroflow project, in your home folder and in the plugin's own repository (where the mod
+  is not active); with `neuro_verbs: off`; during a `quiet` command such as `/idk` and the quiet after it; while
   Claude Code shows a message of its own in the line (compacting, for instance); and in the desktop app, whose
   spinner row says what the step is doing.
 
-On a neuroscience turn the mod draws the whole line, so it shows the elapsed time but not the token count or effort
-that Claude Code's own line adds; the next turn is Claude Code's again. Each frame of the spike is one cell, so the verb
-never moves; a font that draws `◎` or `●` two cells wide (some East Asian setups) shifts it, as it would Claude Code's
-own spinner.
+Why only the word: Claude Code hands the spinner's hook its word, message, suffix and mode, but not the elapsed time,
+tokens or effort (checked on 2.1.292 and 2.1.332). A line the mod drew itself, with an animated spike in place of the
+star, would lose them. `◌` is one cell wide, so the verb sits where Claude Code's word would.
 
 ---
 
@@ -307,7 +304,7 @@ them. Values are per user; per-project facts stay in `.neuroflow/`.
 | `guards` | `warn` · `enforce` | `warn` | `enforce` lets guards deny a tool call (only with `runtime: on`). `warn` says what a guard would have blocked. |
 | `band` | `off` · `quiet` · `normal` | `quiet` | The one-line band above the prompt. `quiet` shows only what needs attention. |
 | `citations` | `true` · `false` | `false` | After a turn that wrote a manuscript, grant, poster or report citing DOIs, look up the new DOIs with `cite_check.py`; once a week, re-check the manuscript's DOIs for retraction and correction notices. Needs `runtime: on` (it keeps a DOI cache in `.neuroflow/paper/`). |
-| `neuro_verbs` | `on` · `off` | `on` | Every other turn, a neuroscience verb after the neuroflow spike in Claude Code's spinner, weighted by the project's phase ([Spinner](#spinner)). `off` leaves the spinner alone. |
+| `neuro_verbs` | `on` · `off` | `on` | In a project, every other turn Claude Code's spinner word is a neuroscience verb behind `◌`, weighted by the project's phase ([Spinner](#spinner)). `off` leaves the spinner alone. |
 
 ## When the mod is not running
 
@@ -463,7 +460,7 @@ frozen files for collaborators without the mod, and records that state what they
 ## For contributors
 
 - Layout: `hooks/mod/neuroflow.ts` (entry, feature order), `hooks/mod/features/*` (one file per feature),
-  `hooks/mod/lib/*` (pure helpers), `hooks/mod/surfaces/*` (surface modules a `Client` draws with, such as the spinner's spike), `hooks/mod/tests/*.test.ts`, `types/index.d.ts` (the `$.state` contract),
+  `hooks/mod/lib/*` (pure helpers), `hooks/mod/tests/*.test.ts`, `types/index.d.ts` (the `$.state` contract),
   `hooks/mod/policy.json` (allowlist).
 - Keys: every hotkey comes from `hooks/mod/lib/keys.ts`, the one key map (by view, each key with its meaning). The
   map is frozen: a change to how a view looks never moves a letter. `hooks/mod/tests/keys.test.ts` fails on a digit

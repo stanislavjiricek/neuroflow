@@ -238,7 +238,7 @@ python scripts/automation/brand_assets.py           # --check: the same check th
 | `⚠` | overdue, or due within three days |
 | `▸` | due within two weeks |
 
-Outside phases and dates a view may give one of these glyphs another job — `▸` marks the picked card or finding, `·` a row with no state to mark, the spinner's spike (`◌ ○ ◎ ◉ ●`, `hooks/mod/lib/verbs.ts`) the ring's dot firing beside its verb — always with a word beside it. A file that still draws other marks — `/flowie`'s project timeline (`✓`) — moves to this legend when it is next changed.
+Outside phases and dates a view may give one of these glyphs another job — `▸` marks the picked card or finding, `·` a row with no state to mark, `◌` (the mark) before a neuroscience verb in Claude Code's spinner (`hooks/mod/lib/verbs.ts`) — always with a word beside it. A file that still draws other marks — `/flowie`'s project timeline (`✓`) — moves to this legend when it is next changed.
 
 The mod's views (`hooks/mod/features/views.tsx`, `user.tsx`) draw this look with what every terminal has:
 
