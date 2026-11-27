@@ -39,7 +39,6 @@ including a Python whose SQLite lacks FTS5 (callers then fall back to reading fl
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import math
 import os
@@ -389,7 +388,7 @@ def index_file(con: sqlite3.Connection, level: str, source: str, rel: str, data:
     tier = tier_of(level, rel)
     path = shown_path(level, source, rel)
     for heading, line, body in pieces:
-        chunk_hash = hashlib.sha256(f"{heading}\n{body}".encode("utf-8")).hexdigest()[:16]
+        chunk_hash = sha256(f"{heading}\n{body}".encode("utf-8"))[:16]
         cur = con.execute(
             "INSERT INTO chunks(file_id, level, tier, source, path, heading, line, text, hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (file_id, level, tier, source, path, heading, line, body, chunk_hash),
@@ -435,7 +434,7 @@ def refresh(con: sqlite3.Connection, project: Path | None, home: Path, deadline:
                 data = (root / rel).read_bytes()
             except OSError:
                 continue
-            digest = hashlib.sha256(data).hexdigest()
+            digest = sha256(data)
             if old is not None and old[3] == digest:
                 con.execute("UPDATE files SET mtime_ns=?, size=? WHERE id=?", (info.st_mtime_ns, info.st_size, old[0]))
                 counts["unchanged"] += 1
@@ -454,6 +453,13 @@ def refresh(con: sqlite3.Connection, project: Path | None, home: Path, deadline:
         set_meta(con, "updated_at", now_iso())
     con.commit()
     return counts
+
+
+def sha256(data: bytes) -> str:
+    """Imported on first use: a query with nothing to re-index never pays for hashlib."""
+    import hashlib
+
+    return hashlib.sha256(data).hexdigest()
 
 
 def now_iso() -> str:
