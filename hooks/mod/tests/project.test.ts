@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import { appendLine } from '../lib/memory'
-import { compareVersions, computeScope, loadSnapshot, versionNotice } from '../lib/project'
+import { compareVersions, computeScope, findProjectRoot, loadSnapshot, versionNotice } from '../lib/project'
 import { runScript } from '../lib/scripts'
 import { memIo } from './memio'
 import { must } from './strict'
@@ -35,6 +35,34 @@ describe('scope', () => {
     const repo = await computeScope(io, '/dev/neuroflow/skills', false)
     expect(repo.reason).toBe("the plugin's own repository")
     expect(repo.isHeadless).toBe(true)
+  })
+
+  test('a git repository nested inside a project is not that project: the walk stops at the repository root', async () => {
+    const io = memIo({
+      '/work/proj/.neuroflow/project_config.md': CONFIG,
+      '/work/proj/vendor/toolbox/.git/HEAD': 'ref: refs/heads/main\n',
+      // A worktree's .git is a file: it stops the walk all the same.
+      '/work/proj/wt/.git': 'gitdir: /work/proj/.git/worktrees/wt\n',
+    }, { home: '/home/me' })
+    expect(await findProjectRoot(io, '/work/proj/vendor/toolbox/src', '/home/me')).toBe(null)
+    expect(await findProjectRoot(io, '/work/proj/wt/scripts', '/home/me')).toBe(null)
+    expect((await computeScope(io, '/work/proj/vendor/toolbox', true)).reason).toBe('no neuroflow project here')
+    // The project's own subfolders still find it, and the project's own repository root is checked first.
+    expect(await findProjectRoot(memIo({ '/work/proj/.neuroflow/project_config.md': CONFIG, '/work/proj/.git/HEAD': 'x' }), '/work/proj/scripts', '/home/me')).toBe('/work/proj')
+  })
+
+  test('the home folder with a stray .neuroflow/project_config.md is never a project, from it or from below it', async () => {
+    const io = memIo({ '/home/me/.neuroflow/project_config.md': CONFIG }, { home: '/home/me' })
+    expect(await findProjectRoot(io, '/home/me/Documents/notes', '/home/me')).toBe(null)
+    expect(await findProjectRoot(io, '/home/me', '/home/me')).toBe(null)
+    expect(await computeScope(io, '/home/me/Documents/notes', true)).toEqual({ isActive: false, reason: 'the home folder is not a project', root: null, isHeadless: false })
+    expect((await computeScope(io, '/home/me', true)).reason).toBe('the home folder is not a project')
+    // Nor any folder above the home folder.
+    const above = memIo({ '/home/.neuroflow/project_config.md': CONFIG }, { home: '/home/me' })
+    expect(await findProjectRoot(above, '/home/me/work', '/home/me')).toBe(null)
+    // A project below the home folder is found as before.
+    const below = memIo({ '/home/me/work/proj/.neuroflow/project_config.md': CONFIG, '/home/me/.neuroflow/project_config.md': CONFIG }, { home: '/home/me' })
+    expect((await computeScope(below, '/home/me/work/proj/data', true)).root).toBe('/home/me/work/proj')
   })
 
   test('Windows spellings of the home folder are the same folder', async () => {

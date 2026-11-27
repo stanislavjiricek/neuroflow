@@ -7,7 +7,7 @@ import { loadConsolidation } from './consolidate'
 import { asList, asMap, asNumber, asString, parseLegacyConfig, parseYamlSubset, splitFrontmatter } from './frontmatter'
 import type { Frontmatter } from './frontmatter'
 import type { NfIo } from './io'
-import { dirname, fold, isNetworkPath, join, toSlash } from './paths'
+import { dirname, fold, isInside, isNetworkPath, join, toSlash } from './paths'
 import { loadPending } from './workbench'
 
 /** The newest project_config schema this mod understands (neuroflow-core → C1). */
@@ -20,11 +20,18 @@ const homeDir = async (io: NfIo): Promise<string | null> => {
   return home ? toSlash(home) : null
 }
 
-/** Walks up from `cwd` to the nearest folder holding .neuroflow/project_config.md (neuroflow-core → walk-up rule). */
-export const findProjectRoot = async (io: NfIo, cwd: string): Promise<string | null> => {
+/**
+ * Walks up from `cwd` to the nearest folder holding .neuroflow/project_config.md (neuroflow-core → Finding the
+ * project): it stops at the git repository root (a folder with `.git`, a folder or a worktree's file) and never looks
+ * at or above the home folder, whose ~/.neuroflow/ is the user-level folder, not project memory.
+ */
+export const findProjectRoot = async (io: NfIo, cwd: string, home: string | null = null): Promise<string | null> => {
   let dir = toSlash(cwd)
   for (let depth = 0; depth < 64; depth += 1) {
+    // The home folder and every folder above it are never a project's (isInside: home lies in `dir`, or is it).
+    if (home !== null && isInside(home, dir)) return null
     if (await io.exists(join(dir, CONFIG))) return dir
+    if (await io.exists(join(dir, '.git'))) return null
     const parent = dirname(dir)
     if (parent === dir || parent === '.') return null
     dir = parent
@@ -36,11 +43,14 @@ export const findProjectRoot = async (io: NfIo, cwd: string): Promise<string | n
 export const computeScope = async (io: NfIo, cwd: string, isInteractive: boolean): Promise<NfScope> => {
   const isHeadless = !isInteractive
   if (isNetworkPath(cwd)) return { isActive: false, reason: 'network path', root: null, isHeadless }
-  const root = await findProjectRoot(io, cwd)
-  if (root === null) return { isActive: false, reason: 'no neuroflow project here', root: null, isHeadless }
   const home = await homeDir(io)
-  if (home !== null && fold(root) === fold(home)) {
-    return { isActive: false, reason: 'the home folder is not a project', root: null, isHeadless }
+  const atHome = { isActive: false, reason: 'the home folder is not a project', root: null, isHeadless }
+  if (home !== null && fold(cwd) === fold(home)) return atHome
+  const root = await findProjectRoot(io, cwd, home)
+  if (root === null) {
+    // Below the home folder with only ~/.neuroflow/project_config.md above: that stray file is no project.
+    if (home !== null && isInside(cwd, home) && (await io.exists(join(home, CONFIG)))) return atHome
+    return { isActive: false, reason: 'no neuroflow project here', root: null, isHeadless }
   }
   const manifest = await io.read(join(root, '.claude-plugin/plugin.json'))
   if (manifest !== null && /"name"\s*:\s*"neuroflow"/.test(manifest)) {
