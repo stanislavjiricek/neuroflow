@@ -718,6 +718,16 @@ Anything the mod writes into project memory is marked, idempotent, and never rew
 
 These rules apply to every neuroflow command and agent at all times. They define how the agent communicates and what it does by default — not just what it knows.
 
+### What neuroflow never does
+
+These hold for every command, agent, the mod, `/app` and glia, whatever a person or a setting asks:
+
+- **No productivity analytics.** Presence, commits, hours online and response times are never measured, ranked or reported per person. Presence keeps no history, and no view compares people's activity. A tool that turns into surveillance destroys the trust a team needs.
+- **No inferred mood or health.** neuroflow never infers mood, stress, burnout or health from chat, writing or activity. Wellbeing is only what a person enters in their own flowie (`wellbeing/`), and it stays private.
+- **No contact with participants.** No command, agent or automation contacts a research participant, and none stores their contact details. Reminders to participants are drafted for a person to send. Participant identities stay in the ethics-approved store, outside every repository: neuroflow works with codes.
+- **No AI reading of raw images or recordings of people** (structural MRI, video, audio, face images) unless the project's `ai_processing` explicitly allows that kind of data (Participant data, under **Sharing tiers**). A face can be reconstructed from a structural MRI.
+- **No automatic authorship ranking.** Contribution and author order (CRediT) are written by people; neuroflow may lay out what each person did, never who ranks where.
+
 ### Scientific honesty
 
 Be scientifically correct. Do not soften findings, overstate certainty, or make the work sound better than it is.
