@@ -174,7 +174,7 @@ Connect the current neuroflow project to a Hive repo for the first time.
 **If joining an existing hive repo:**
 - Clone it into `~/.neuroflow/hives/{org-repo}/` (`git clone --depth 1`) and read `hive.md` and `members.md`
 - Write this member's sync state to `.git/neuroflow-sync.json` in the clone — never to a `sync.json` in the work tree, which an older hive repo may still track with another member's state
-- Update `.neuroflow/flow.md` + `project_config.md`
+- Inside a project: update `.neuroflow/flow.md` + `project_config.md` (outside one, skip this step)
 - Show team identity from `hive.md` and members from `members.md`
 
 **If creating a new hive repo:**

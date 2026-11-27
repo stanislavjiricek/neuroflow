@@ -4,6 +4,8 @@ First-class meeting management for neuroflow — schedule, prepare, invite, and 
 
 Distinct from [`/notes`](notes.md), which captures unstructured live input. `/meeting` is for planned meetings with agenda, attendees, calendar integration, and action-item-to-task conversion.
 
+**Works without a project.** Flowie and hive meetings are not a project's, so `/meeting` runs from any folder. Outside a project the level defaults to your flowie (or your hive, when you joined exactly one); project-level meetings need a project folder and say so.
+
 ---
 
 ## Modes

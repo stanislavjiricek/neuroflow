@@ -52,7 +52,7 @@ Personal research OS for neuroflow. Links the current project to a private GitHu
 
 The `flowie` directory at `~/.neuroflow/flowie/` **is the git repo itself** — cloned from GitHub. GitHub is canonical. Pull before every read, push after every write.
 
-Read the `neuroflow:phase-flowie` skill first. For any `--wiki-*` mode, also read the `neuroflow:wiki-protocol` skill. Then follow the neuroflow-core lifecycle: read `project_config.md` (and open with the version notice when the project's `plugin_version` is missing or older than the running neuroflow's version in `${CLAUDE_PLUGIN_ROOT}/.claude-plugin/plugin.json` — **Command lifecycle**, step 3) and `flow.md` before starting.
+Read the `neuroflow:phase-flowie` skill first. For any `--wiki-*` mode, also read the `neuroflow:wiki-protocol` skill. Then follow the neuroflow-core lifecycle where there is a project (Step 0): read `project_config.md` (and open with the version notice when the project's `plugin_version` is missing or older than the running neuroflow's version in `${CLAUDE_PLUGIN_ROOT}/.claude-plugin/plugin.json` — **Command lifecycle**, step 3) and `flow.md` before starting.
 
 Flowie is fully optional. Nothing breaks if it is not set up.
 
@@ -89,15 +89,20 @@ Never use a staging/remote-sync subdirectory. The flowie directory is the repo.
 
 ---
 
-## Step 0 — Check for .neuroflow/
+## Step 0 — With or without a project
 
-If `.neuroflow/` does not exist, stop and tell the user to run `/neuroflow` first.
+The flowie is personal and lives at `~/.neuroflow/flowie/`, so `/flowie` works from any folder: never stop because no `.neuroflow/` is found (neuroflow-core → Command lifecycle, Finding the project). Without a project, every mode runs, including the first setup, except two that change a project:
+
+- `--link` connects this project to the flowie. Say that it needs a project folder, and offer (AskUserQuestion) to run `/neuroflow` here first, or to stop.
+- The phase sync (called by `/phase`) runs only inside a project.
+
+Without a project, skip every read and write of a project's `.neuroflow/` below — its config, `flow.md`, reasoning logs and the session line at the end — and say nothing about it unless the person asks.
 
 ---
 
-## Step 1 — Read project state
+## Step 1 — Read the state
 
-Read `.neuroflow/project_config.md` and `.neuroflow/flow.md`.
+If there is a project, read `.neuroflow/project_config.md` and `.neuroflow/flow.md`.
 
 Check whether `~/.neuroflow/flowie/` exists:
 
@@ -602,7 +607,7 @@ Do not write anything during `--credentials`. This is a read-only display mode.
 
 ## Mode: --link
 
-**Trigger:** user runs `/flowie --link` or selects "Link this project to your flowie profile".
+**Trigger:** user runs `/flowie --link` or selects "Link this project to your flowie profile". Needs a project (Step 0).
 
 Pull first (Git operations pattern).
 
@@ -686,7 +691,7 @@ Do not write anything during `--view`.
 
 Pull first (Git operations pattern).
 
-Read all files in `~/.neuroflow/flowie/`. Also read `.neuroflow/project_config.md` and any reasoning logs in `.neuroflow/reasoning/` to gather additional signal about how the user thinks.
+Read all files in `~/.neuroflow/flowie/`. If there is a project, also read `.neuroflow/project_config.md` and any reasoning logs in `.neuroflow/reasoning/` to gather additional signal about how the user thinks.
 
 Generate a short "who you are" paragraph — 4 to 6 sentences — describing the user's intellectual identity from the evidence available. (This length is intentional: short enough for the user to read and confirm in one pass, long enough to capture the two or three most distinctive traits without flattening nuance into a single generic line.)
 
@@ -978,7 +983,7 @@ If any step fails (file not found, JSON parse error), fail silently and log the 
 
 ## At end
 
-Append to `.neuroflow/sessions/YYYY-MM-DD.md` (canonical format — neuroflow-core → Command lifecycle):
+If there is a project, append to `.neuroflow/sessions/YYYY-MM-DD.md` (canonical format — neuroflow-core → Command lifecycle):
 
 ```
 ## HH:MM — [flowie] {mode}: {brief summary of what happened}

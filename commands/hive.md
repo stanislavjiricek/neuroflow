@@ -19,13 +19,13 @@ lifecycle: light
 
 # /hive
 
-Read the `neuroflow:phase-hive` skill first. Then follow the neuroflow-core lifecycle — open with its version notice when the project's `plugin_version` is missing or older than the running neuroflow's version in `${CLAUDE_PLUGIN_ROOT}/.claude-plugin/plugin.json` (**Command lifecycle**, step 3).
+Read the `neuroflow:phase-hive` skill first. Then follow the neuroflow-core lifecycle where there is a project (Step 0) — open with its version notice when the project's `plugin_version` is missing or older than the running neuroflow's version in `${CLAUDE_PLUGIN_ROOT}/.claude-plugin/plugin.json` (**Command lifecycle**, step 3).
 
 ---
 
-## Step 0 — Check for .neuroflow/
+## Step 0 — With or without a project
 
-If `.neuroflow/` does not exist, stop and tell the user to run `/neuroflow` first.
+A hive is the team's and lives at `~/.neuroflow/hives/{org-repo}/`, so `/hive` works from any folder: never stop because no `.neuroflow/` is found (neuroflow-core → Command lifecycle, Finding the project). Every mode runs without a project. Only the steps that read or write this project's `.neuroflow/` are skipped: the project's config and `flow.md` after `--init`, the errata check against this project's data after `--sync`, and the session line. `--recommend` then recommends from the hive alone and says that it had no project phase to go on.
 
 ---
 
@@ -62,7 +62,7 @@ Follow the instructions for the selected mode exactly as defined in `neuroflow:p
 
 ## Step 3 — Session log
 
-Append a brief entry to `.neuroflow/sessions/YYYY-MM-DD.md` (canonical format — neuroflow-core → Command lifecycle):
+If there is a project, append a brief entry to `.neuroflow/sessions/YYYY-MM-DD.md` (canonical format — neuroflow-core → Command lifecycle):
 
 ```
 ## HH:MM — [hive] --{mode}: {one-line summary of what was done}

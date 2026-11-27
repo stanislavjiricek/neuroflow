@@ -10,6 +10,8 @@ title: /flowie
 
 Flowie is entirely optional. Nothing in neuroflow breaks if you do not use it.
 
+**Works without a project.** The flowie is yours, not a project's, so `/flowie` runs from any folder, its first setup included. Only `--link` (it connects a project) and the phase sync that `/phase` triggers need a project folder; `--link` says so and offers `/neuroflow` there.
+
 ---
 
 ## What Flowie stores

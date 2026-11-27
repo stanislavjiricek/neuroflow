@@ -37,7 +37,38 @@ class BaselineTests(RepoCase):
         self.assertEqual(self.run_checks(), [])
 
     def test_ids_are_stable_and_unique(self):
-        self.assertEqual(rc.CHECK_IDS, tuple(f"V{i}" for i in range(1, 16)))
+        self.assertEqual(rc.CHECK_IDS, tuple(f"V{i}" for i in range(1, 17)))
+
+
+def utility_command(writes: list[str], body: str, phase: str = "utility") -> str:
+    listed = "".join(f"  - {path}\n" for path in writes)
+    return (f"---\nname: beta\ndescription: Beta\nphase: {phase}\nreads:\n  - .neuroflow/project_config.md\n"
+            f"writes:\n{listed}lifecycle: light\n---\n\n# /beta\n\n{body}\n")
+
+
+class ProjectOptionalTests(RepoCase):
+    STOP = "## Step 0\n\nIf `.neuroflow/` does not exist, stop and tell the user to run `/neuroflow` first."
+
+    def test_a_personal_level_command_must_not_stop_without_a_project(self):
+        write(self.root, {"commands/beta.md": utility_command(["~/.neuroflow/flowie/tasks/", ".neuroflow/sessions/YYYY-MM-DD.md"], self.STOP)})
+        found = self.run_checks("V16")
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0].severity, rc.FAIL)
+        self.assertIn("commands/beta.md:", found[0].message)
+        self.assertIn("~/.neuroflow/flowie/tasks/", found[0].message)
+
+    def test_a_project_only_command_may_stop(self):
+        write(self.root, {"commands/beta.md": utility_command([".neuroflow/wiki/", "~/.neuroflow/user.yaml"], self.STOP)})
+        self.assertEqual(self.run_checks("V16"), [])
+
+    def test_a_phase_command_is_not_checked(self):
+        write(self.root, {"commands/beta.md": utility_command(["~/.neuroflow/flowie/notes/"], self.STOP, phase="alpha")})
+        self.assertEqual(self.run_checks("V16"), [])
+
+    def test_a_conditional_stop_passes(self):
+        body = "## Step 0\n\nIf `.neuroflow/` does not exist and the level is `project`, stop and offer `/neuroflow`."
+        write(self.root, {"commands/beta.md": utility_command(["~/.neuroflow/hives/{org-repo}/"], body)})
+        self.assertEqual(self.run_checks("V16"), [])
 
     def test_validate_pr_exit_codes(self):
         out = io.StringIO()

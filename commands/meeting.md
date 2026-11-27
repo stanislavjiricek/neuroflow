@@ -35,13 +35,19 @@ next:
 
 First-class meeting management for neuroflow. Distinct from `/notes` (which captures unstructured live input) — `/meeting` is for planned meetings with agenda, attendees, calendar integration, and action-item-to-task conversion.
 
-Read the `neuroflow:phase-meeting` skill first. Then follow the neuroflow-core lifecycle — open with its version notice when the project's `plugin_version` is missing or older than the running neuroflow's version in `${CLAUDE_PLUGIN_ROOT}/.claude-plugin/plugin.json` (**Command lifecycle**, step 3). Action items are converted to tasks following the canonical board spec in `/tasks` (`commands/tasks.md`) — `/tasks` owns the 3-tier task model.
+Read the `neuroflow:phase-meeting` skill first. Then follow the neuroflow-core lifecycle where there is a project (Step 0) — open with its version notice when the project's `plugin_version` is missing or older than the running neuroflow's version in `${CLAUDE_PLUGIN_ROOT}/.claude-plugin/plugin.json` (**Command lifecycle**, step 3). Action items are converted to tasks following the canonical board spec in `/tasks` (`commands/tasks.md`) — `/tasks` owns the 3-tier task model.
 
 ---
 
-## Step 0 — Check for .neuroflow/
+## Step 0 — With or without a project
 
-If `.neuroflow/` does not exist, stop and tell the user to run `/neuroflow` first.
+Meetings live at three levels, and two of them are not a project's: a flowie meeting (`~/.neuroflow/flowie/meetings/`) and a hive meeting (`~/.neuroflow/hives/{org-repo}/meetings/`). So `/meeting` works from any folder: never stop because no `.neuroflow/` is found (neuroflow-core → Command lifecycle, Finding the project).
+
+Without a project:
+
+- **Level:** the default is the flowie if it exists, else the hive when exactly one is joined. With neither, say that a meeting needs a level, and point to `/flowie` (personal), `/hive --init` (team) or `/neuroflow` (a project here).
+- **Project-level meetings:** `--level project`, and a meeting file under a project's `.neuroflow/`, need a project. Say so and offer `/neuroflow`.
+- **What is skipped:** the steps that read this project's `.neuroflow/` (its phase, tasks, timeline and reasoning in `--prepare`; its collaborators in attendee resolution), and the session line.
 
 ---
 
@@ -60,7 +66,7 @@ If no flag given: default to `--list` if any meeting files exist, otherwise `--n
 | `--close <slug>` | Finalize meeting and convert action items to tasks (`scripts/meeting_close.py`, dry run first) |
 | `--init` | Set up recurring meeting templates |
 
-Parse `--level project|flowie|hive` (default: `project`).
+Parse `--level project|flowie|hive` (default: `project` inside a project; outside one, Step 0).
 
 ---
 
@@ -72,7 +78,7 @@ Follow the instructions in `neuroflow:phase-meeting` for the selected mode.
 
 ## Step 3 — Session log
 
-Append to `.neuroflow/sessions/YYYY-MM-DD.md` (canonical format — neuroflow-core → Command lifecycle):
+If there is a project, append to `.neuroflow/sessions/YYYY-MM-DD.md` (canonical format — neuroflow-core → Command lifecycle):
 
 ```
 ## HH:MM — [meeting] --{mode}: {one-line summary}

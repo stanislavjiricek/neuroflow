@@ -24,7 +24,7 @@ neuroflow/
 ├── .githooks/pre-push     ← local version-bump check (install_hooks.py)
 ├── scripts/
 │   └── automation/                  ← maintainer and CI scripts (stdlib)
-│       ├── repo_checks.py           ← the one implementation of every repo check (V1–V15)
+│       ├── repo_checks.py           ← the one implementation of every repo check (V1–V16)
 │       ├── validate_pr.py           ← runs repo_checks — CI on every PR, and locally
 │       ├── sentinel_check.py        ← daily report on the same checks
 │       ├── bump_version.py          ← bumps or syncs the four version sites

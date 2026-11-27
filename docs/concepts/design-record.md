@@ -49,7 +49,7 @@ warning, kept as a rule of the mod's charter.
 | M207 | Anti-pattern: hidden judgment and unbounded background spend | X | Charter rule | Autoresearch part done: an iteration/time/cost cap plus stop conditions replaces the uncapped loop (same text as M220). |
 | M208 | Anti-pattern: the mod in the acquisition data path | X | Charter rule | Charter: the mod may observe acquisition, never carry samples. |
 | M209 | Anti-pattern: surveillance creep | X | Charter rule | Rule text in phase-hive (privacy rule and governance rows: no inferred or broadcast presence, activity, hours, progress or mood; sync.json is now local-only and gitignored by the hive repo) and in phase-flowie and… |
-| M210 | Anti-pattern: a third implementation of every check | X | Built differently | scripts/automation/repo_checks.py now holds every repo check once, under stable ids V1-V15. |
+| M210 | Anti-pattern: a third implementation of every check | X | Built differently | scripts/automation/repo_checks.py now holds every repo check once, under stable ids V1-V16. |
 | M211 | Anti-pattern: rewriting skill text at runtime | X | Charter rule | Charter: skill.prompt only adds delimited preambles. |
 | M212 | Anti-pattern: letting the mod become the source of truth | X | Charter rule | Charter: skills stay normative; mod writes marked and idempotent. |
 | M213 | Anti-pattern: ungated, unscoped activation | X | Charter rule | Charter: project-only activation, version floor, observe default. |

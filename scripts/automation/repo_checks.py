@@ -34,6 +34,8 @@ Ids are stable: never renumber or reuse one - retire it instead.
   V13  plugin-repo memory (warn): the repo's own .neuroflow/ holds only reasoning/ and sessions/
   V14  sensitive info: PEM private keys (fail); emails and hardcoded secrets (warn, human review)
   V15  path hygiene (warn): stale flowie/hive paths and legacy field names
+  V16  project-optional commands: a utility command that writes a personal or team level (a path
+       under ~/.neuroflow/ other than user.yaml) never stops just because .neuroflow/ is missing
 """
 
 from __future__ import annotations
@@ -975,6 +977,40 @@ def v15_path_hygiene(ctx: Context) -> list[Finding]:
 
 
 # ---------------------------------------------------------------------------
+# V16: commands that work without a project
+# ---------------------------------------------------------------------------
+
+# The unconditional stop: "If `.neuroflow/` does not exist, stop ..." with no condition between the two.
+_STOPS_WITHOUT_PROJECT_RE = re.compile(r"If `\.neuroflow/` does not exist, stop\b")
+
+
+def _home_level_writes(frontmatter: dict) -> list[str]:
+    """The command's writes under ~/.neuroflow/ (the flowie, hives, boards...), user.yaml aside."""
+    writes = frontmatter.get("writes") or []
+    if isinstance(writes, str):
+        writes = [writes]
+    paths = [str(w).strip() for w in writes]
+    return [p for p in paths if p.startswith("~/.neuroflow/") and not p.startswith("~/.neuroflow/user.yaml")]
+
+
+def v16_project_optional(ctx: Context) -> list[Finding]:
+    out = []
+    for path in sorted((ctx.root / "commands").glob("*.md")):
+        fm = read_frontmatter(path) or {}
+        if fm.get("phase") != "utility":
+            continue
+        levels = _home_level_writes(fm)
+        if not levels:
+            continue
+        for lineno, line in enumerate(_read(path).splitlines(), 1):
+            if _STOPS_WITHOUT_PROJECT_RE.search(line):
+                out.append(Finding("V16", f"commands/{path.name}:{lineno} stops when `.neuroflow/` is missing, but the "
+                                          f"command works at a personal or team level (`{levels[0]}`) - go on without a "
+                                          f"project and gate only the steps that need one"))
+    return out
+
+
+# ---------------------------------------------------------------------------
 # Registry
 # ---------------------------------------------------------------------------
 
@@ -994,6 +1030,7 @@ CHECKS: tuple[Check, ...] = (
     Check("V13", "Plugin-repo memory", v13_repo_memory),
     Check("V14", "Sensitive info", v14_sensitive),
     Check("V15", "Path hygiene", v15_path_hygiene),
+    Check("V16", "Project-optional commands", v16_project_optional),
 )
 CHECK_IDS = tuple(c.id for c in CHECKS)
 

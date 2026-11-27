@@ -95,6 +95,7 @@ Change `--discussion-number 167` in the workflow's `run:` step.
 | V13 | The repo's own `.neuroflow/` holds only `reasoning/` and `sessions/` (warning) |
 | V14 | No private keys; emails and hardcoded secrets flagged for review |
 | V15 | No stale flowie/hive paths or legacy field names (warning) |
+| V16 | A utility command that works at a personal or team level (it writes under `~/.neuroflow/`, `user.yaml` aside) never stops because the folder has no `.neuroflow/` |
 
 ### Auto-fixable issues (will create a PR)
 
@@ -162,7 +163,7 @@ schedule:
 
 **`validate` job:**
 
-1. `python scripts/automation/validate_pr.py --base origin/<base branch>` — all checks V1–V15 from `repo_checks.py`. Findings marked `fail` fail the job; `warn` findings are printed for review. Exit codes: `0` no failures, `1` failures, `2` usage or internal error.
+1. `python scripts/automation/validate_pr.py --base origin/<base branch>` — all checks V1–V16 from `repo_checks.py`. Findings marked `fail` fail the job; `warn` findings are printed for review. Exit codes: `0` no failures, `1` failures, `2` usage or internal error.
 2. `python -m unittest discover -s tests -p "test_*.py" -v` — unit tests for the repo checks, `bump_version.py`, the pre-push hook, a smoke test that feeds simulated tool events into the `hooks/hooks.json` commands, and the skills' portable scripts. Runs even when step 1 failed.
 3. `mkdocs build --strict` — the docs site builds without broken links.
 
