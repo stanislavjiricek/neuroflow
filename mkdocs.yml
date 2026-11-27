@@ -151,6 +151,7 @@ nav:
       - "ethics": commands/ethics.md
       - "pipeline": commands/pipeline.md
       - "autoresearch": commands/autoresearch.md
+      - "glia": commands/glia.md
       - "sentinel": commands/sentinel.md
       - "fails": commands/fails.md
       - "git": commands/git.md
@@ -160,6 +161,7 @@ nav:
       - "idk": commands/idk.md
   - The harness:
       - The neuroflow mod: concepts/mods.md
+      - Background runs (glia): concepts/glia.md
       - Hooks: concepts/hooks.md
       - Design record: concepts/design-record.md
   - Agents:
@@ -206,6 +208,7 @@ nav:
           - "phase-fails": skills/phase-fails/SKILL.md
           - "phase-output": skills/phase-output/SKILL.md
           - "phase-pipeline": skills/phase-pipeline/SKILL.md
+          - "phase-glia": skills/phase-glia/SKILL.md
           - "phase-flowie": skills/phase-flowie/SKILL.md
           - "phase-hive": skills/phase-hive/SKILL.md
           - "phase-meeting": skills/phase-meeting/SKILL.md
