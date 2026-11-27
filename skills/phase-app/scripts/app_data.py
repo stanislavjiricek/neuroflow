@@ -5,9 +5,10 @@ news from news.py, search from recall.py, glia from glia.py, meetings through me
 nf_check.py's frontmatter reader. This module adds only what the app needs on top: levels per context, change
 signatures, the warm cache (memory and ~/.neuroflow/app/cache/) and JSON that never carries markup a browser runs.
 
-Levels: `project` (<project>/.neuroflow), `flowie` (~/.neuroflow/flowie), `hive:{folder}` (~/.neuroflow/hives/{folder}).
-A context is the folder the app was opened in (neuroflow-core → Finding the project), and whether it is a shared screen:
-a shared screen never reads the flowie, sessions or settings.
+Levels: `project` (<project>/.neuroflow), `flowie` (~/.neuroflow/flowie), `hive:{folder}` (~/.neuroflow/hives/{folder}),
+and, read-only, `repo:{host/owner/repo}` for each other repository on the project's card (its local copy, else the
+board cache projects.py keeps in ~/.neuroflow/boards/). A context is the folder the app was opened in (neuroflow-core →
+Finding the project), and whether it is a shared screen: a shared screen never reads the flowie, sessions or settings.
 
 Standard library only; Python 3.10+.
 """
@@ -54,6 +55,7 @@ CATEGORIES = {
     # Read by the home view only, never turned into events:
     "registry": ("projects/projects.json",),  # a flowie's or hive's project cards
     "local": ("local-projects.json",),  # ~/.neuroflow: this machine's project folders
+    "inbox": ("app/inbox.jsonl",),  # the flowie's inbox lines (GET /api/inbox)
 }
 EVENT_CATEGORIES = ("board", "meeting", "wiki", "chat", "settings", "project", "glia")
 PROJECT_ONLY = ("project", "glia")
@@ -69,7 +71,14 @@ ORG_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 FILE_RE = re.compile(r"^[A-Za-z0-9][\w.-]{0,150}\.md$")
 LINK_RE = re.compile(r"\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]")
 SESSION_RE = re.compile(r"^##\s+(\d{1,2}:\d{2})\s+[—-]\s+\[([^\]]+)\]\s+(.*)$")
+SESSION_PHASE_RE = re.compile(r"^##\s+\d{1,2}:\d{2}\s+[—-]\s+\[([a-z][a-z-]*)\]", re.M)
+SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,80}$")
 MAX_SETTINGS = 64 * 1024
+REPO_PREFIX = "repo:"
+INBOX_KINDS = ("assignment", "mention", "job", "conflict")
+INBOX_CLOSED = ("done", "dismissed", "archived")
+HISTORY_LIMIT = 20
+TASK_SCALARS = ("phase", "meeting_item", "meeting_note", "created", "updated")
 
 
 class DataError(Exception):
@@ -158,6 +167,13 @@ def context_id(root: Path | None, screen: bool) -> str:
     return base + ("-s" if screen else "")
 
 
+def same_folder(a: Path, b: Path) -> bool:
+    try:
+        return a.resolve() == b.resolve()
+    except OSError:
+        return False
+
+
 def find_project(start: Path, home: Path) -> Path | None:
     """neuroflow-core → Finding the project, through scaffold.py's walk-up."""
     try:
@@ -168,8 +184,10 @@ def find_project(start: Path, home: Path) -> Path | None:
 
 class AppData:
     def __init__(self, home: Path, plugin: Path = PLUGIN, cache_dir: Path | None = None, sig_ttl: float = 1.0,
-                 clock=time.time, today=None) -> None:
+                 clock=time.time, today=None, git=None) -> None:
         self.home = home
+        self._git = git  # (repo, *args) -> CompletedProcess; app_sync.default_git when None
+        self.repo_errors: dict[str, str] = {}  # a card repository's last failed cache refresh (App.refresh_boards)
         self.plugin = plugin
         self.cache_dir = cache_dir if cache_dir is not None else home / ".neuroflow" / "app" / "cache"
         self.sig_ttl = sig_ttl
@@ -281,10 +299,39 @@ class AppData:
             raise DataError(400, "name the level: project, flowie or hive:{key}")
         if key == "flowie" and ctx.screen:
             raise DataError(403, "the flowie is private: not on a shared screen")
-        lv = self.levels(ctx).get(key)
+        lv = self.repo_levels(ctx).get(key) if key.startswith(REPO_PREFIX) else self.levels(ctx).get(key)
         if lv is None:
-            raise DataError(404, f"no level {key!r} here")
+            raise DataError(404, f"no level {key[:100]!r} here")
         return lv
+
+    def repo_levels(self, ctx: Context) -> dict[str, Level]:
+        """The card's other repositories as read-only board levels `repo:{host/owner/repo}`: their local copy when
+        local-projects.json knows one, else the board cache projects.py fills (projects.py remote_repos). Never the
+        sync engine's: the app does not sync them. On a shared screen only a team card's (a hive's) repositories."""
+        if ctx.root is None:
+            return {}
+        root = ctx.root
+
+        def compute() -> dict[str, Level]:
+            pj = script("projects")
+            _, where, card = self.card_of(root)
+            if card is None or (ctx.screen and getattr(where, "kind", "") != "hive"):
+                return {}
+            out: dict[str, Level] = {}
+            for key, _url, local in pj.remote_repos(self.home, card, root):
+                if local is not None and same_folder(local, root):
+                    continue  # this project itself, known by the remote in its local-projects.json entry
+                if local is not None and (local / ".neuroflow").is_dir():
+                    folder = local
+                else:
+                    try:
+                        folder = pj.cache_dir(self.home, key)
+                    except pj.UsageError:
+                        continue
+                name = "/".join(key.split("/")[1:])
+                out[REPO_PREFIX + key] = Level(REPO_PREFIX + key, "repo", folder / ".neuroflow", folder, name, name)
+            return out
+        return self.ttl(f"repos|{ctx.id}|{ctx.screen}", 5.0, compute)
 
     # ── signatures and the cache ──
 
@@ -437,6 +484,24 @@ class AppData:
                 "queued": status.get("queued"), "failed_since_seen": (status.get("since_seen") or {}).get("failed"),
                 "written_at": status.get("written_at")}
 
+    def visited_phases(self, root: Path, card: dict | None) -> list[str]:
+        """The phases worked on, in pipeline order — the ring's `●`: a `.neuroflow/{phase}/` folder (as /phase
+        reads it), the card's `visited_phases` (names or `{phase, entered}` entries, written by /phase), and a phase
+        a session line names (`## HH:MM — [phase] …`)."""
+        phases = self.phases()
+        seen: set[str] = set()
+        listed = card.get("visited_phases") if isinstance(card, dict) else None
+        for item in listed if isinstance(listed, list) else []:
+            name = item.get("phase") if isinstance(item, dict) else item
+            if isinstance(name, str):
+                seen.add(name.strip())
+        nf = root / ".neuroflow"
+        seen.update(p for p in phases if (nf / p).is_dir())
+        sessions = nf / "sessions"
+        for path in sessions.glob("*.md") if sessions.is_dir() else []:
+            seen.update(SESSION_PHASE_RE.findall(read_text(path) or ""))
+        return [p for p in phases if p in seen]
+
     def home_view(self, ctx: Context) -> bytes:
         plan = self.home_projects(ctx)
         return self.cached(plan["name"], plan["deps"], plan["compute"])
@@ -482,6 +547,7 @@ class AppData:
                     "card_level": where,
                     "status": (card or {}).get("status"),
                     "phase": config.get("active_phase") or (card or {}).get("current_phase"),
+                    "visited": self.visited_phases(root, card),
                     "next_deadline": due[0] if due else None,
                     "open_tasks": sum(1 for t in tasks if t.get("open")),
                     "glia": self.glia_brief(root),
@@ -499,8 +565,7 @@ class AppData:
         config = self.project_config(root)
         _, _, card = self.card_of(root)
         current = config.get("active_phase")
-        visited = set(card.get("visited_phases") or []) if isinstance(card, dict) and isinstance(card.get("visited_phases"), list) else set()
-        visited |= {p for p in self.phases() if (nf / p).is_dir()}
+        visited = set(self.visited_phases(root, card))
         recommended = config.get("recommended_phases") if isinstance(config.get("recommended_phases"), list) else []
         phases = []
         for pid in self.phases():
@@ -547,7 +612,8 @@ class AppData:
         sessions = [] if ctx.screen else self.sessions(root, 10)
         return {"name": str(config.get("project_name") or root.name), "phase": current, "phases": phases,
                 "integrity": integrity, "deadlines": deadlines, "needs_attention": attention,
-                "decisions": decisions, "sessions": sessions}
+                "decisions": decisions, "sessions": sessions,
+                "repos": [{"key": key[len(REPO_PREFIX):], "name": lv.name} for key, lv in self.repo_levels(ctx).items()]}
 
     def decisions(self, root: Path, phase: str | None, limit: int) -> list[dict]:
         folder = root / ".neuroflow" / "reasoning"
@@ -587,7 +653,9 @@ class AppData:
         handle = self.handle()
 
         def compute() -> dict:
-            result = script("tasks").board(lv.kind, lv.root, self.home)
+            kind = "project" if lv.kind == "repo" else lv.kind
+            result = script("tasks").board(kind, lv.root, self.home)
+            self.task_fields(lv, result["cards"])
             config = read_json(lv.root / "tasks" / "config.json", {}) or {}
             labels = {str(c.get("id", "")).lower(): c for c in config.get("columns", []) if isinstance(c, dict)}
             result["columns"] = [{"id": cid, "label": (labels.get(cid) or {}).get("label") or cid,
@@ -597,12 +665,140 @@ class AppData:
             for card in result["cards"]:
                 card["own"] = bool(handle) and card.get("owner") == handle
             result["level"] = lv.key
+            if lv.kind == "repo":
+                result.update(self.repo_source(lv))
             return result
 
         deps = [(lv, "board")]
         if lv.kind == "flowie":
             deps += [(h, "board") for h in self.hive_levels()]
-        return self.cached(f"board|{lv.root}|{handle}", deps, compute)
+        name = f"board|{lv.root}|{handle}"
+        if lv.kind == "repo":  # the fetch stamp and the last refresh error are part of the answer
+            name += f"|{read_text(lv.repo / '.neuroflow-fetched') or ''}|{self.repo_errors.get(lv.key, '')}"
+        return self.cached(name, deps, compute)
+
+    def repo_source(self, lv: Level) -> dict:
+        """Where a `repo:` board was read: a local copy, or the cache with the time it was fetched (or why not)."""
+        if not (lv.repo / script("projects").BOARD_MARK).is_file():
+            return {"read_only": True, "source": "local copy", "fetched": None}
+        stamp = (read_text(lv.repo / ".neuroflow-fetched") or "").strip() or None
+        out = {"read_only": True, "source": "cache", "fetched": stamp}
+        error = self.repo_errors.get(lv.key)
+        if error:
+            out["error"] = error
+        elif stamp is None:
+            out["error"] = "not fetched yet: the app fetches it while a window is open"
+        return out
+
+    def task_fields(self, lv: Level, cards: list[dict]) -> None:
+        """Adds the task frontmatter the board and the drawer show (commands/tasks.md → task files): `tags`,
+        `blocked_by`, `phase`, `meeting_item`, `meeting_note`, `created`, `updated`, read with projects.py's
+        frontmatter reader. A pointer card shows its hive task's fields, plus `team_state` (the hive column)."""
+        pj, tk = script("projects"), script("tasks")
+        hives: dict[str, Path | None] = {}
+        for card in cards:
+            path = lv.root / "tasks" / card["folder"] / f"{card['slug']}.md"
+            pointer = card.get("pointer")
+            if isinstance(pointer, dict):
+                card["team_state"] = pointer.get("column")
+                hive = pointer.get("hive")
+                if pointer.get("state") in ("ok", "closed") and isinstance(hive, str) and pointer.get("column"):
+                    if hive not in hives:
+                        hives[hive] = tk.hive_for(self.home, hive)
+                    if hives[hive] is not None:
+                        path = hives[hive] / "tasks" / str(pointer["column"]) / f"{pointer['hive_slug']}.md"
+            fm = pj.frontmatter(read_text(path) or "")
+            card["tags"] = pj.as_list(fm.get("tags"))
+            card["blocked_by"] = pj.as_list(fm.get("blocked_by"))
+            for key in TASK_SCALARS:
+                value = fm.get(key)
+                if isinstance(value, str) and value.strip():
+                    card[key] = value.strip()
+            if card.get("meeting_item") not in (None, "update", "tension"):
+                del card["meeting_item"]
+
+    def task(self, ctx: Context, key: str | None, slug: str | None) -> dict:
+        """One task for the drawer: its card (as on the board), its notes and its git history."""
+        if not isinstance(slug, str) or not SLUG_RE.match(slug):
+            raise DataError(400, "slug must be a task slug (a-z, 0-9, -)")
+        lv = self.level(ctx, key)
+        board = json.loads(self.board(ctx, lv.key))
+        card = next((c for c in board["cards"] if c.get("slug") == slug), None)
+        if card is None:
+            raise DataError(404, f"no task {slug} on the {lv.key} board")
+        path = lv.root / "tasks" / card["folder"] / f"{slug}.md"  # the folder came from the board: no path parameter
+        notes = script("projects").task_notes(read_text(path) or "")
+        return {"level": lv.key, "card": card, "notes": notes, "history": self.task_history(lv, slug)}
+
+    def task_history(self, lv: Level, slug: str) -> list[dict]:
+        """The commits that touched the task file in any column, newest first (`git log`; empty without git)."""
+        try:
+            rel = lv.root.relative_to(lv.repo).as_posix()
+        except ValueError:
+            return []
+        prefix = "" if rel in ("", ".") else rel + "/"
+
+        def compute() -> list[dict]:
+            if not (lv.repo / ".git").exists():
+                return []
+            git = self._git
+            if git is None:
+                import app_sync  # noqa: PLC0415 - the one git runner (no window, no prompt)
+                git = app_sync.default_git
+            proc = git(lv.repo, "log", f"-n{HISTORY_LIMIT}", "--format=%H%x1f%cI%x1f%an%x1f%s",
+                       "--", f":(glob){prefix}tasks/*/{slug}.md", timeout=10)
+            if proc.returncode != 0:
+                return []
+            out = []
+            for line in proc.stdout.splitlines():
+                parts = line.split("\x1f")
+                if len(parts) == 4:
+                    out.append({"sha": parts[0], "at": parts[1], "author": parts[2], "subject": parts[3]})
+            return out
+        return self.ttl(f"history|{lv.repo}|{prefix}|{slug}", 2.0, compute)
+
+    def inbox(self, ctx: Context) -> bytes:
+        """The flowie's app/inbox.jsonl, one item per id (its last line wins; a line with `status: done`,
+        `dismissed` or `archived` closes it), newest first. The views add what they derive themselves —
+        assignments from the boards, conflicts from /api/sync, finished jobs from the events — and keep done and
+        snoozed in flowie/app/settings.json."""
+        if ctx.screen:
+            raise DataError(403, "the inbox is private: not on a shared screen")
+        flowie = self.flowie_root()
+        if not flowie.is_dir():
+            return encode({"items": []})
+        lv = Level("flowie", "flowie", flowie, flowie, "flowie")
+
+        def compute() -> dict:
+            items: dict[str, dict | None] = {}
+            for line in (read_text(flowie / "app" / "inbox.jsonl") or "").splitlines():
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(row, dict):
+                    continue
+                rid = row.get("id") if isinstance(row.get("id"), str) and 0 < len(row["id"]) <= 120 else \
+                    "line-" + hashlib.sha1(line.encode("utf-8")).hexdigest()[:12]
+                if str(row.get("status") or "").lower() in INBOX_CLOSED:
+                    items[rid] = None
+                    continue
+                title = row.get("title") or row.get("text")
+                if not isinstance(title, str) or not title.strip():
+                    continue
+                item = {"id": rid, "kind": row.get("kind") if row.get("kind") in INBOX_KINDS else "mention",
+                        "title": title.strip()[:300], "at": str(row.get("at") or "")[:40]}
+                for name, limit in (("detail", 1000), ("level", 200), ("ref", 200), ("from", 80), ("due", 10)):
+                    if isinstance(row.get(name), str) and row[name].strip():
+                        item[name] = row[name].strip()[:limit]
+                if row.get("priority") is True:
+                    item["priority"] = True
+                items.pop(rid, None)  # a later line moves the item to its new place
+                items[rid] = item
+            ordered = [item for item in items.values() if item is not None]
+            ordered.sort(key=lambda item: item["at"], reverse=True)
+            return {"items": ordered}
+        return self.cached(f"inbox|{flowie}", [(lv, "inbox")], compute)
 
     def meetings(self, ctx: Context, key: str) -> bytes:
         lv = self.level(ctx, key)
@@ -748,8 +944,8 @@ class AppData:
         return {"query": q, "scope": scope, "hits": hits, "ms": round((time.perf_counter() - started) * 1000)}
 
     def glia(self, ctx: Context) -> dict:
-        if ctx.root is None:
-            raise DataError(404, "glia runs in a project: /app was opened outside one")
+        if ctx.root is None:  # Health asks on every machine: outside a project there is simply no glia to show
+            return {"set_up": False, "project": None, "attention": []}
         root = ctx.root
         if not (root / ".neuroflow" / "glia" / "rules.json").is_file():
             return {"set_up": False, "attention": ["glia is not set up in this project — /neuroflow:glia --add"]}
