@@ -18,7 +18,7 @@ import type { NfDashboardTab } from '../../../types'
 export type Meaning =
   | 'left' | 'down' | 'up' | 'right' | 'reread' | 'close' | 'yes' | 'no' | 'cancel'
   | 'dashboard' | 'prepare' | 'notes' | 'close meeting' | 'migrate' | 'review' | 'sync' | 'apply'
-  | 'go to phase' | 'boards' | 'verify' | 'pick'
+  | 'go to phase' | 'boards' | 'verify' | 'pick' | 'news'
 
 /**
  * Moving, wherever a view offers it: h/l the previous or next tab, column or target; j/k the next or previous row,
@@ -41,6 +41,8 @@ export const BAND = {
   sync: 's',
   /** the workbench changes waiting for /neuroflow:tasks --apply-web (it fills the prompt; the person sends it) */
   apply: 'a',
+  /** what's new after an update: runs /neuroflow:news */
+  news: 'i',
   keep: 'y',
   drop: 'n',
   /** hide today, not today, stop driving, stop the note capture */
@@ -81,6 +83,7 @@ export const VIEW_KEYS: Readonly<Record<View, Readonly<Record<string, Meaning>>>
     [BAND.review]: 'review',
     [BAND.sync]: 'sync',
     [BAND.apply]: 'apply',
+    [BAND.news]: 'news',
     [BAND.keep]: 'yes',
     [BAND.drop]: 'no',
     [BAND.dismiss]: 'cancel',

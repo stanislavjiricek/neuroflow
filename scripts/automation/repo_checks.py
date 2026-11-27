@@ -36,6 +36,9 @@ Ids are stable: never renumber or reuse one - retire it instead.
   V15  path hygiene (warn): stale flowie/hive paths and legacy field names
   V16  project-optional commands: a utility command that writes a personal or team level (a path
        under ~/.neuroflow/ other than user.yaml) never stops just because .neuroflow/ is missing
+  V17  In short: from 0.2.32 on, the docs/changelog.md entry for plugin.json's version opens with an
+       `**In short:** ...` line (an optional `**Try:** ...` line may follow) - /news and the what's-new
+       notice show it; parsed by skills/neuroflow-core/scripts/news.py
 """
 
 from __future__ import annotations
@@ -70,6 +73,19 @@ def _load_nf_check():
 
 
 nf = _load_nf_check()
+
+
+def _load_news():
+    """news.py is the one home of the changelog parser (/news, the what's-new notice, V17)."""
+    path = Path(__file__).resolve().parents[2] / "skills" / "neuroflow-core" / "scripts" / "news.py"
+    name = "neuroflow_news"
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
 
 
 @dataclass(frozen=True)
@@ -1011,6 +1027,30 @@ def v16_project_optional(ctx: Context) -> list[Finding]:
 
 
 # ---------------------------------------------------------------------------
+# V17: the newest changelog entry opens with In short
+# ---------------------------------------------------------------------------
+
+
+def v17_in_short(ctx: Context) -> list[Finding]:
+    found = site_versions(ctx.root, PLUGIN_JSON) or []
+    changelog = ctx.root / "docs" / "changelog.md"
+    if not found or not changelog.is_file():
+        return []
+    news = _load_news()
+    version = found[0]
+    if news.compare(version, news.IN_SHORT_FROM) < 0:
+        return []
+    entries = news.parse_changelog(_read(changelog))
+    # A missing entry is V12's finding.
+    entry = next((e for e in entries if news.compare(e["version"], version) == 0), None)
+    problem = news.in_short_problem(entry)
+    if problem is None:
+        return []
+    return [Finding("V17", f"docs/changelog.md `## {version}`: {problem} - open the entry with `**In short:** <one "
+                           f"sentence>` (a `**Try:** ...` line may follow); /news and the what's-new notice show it")]
+
+
+# ---------------------------------------------------------------------------
 # Registry
 # ---------------------------------------------------------------------------
 
@@ -1031,6 +1071,7 @@ CHECKS: tuple[Check, ...] = (
     Check("V14", "Sensitive info", v14_sensitive),
     Check("V15", "Path hygiene", v15_path_hygiene),
     Check("V16", "Project-optional commands", v16_project_optional),
+    Check("V17", "Changelog In short line", v17_in_short),
 )
 CHECK_IDS = tuple(c.id for c in CHECKS)
 

@@ -146,6 +146,7 @@ nav:
       - "setup": commands/setup.md
       - "phase": commands/phase.md
       - "migrate": commands/migrate.md
+      - "news": commands/news.md
       - "doctor": commands/doctor.md
       - "search": commands/search.md
       - "ethics": commands/ethics.md
