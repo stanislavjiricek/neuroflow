@@ -17,6 +17,7 @@ import type { On } from 'claude-code'
 import type { NfOptions } from '../lib/options'
 import { markedVerb, newPlan, nextTurn, verbPhase } from '../lib/verbs'
 import type { SpinnerPlan } from '../lib/verbs'
+import { TURN_ENDS } from '../lib/matchers'
 import { isQuiet } from './scope'
 
 const scopeAtom = atom({ plugin: 'neuroflow', key: 'scope' } as const, null)
@@ -24,7 +25,6 @@ const snapshotAtom = atom({ plugin: 'neuroflow', key: 'snapshot' } as const, nul
 const activeCommandAtom = atom({ plugin: 'neuroflow', key: 'activeCommand' } as const, null)
 const quietAtom = atom({ plugin: 'neuroflow', key: 'quietSince' } as const, null)
 
-const TURN_ENDS = /^(answer|aborted|error|refusal)$/
 
 export const registerSpinner = (on: On, opts: NfOptions): void => {
   if (opts.neuroVerbs === 'off') return

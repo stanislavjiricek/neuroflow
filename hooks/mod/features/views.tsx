@@ -26,7 +26,7 @@ import { completions } from '../lib/complete'
 import { setActivePhase } from '../lib/config'
 import { NO_SYNC, SYNC_QUEUE, asQueue, checkRemoteEntry, enqueue, syncState } from '../lib/flowiesync'
 import type { NfIo } from '../lib/io'
-import { BAND, CHORD, DASH, DASHBOARD_TABS, DIGITS, KEYS_LEARNED, LEARNED_AFTER, NAV, gridNeighbour, isPastTypeThrough, lineNeighbour, paneRows, tabNeighbour, unfocusedHint } from '../lib/keys'
+import { BAND, BOARD_KEYS, CHORD, DASH, DASHBOARD_TABS, DIGITS, KEYS_LEARNED, LEARNED_AFTER, NAV, gridNeighbour, isPastTypeThrough, lineNeighbour, paneRows, tabNeighbour, unfocusedHint } from '../lib/keys'
 import type { Direction } from '../lib/keys'
 import {
   BOARD_GAP,
@@ -53,14 +53,16 @@ import {
   tabStrip,
   widthClass,
 } from '../lib/layout'
+import { isNextMeeting } from '../lib/meetings'
 import { appendLine, isoDate, sessionLine, sessionLogPath } from '../lib/memory'
 import type { NfOptions } from '../lib/options'
 import { join, resolveFrom, toSlash } from '../lib/paths'
 import { PHASES, PHASE_GLYPH, isPhase, nextPhase, phaseLegend, phaseMap, phaseNodes, phaseStateMark, phaseSummary, pickerOrder, travelledTo } from '../lib/phases'
 import { KNOWN_SCHEMA, loadSnapshot, versionNotice } from '../lib/project'
 import { parseJson, runScript } from '../lib/scripts'
-import { MINE, levelArgs, levelCardLine, levelSummary, loadTaskView, moveCommand, moveTargets, openColumnsOf, openingLevel, topCards } from '../lib/tasks'
+import { MINE, TEAM, levelArgs, levelCardLine, levelSummary, loadTaskView, moveCommand, moveTargets, openColumnsOf, openingLevel, takeCommand, takenKeys, topCards } from '../lib/tasks'
 import { pendingBandItem, pendingText } from '../lib/workbench'
+import { TURN_ENDS } from '../lib/matchers'
 import { isQuiet } from './scope'
 import { NEWS_COMMAND, newsShows } from './status'
 
@@ -90,6 +92,8 @@ const DASHBOARD = 'nf-dashboard'
 const PROJECTS_SCRIPT = 'skills/neuroflow-core/scripts/projects.py'
 const PICKER = 'nf-phase'
 const BOARD = 'nf-board'
+/** The panes whose focus ring the mod follows (j, k, h and l go on from where it is). */
+const PANES_WITH_RING = /^(nf-dashboard|nf-board)$/
 /** $.store key: the ISO date on which the person hid the band (a preference, not research state). */
 const BAND_HIDDEN_ON = 'band.hiddenOn'
 /** The band's elements its ring starts on when it takes the keys: never one that writes or consents. */
@@ -173,13 +177,15 @@ export const bandItems = (snap: NfSnapshot, quiet: boolean, sync: NfFlowieSync |
     items.push({ level: 'warn', glyph: '?', text: 'the preregistration "frozen" marker was not set by a person' })
   }
   for (const problem of snap.problems) items.push({ level: 'warn', glyph: '!', text: problem })
-  // Meetings (M082): the next one within a day, and a past one left unclosed with open action items.
-  const upcoming = snap.meetings.find(meeting => !meeting.closed && meeting.startsIn >= -15 && meeting.startsIn <= 24 * 60)
+  // Meetings (M082): the next one within a day — the project's, the flowie's or a hive's — with what waits to be
+  // reported there (nothing said when nothing waits), and a past one left unclosed with open action items.
+  const upcoming = snap.meetings.find(isNextMeeting)
   if (upcoming !== undefined) {
+    const report = upcoming.toReport ?? 0
     items.push({
       level: upcoming.startsIn <= 120 ? 'warn' : 'info',
       glyph: '▸',
-      text: `meeting "${upcoming.title}" ${meetingWhen(upcoming.startsIn, upcoming.date, snap.loadedAt)}`,
+      text: `meeting "${upcoming.title}" ${meetingWhen(upcoming.startsIn, upcoming.date, snap.loadedAt)}${report > 0 ? ` · ${report} to report` : ''}`,
       actions: [
         { key: 'nf-meet-prepare', label: 'prepare', hotkey: BAND.prepare, command: 'neuroflow:meeting', args: `--prepare ${upcoming.slug}` },
         { key: 'nf-meet-notes', label: 'notes', hotkey: BAND.notes, command: 'neuroflow:meeting', args: `--notes ${upcoming.slug}` },
@@ -349,17 +355,23 @@ export const cardColumn = (board: NfBoard, slug: string): string | null =>
 
 /**
  * The board's foot: what is done and archived, the level, and a word for each mark its cards carry — `◆ Oddball EEG
- * (this project)` at flowie and hive level, `⚠ overdue` (commands/tasks.md → Rendering).
+ * (this project)` at flowie and hive level, `⬡ team` for a pointer to a hive task, `⚠ overdue` (commands/tasks.md →
+ * Rendering, Pointer tasks) — then the pointers it could not draw: a hive not cloned here, a hive task that is gone.
  */
-export const boardFoot = (level: Pick<NfTaskLevel, 'kind' | 'name' | 'mine' | 'project' | 'board'>): string => {
+export const boardFoot = (level: Pick<NfTaskLevel, 'kind' | 'name' | 'mine' | 'project' | 'board' | 'unreachable' | 'dangling'>): string => {
   const marked = (level.kind === 'flowie' || level.kind === 'hive') && level.mine > 0 && level.project !== null
-  const overdue = level.board.columns.some(column => column.cards.some(card => card.overdue))
+  const cards = level.board.columns.flatMap(column => column.cards)
+  const unreachable = level.unreachable ?? 0
+  const dangling = level.dangling ?? 0
   return [
     `done ${level.board.done}`,
     `archived ${level.board.archived}`,
     `level: ${level.name}`,
     ...(marked ? [`${MINE} ${level.project} (this project)`] : []),
-    ...(overdue ? ['⚠ overdue'] : []),
+    ...(cards.some(card => card.team !== undefined) ? [`${TEAM} team`] : []),
+    ...(cards.some(card => card.overdue) ? ['⚠ overdue'] : []),
+    ...(unreachable > 0 ? [`${unreachable} team task${unreachable === 1 ? '' : 's'} not reachable here`] : []),
+    ...(dangling > 0 ? [`${dangling} pointer${dangling === 1 ? ' leads' : 's lead'} nowhere — /neuroflow:tasks`] : []),
   ].join(' · ')
 }
 
@@ -530,12 +542,12 @@ export const dateRows = (snap: NfSnapshot, max = 12): DateRow[] =>
     gates: deadline.gates,
   }))
 
-/** One row of the tasks tab: its marks (◆ ⚠ ↻), the title, owner, due date and level. */
+/** One row of the tasks tab: its marks (◆ ⬡ ⚠ ↻), the title, owner, due date and level. */
 export type CardRow = { marks: string; title: string; owner: string; due: string; level: string; overdue: boolean }
 
 export const cardRows = (view: NfTaskView, max = 5): CardRow[] =>
   topCards(view, max).map(({ level, card }) => ({
-    marks: [card.isMine && level.kind !== 'project' && level.kind !== 'remote' ? MINE : '', card.overdue ? '⚠' : '', card.web ? '↻' : ''].filter(Boolean).join(' '),
+    marks: [card.isMine && level.kind !== 'project' && level.kind !== 'remote' ? MINE : '', card.team ? TEAM : '', card.overdue ? '⚠' : '', card.web ? '↻' : ''].filter(Boolean).join(' '),
     title: card.title,
     owner: card.owner ? `@${card.owner}` : '',
     due: card.due ? `due ${card.due.slice(5)}` : '',
@@ -552,6 +564,7 @@ export const cardLegend = (view: NfTaskView, max = 5): string[] => {
   )
   return [
     ...(names.length > 0 ? [`${MINE} this project (${names.join(', ')})`] : []),
+    ...(cards.some(({ card }) => card.team !== undefined) ? [`${TEAM} team task`] : []),
     ...(cards.some(({ card }) => card.overdue) ? ['⚠ overdue'] : []),
     ...(cards.some(({ card }) => card.web === true) ? ['↻ a workbench change waits'] : []),
   ]
@@ -931,10 +944,13 @@ export const moveQuestion = (level: Pick<NfTaskLevel, 'kind' | 'name'>, slug: st
 /**
  * Enter on a move target. At project and flowie level the move runs after the person's yes (runKey, with the safe
  * answer first: the board holds the keys while the person may type); at a hive's it only goes into the prompt: the
- * push to the team's repository is the person's to send (rule 16). A move not made leaves the card picked.
+ * push to the team's repository is the person's to send (rule 16). So does the move of a pointer card on the flowie
+ * board: `/tasks --level flowie --move` moves its hive task first (commands/tasks.md → Pointer tasks), and that move
+ * is pushed only after the person's yes. A move not made leaves the card picked.
  */
 const runMove = async ($: EngineInterface, level: NfTaskLevel, slug: string, target: string): Promise<void> => {
-  if (level.kind === 'hive') {
+  const isTeam = level.kind === 'flowie' && level.board.columns.some(column => column.cards.some(card => card.slug === slug && card.team !== undefined))
+  if (level.kind === 'hive' || isTeam) {
     await update($, boardPickAtom, () => null)
     const text = moveCommand(level, slug, target)
     const filled = await $.prompt.fill({ text }).then(
@@ -943,8 +959,8 @@ const runMove = async ($: EngineInterface, level: NfTaskLevel, slug: string, tar
     )
     $.ui.toast(
       filled
-        ? 'neuroflow: the move is in the prompt — Esc, then Enter sends it; /tasks shows what goes to the hive and pushes only after your yes'
-        : `neuroflow: a hive move is yours to send — type ${text}`,
+        ? `neuroflow: the move is in the prompt — Esc, then Enter sends it; ${isTeam ? 'it moves the team task, and ' : ''}/tasks shows what goes to the hive and pushes only after your yes`
+        : `neuroflow: a ${isTeam ? 'team task' : 'hive'} move is yours to send — type ${text}`,
     )
     return
   }
@@ -953,6 +969,20 @@ const runMove = async ($: EngineInterface, level: NfTaskLevel, slug: string, tar
   if (await runKey($, 'neuroflow:tasks', args, { question: moveQuestion(level, slug, title, target), yes: 'Move it', header: 'Tasks', pane: BOARD_PANE })) {
     await update($, boardPickAtom, () => null)
   }
+}
+
+/**
+ * `t` on a picked hive card: puts `/neuroflow:tasks --level flowie --take {slug} --hive {org-repo}` in the prompt for the
+ * person to send (commands/tasks.md → Pointer tasks), as a hive move does; the pick is put back.
+ */
+const takeCard = async ($: EngineInterface, level: NfTaskLevel, slug: string): Promise<void> => {
+  await update($, boardPickAtom, () => null)
+  const text = takeCommand(level.name, slug)
+  const filled = await $.prompt.fill({ text }).then(
+    result => result.isFilled,
+    () => false,
+  )
+  $.ui.toast(filled ? 'neuroflow: the take is in the prompt — Esc, then Enter sends it; the task goes on your flowie board as a pointer' : `neuroflow: type ${text}`)
 }
 
 const hideBandToday = async ($: EngineInterface): Promise<void> => {
@@ -1362,6 +1392,8 @@ export const registerViews = (on: On, opts: NfOptions): void => {
     const keysHere = e.surface !== 'terminal' || e.props.isFocused
     const canStep = first !== null
     const layout = boardLayout(width, board.columns.length)
+    // A picked hive card can go on the person's flowie board as a pointer, unless it is there already.
+    const canTake = picked !== null && level.kind === 'hive' && view.levels.some(item => item.kind === 'flowie') && !takenKeys(view).has(`${level.name.toLowerCase()}/${picked.slug}`)
     /** A card as the board draws it: ▸ when picked, this project's ◆, ⚠ overdue, ↻ a web change; cut with `…`. */
     const card = (item: NfCard, room: number): JSX.Element =>
       isRemote ? (
@@ -1448,6 +1480,7 @@ export const registerViews = (on: On, opts: NfOptions): void => {
             {moveTargets(board, cardColumn(board, picked.slug)).map(target => (
               <Button key={`nf-move-${target}`} label={target} plain onPress={runOn(() => runMove($, level, picked.slug, target))} />
             ))}
+            {canTake ? <Button key="nf-board-take" label="take" hotkey={BOARD_KEYS.take} plain onPress={run(() => takeCard($, level, picked.slug))} /> : null}
             <Button key="nf-board-cancel" label="cancel" hotkey={NAV.cancel} plain dimColor onPress={run(() => cancelPick($))} />
           </Box>
         ) : null}
@@ -1495,7 +1528,7 @@ export const registerViews = (on: On, opts: NfOptions): void => {
 
   // The boards and the tasks tab follow the files: once read this session, they are read again as each turn
   // ends (a /tasks --move the board ran has run by then). Only the local files are read, never pulled.
-  on('turn.complete', { reason: ['answer', 'aborted', 'error', 'refusal'] }, async ($, e, next) => {
+  on('turn.complete', { reason: TURN_ENDS }, async ($, e, next) => {
     const result = await next(e)
     if (e.agentId === undefined && (await read($, taskViewAtom)) !== null) await loadTasks($).catch(() => undefined)
     // The wellbeing remote check, if the one the session's start began did not finish (#253).
@@ -1518,7 +1551,7 @@ export const registerViews = (on: On, opts: NfOptions): void => {
   // recorded, onto a row or anywhere else (a tab key, the legend), and one onto an engine stop forgets it, so the
   // record never points at a row the ring has left. The panes and the nf- keys are the mod's own, whatever name the
   // engine gives the plugin's copy.
-  on('ui.focus', { requestId: [DASHBOARD, BOARD] }, async ($, e, next) => {
+  on('ui.focus', { requestId: PANES_WITH_RING }, async ($, e, next) => {
     const result = await next(e)
     if (result.deny !== undefined) return result
     const element = e.element

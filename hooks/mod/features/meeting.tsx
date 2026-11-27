@@ -1,0 +1,275 @@
+// The live meeting — the nf-meeting pane while `/neuroflow:meeting --live <slug>` runs (phase-meeting → --live).
+//  - the command's first run opens the pane beside the prompt without taking the keys, so the notes the person types
+//    keep going to the capture, and hands the command on to the prose, which runs the meeting; running it again while
+//    that meeting's capture runs gives the pane the keys, answered here, so the capture goes on
+//  - the pane shows the meeting's title, when --live started and how long it has run, then UPDATES (● reported,
+//    ▸ now, ○ not yet), TENSIONS (the one under discussion ▸), NEW TASKS (linked_tasks the meeting wrote) and
+//    DECISIONS, all read from the meeting file and read again whenever it changes (its mtime, every LIVE_POLL_MS)
+//  - next and resolved are Enter on their buttons; each only puts a note in the prompt (`next`, `d: {tension} — `)
+//    for the person to send, as they would type it; r reads the file again, q closes the pane
+// Without the mod, `next` prints the current item (phase-meeting → --live).
+import { atom, read, update } from 'claude-code'
+import type { EngineInterface, On } from 'claude-code'
+
+import type { NfLiveMeeting } from '../../../types'
+import type { NfIo } from '../lib/io'
+import { NAV, isPastTypeThrough, paneRows, unfocusedHint } from '../lib/keys'
+import { MARK, fit, isCompact, measuredRows, paneColumns, rememberViewport, rule, widthClass } from '../lib/layout'
+import { currentTension, elapsed, findMeetingFile, itemState, meetingDirs, parseLiveMeeting, resolvedNote, sectionWindow } from '../lib/meetings'
+import { clockTime } from '../lib/memory'
+import type { NfOptions } from '../lib/options'
+import { join, toSlash } from '../lib/paths'
+import { CAPTURE_FLAG, captureTarget } from './capture'
+
+const scopeAtom = atom({ plugin: 'neuroflow', key: 'scope' } as const, null)
+const liveAtom = atom({ plugin: 'neuroflow', key: 'liveMeeting' } as const, null)
+const openedAtAtom = atom({ plugin: 'neuroflow', key: 'openedAt' } as const, {})
+const keyAtAtom = atom({ plugin: 'neuroflow', key: 'keyAt' } as const, {})
+
+export const MEETING_PANE = 'nf-meeting'
+/** How often the open pane looks at the meeting file's mtime. */
+export const LIVE_POLL_MS = 2_000
+
+const ioOf = ($: EngineInterface): NfIo => ({
+  read: path => $.fs.read(path).then(text => (typeof text === 'string' ? text : null), () => null),
+  exists: path => $.fs.exists(path).catch(() => false),
+  list: path => $.fs.list(path).then(entries => entries.map(entry => ({ name: entry.name, isDir: entry.kind === 'dir' || String(entry.kind) === 'directory' })), () => []),
+  write: (path, text) => $.fs.write(path, text),
+  home: async () => (await $.env.get('HOME')) ?? (await $.env.get('USERPROFILE')),
+  now: () => $.clock.now(),
+  run: (argv, init) => $.process.run(argv, init),
+  pluginRoot: $.plugin.root,
+})
+
+const isPersonThere = async ($: EngineInterface): Promise<boolean> => (await $.session.surfaces()).length > 0
+
+const mtimeOf = async ($: EngineInterface, file: string): Promise<number> => (await $.fs.stat(file).catch(() => null))?.mtimeMs ?? 0
+
+/** Reads the meeting file into the pane's state (a missing file leaves what was read last). */
+const reread = async ($: EngineInterface): Promise<void> => {
+  const live = await read($, liveAtom)
+  if (live === null) return
+  const text = await ioOf($).read(live.file)
+  const mtime = await mtimeOf($, live.file)
+  const minute = Math.floor((await $.clock.now()) / 60_000)
+  await update($, liveAtom, current =>
+    current === null || current.file !== live.file ? current : { ...current, mtime, minute, view: text === null ? current.view : parseLiveMeeting(text, current.slug) },
+  )
+}
+
+/** While the pane is open on this meeting: the file read again when it changed, the elapsed time redrawn each minute. */
+const poll = ($: EngineInterface, file: string): void => {
+  $.clock.after(LIVE_POLL_MS, () => {
+    void (async () => {
+      const live = await read($, liveAtom)
+      if (live === null || live.file !== file) return
+      const mtime = await mtimeOf($, file)
+      const minute = Math.floor((await $.clock.now()) / 60_000)
+      // A file system that gives no mtime (0) is read each time.
+      if (mtime === 0 || mtime !== live.mtime) await reread($)
+      else if (minute !== live.minute) await update($, liveAtom, current => (current === null ? null : { ...current, minute }))
+      poll($, file)
+    })().catch(() => undefined)
+  })
+}
+
+/** Keys typed within TYPE_THROUGH_MS of the pane taking the keys are dropped as typed through (lib/keys.ts). */
+const markOpened = async ($: EngineInterface): Promise<void> => {
+  const now = await $.clock.now()
+  await update($, openedAtAtom, opened => ({ ...opened, [MEETING_PANE]: now }))
+}
+
+const noteKey = async ($: EngineInterface): Promise<void> => {
+  const now = await $.clock.now()
+  await update($, keyAtAtom, keys => ({ ...keys, [MEETING_PANE]: now }))
+}
+
+/** r and q: dropped while typed through the pane taking the keys. */
+const act =
+  ($: EngineInterface, run: () => unknown) =>
+  async (): Promise<void> => {
+    const now = await $.clock.now()
+    const opened = (await read($, openedAtAtom))[MEETING_PANE]
+    await noteKey($)
+    if (!isPastTypeThrough(now, opened)) return
+    await run()
+  }
+
+/** next and resolved, Enter on their buttons: also dropped right after another key of the pane. */
+const actOn =
+  ($: EngineInterface, run: () => unknown) =>
+  async (): Promise<void> => {
+    const now = await $.clock.now()
+    const opened = (await read($, openedAtAtom))[MEETING_PANE]
+    const last = (await read($, keyAtAtom))[MEETING_PANE]
+    await noteKey($)
+    if (!isPastTypeThrough(now, opened, last)) return
+    await run()
+  }
+
+/** Puts a note in the prompt for the person to send: the capture writes it, as if typed. */
+const fillNote = async ($: EngineInterface, text: string): Promise<void> => {
+  const filled = await $.prompt.fill({ text }).then(
+    result => result.isFilled,
+    () => false,
+  )
+  $.ui.toast(filled ? `neuroflow: "${text.trim()}" is in the prompt — Esc, then Enter writes it to the notes` : `neuroflow: type ${text.trim()} to write it to the notes`)
+}
+
+const closePane = async ($: EngineInterface): Promise<void> => {
+  await update($, liveAtom, () => null)
+  await $.ui.close({ id: MEETING_PANE })
+}
+
+export const registerMeeting = (on: On, _opts: NfOptions): void => {
+  // /neuroflow:meeting --live <slug>: the pane beside the prompt; the prose runs the meeting.
+  on('command.run', { command: 'neuroflow:meeting' }, async ($, e, next) => {
+    const live = /(?:^|\s)--live\s+(\S+)/.exec(e.args)
+    const scope = await read($, scopeAtom)
+    if (live === null || !scope?.isActive || scope.root === null || !(await isPersonThere($))) return next(e)
+    const io = ioOf($)
+    const home = await io.home()
+    const found = await findMeetingFile(io, await meetingDirs(io, join(scope.root, '.neuroflow'), home ? toSlash(home) : null), live[1] ?? '')
+    if (found === null) return next(e)
+    const current = await read($, liveAtom)
+    const capture = captureTarget(await io.read(join(scope.root, CAPTURE_FLAG)))
+    // The same meeting again while its capture runs: the pane takes the keys; nothing reaches the model.
+    if (current !== null && current.file === found.file && capture !== null && toSlash(capture.path).endsWith(`${found.slug}.md`)) {
+      await markOpened($)
+      await $.ui.open({ id: MEETING_PANE, title: 'meeting', focus: true, rows: paneRows('meeting', measuredRows()), columns: paneColumns('meeting') })
+      return { text: 'Meeting pane has the keys — Tab to next or resolved and Enter puts the note in the prompt; r reads again, q closes, Esc back to the prompt (the notes go on).' }
+    }
+    const text = (await io.read(found.file)) ?? ''
+    const now = await $.clock.now()
+    const meeting: NfLiveMeeting = {
+      slug: found.slug,
+      level: found.level,
+      file: found.file,
+      startedAt: now,
+      mtime: await mtimeOf($, found.file),
+      minute: Math.floor(now / 60_000),
+      view: parseLiveMeeting(text, found.slug),
+    }
+    await update($, liveAtom, () => meeting)
+    // Beside the prompt, not holding the keys: the person's notes keep going to the capture.
+    await $.ui.open({ id: MEETING_PANE, title: 'meeting', rows: paneRows('meeting', measuredRows()), columns: paneColumns('meeting') }).catch(() => undefined)
+    poll($, found.file)
+    return next(e)
+  }).catch(($, e, next) => next(e))
+
+  on('ui.render', { component: 'Pane', requestId: MEETING_PANE }, async ($, e) => {
+    rememberViewport(e.viewport)
+    const { Box, Button, Text } = $.ui.resolve(e)
+    const live = await read($, liveAtom)
+    if (live === null) return <Text dimColor>{'No meeting is running — /neuroflow:meeting --live <slug> starts one.'}</Text>
+    const { view } = live
+    const width = e.props.bodyColumns
+    const size = widthClass(width)
+    const term = e.surface === 'terminal'
+    const compact = isCompact(e.viewport?.rows ?? measuredRows())
+    const max = compact ? 3 : 6
+    const keysHere = e.surface !== 'terminal' || e.props.isFocused
+    const now = await $.clock.now()
+    const tension = currentTension(view)
+    const position = Math.min(view.position, view.updates.length + view.tensions.length)
+    // On a wide pane the new tasks and the decisions stand beside the agenda.
+    const side = size === 'wide'
+    const columnWidth = side ? Math.floor((width - 3) / 2) : width
+    const label = (text: string, count: number): JSX.Element => <Text dimColor>{`${text} ${count}`}</Text>
+    const agendaRows = (items: readonly string[], first: number, newOnes: readonly boolean[] = []): JSX.Element[] => {
+      const window = sectionWindow(items, first, position, max)
+      const rows = window.shown.map(({ item, index }) => {
+        const state = itemState(index, position)
+        const line = fit(`${state.glyph} ${item}${newOnes[index - first] === true ? ' (new)' : ''}`, columnWidth)
+        return state.word === 'now' ? (
+          <Text color="suggestion" wrap="truncate-end">{line}</Text>
+        ) : (
+          <Text dimColor={state.word === 'reported'} wrap="truncate-end">{line}</Text>
+        )
+      })
+      if (window.before > 0) rows.unshift(<Text dimColor>{`  ${window.before} before`}</Text>)
+      if (window.after > 0) rows.push(<Text dimColor>{`  +${window.after} more`}</Text>)
+      return rows.length > 0 ? rows : [<Text dimColor>  none</Text>]
+    }
+    const plainRows = (items: readonly string[], empty: string): JSX.Element[] => {
+      const shown = items.slice(-max)
+      const rows = shown.map(item => <Text wrap="truncate-end">{fit(`· ${item}`, columnWidth)}</Text>)
+      if (items.length > shown.length) rows.unshift(<Text dimColor>{`  ${items.length - shown.length} earlier`}</Text>)
+      return rows.length > 0 ? rows : [<Text dimColor>{`  ${empty}`}</Text>]
+    }
+    const gap = compact ? 0 : 1
+    const agenda = (
+      <Box flexDirection="column" width={columnWidth}>
+        {label('UPDATES', view.updates.length)}
+        {agendaRows(view.updates, 0)}
+        <Box marginTop={gap}>{label('TENSIONS', view.tensions.length)}</Box>
+        {agendaRows(
+          view.tensions.map(item => item.text),
+          view.updates.length,
+          view.tensions.map(item => item.isNew),
+        )}
+      </Box>
+    )
+    const outcomes = (
+      <Box flexDirection="column" width={columnWidth} marginTop={side ? 0 : gap}>
+        {label('NEW TASKS', view.newTasks.length)}
+        {plainRows(view.newTasks, 'none yet — an a: line becomes one')}
+        <Box marginTop={gap}>{label('DECISIONS', view.decisions.length)}</Box>
+        {plainRows(view.decisions, 'none yet — a d: line records one')}
+      </Box>
+    )
+    const runOn = (fn: () => unknown) => actOn($, fn)
+    const run = (fn: () => unknown) => act($, fn)
+    const through = position >= view.updates.length + view.tensions.length
+    return (
+      <Box flexDirection="column">
+        <Box flexDirection="row" columnGap={2}>
+          <Box flexShrink={0}>
+            <Text>{`${MARK} meeting`}</Text>
+          </Box>
+          <Box flexShrink={1}>
+            <Text wrap="truncate-end">{`${view.title} · ${clockTime(live.startedAt)} · ${elapsed(live.startedAt, now)}`}</Text>
+          </Box>
+        </Box>
+        {term ? (
+          <Text dimColor wrap="truncate-end">
+            {rule(width)}
+          </Text>
+        ) : null}
+        <Box flexDirection={side ? 'row' : 'column'} columnGap={3}>
+          {agenda}
+          {outcomes}
+        </Box>
+        <Box marginTop={gap}>
+          <Text dimColor wrap="truncate-end">
+            {through ? `agenda through · ${view.notes} notes · done ends the meeting, then --close` : `▸ now · ● reported · ○ not yet · ${view.notes} notes`}
+          </Text>
+        </Box>
+        {term && !compact ? (
+          <Text dimColor wrap="truncate-end">
+            {rule(width)}
+          </Text>
+        ) : null}
+        {keysHere ? (
+          <Box flexDirection={size === 'narrow' ? 'column' : 'row'} justifyContent="space-between" columnGap={2}>
+            <Box flexDirection="row" flexWrap="wrap" columnGap={2} flexShrink={1}>
+              {through ? null : <Button key="nf-meeting-next" label="next" plain onPress={runOn(() => fillNote($, 'next'))} />}
+              {tension === null ? null : <Button key="nf-meeting-resolved" label="resolved" plain onPress={runOn(() => fillNote($, resolvedNote(tension)))} />}
+              <Button key="nf-meeting-reread" label="reread" hotkey={NAV.reread} plain dimColor onPress={run(() => reread($))} />
+              <Button key="nf-meeting-close" label="close" hotkey={NAV.close} plain dimColor role="dismiss" onPress={run(() => closePane($))} />
+            </Box>
+            {term ? (
+              <Box flexShrink={0}>
+                <Text dimColor>tab, enter: into the prompt · esc: prompt</Text>
+              </Box>
+            ) : null}
+          </Box>
+        ) : (
+          <Text dimColor wrap="truncate-end">
+            {unfocusedHint(`/neuroflow:meeting --live ${live.slug}`)}
+          </Text>
+        )}
+      </Box>
+    )
+  }).catch(($, e, next) => next(e))
+}

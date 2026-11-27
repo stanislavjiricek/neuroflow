@@ -618,7 +618,8 @@ describe('keyboard first', () => {
     ])
     // Esc gives the keys back and leaves a pane open; only the picker, a dialog, closes on Esc — and has no q.
     expect(seen.opens.map(open => open.closeOnEscape)).toEqual([undefined, undefined, undefined, true])
-    expect(Object.entries(VIEW_KEYS).filter(([, keys]) => keys.q === 'close').map(([view]) => view)).toEqual(['dashboard', 'board', 'wiki', 'xray', 'paper'])
+    // (The live meeting pane is the one view that opens beside the prompt without the keys: tests/meetings.test.ts.)
+    expect(Object.entries(VIEW_KEYS).filter(([, keys]) => keys.q === 'close').map(([view]) => view)).toEqual(['dashboard', 'board', 'wiki', 'xray', 'paper', 'meeting', 'glia'])
     // Docked beside a fullscreen transcript, each view asks for its width too.
     expect(seen.opens.map(open => open.columns)).toEqual([64, 64, 84, 56])
     // 24 rows over SSH: the compact height, so the transcript keeps room.
@@ -861,6 +862,12 @@ describe('the live check\'s band states (docs/maintenance/mod-live-check.md → 
   const STATES: Record<string, Record<string, string>> = {
     deadline: { [`${project}/.neuroflow/timeline.md`]: '| Date | What | Gates |\n|---|---|---|\n| 2026-10-08 | Abstract deadline | paper |\n' },
     meeting: { ...LAB, ...PI },
+    report: {
+      [`${project}/.neuroflow/meetings/lab-2026-10-07.md`]: '---\ntitle: Lab meeting\ndate: 2026-10-07T13:45\nlinked_tasks: []\nclosed: ""\n---\n',
+      [`${project}/.neuroflow/tasks/meeting/report-qc.md`]: '---\ntitle: Report qc\nstatus: meeting\ncreated: 2026-10-04\n---\n',
+      [`${project}/.neuroflow/tasks/meeting/report-pilot.md`]: '---\ntitle: Report pilot\nstatus: meeting\ncreated: 2026-10-04\n---\n',
+      [`${project}/.neuroflow/meetings/tensions.md`]: '# Tensions\n\n- [ ] Average or mastoid reference? — @li 2026-10-06\n',
+    },
     'open-meeting': PI,
     notice: {},
     wiki: Object.fromEntries([1, 2].map(n => [`${project}/.neuroflow/wiki/.pending/2026-10-07-card-${n}.md`, `---\ntitle: Card ${n}\ntype: decision\nevidence: reasoning/data-analyze.jsonl\nstatus: pending\nby: mod\n---\nA card to review.\n`])),
@@ -900,6 +907,12 @@ describe('the live check\'s band states (docs/maintenance/mod-live-check.md → 
     const { narrow, wide } = await draw($, on, 'meeting')
     expect(narrow).toEqual([['◌', '▸ meeting "Lab meeting" in 45 min', '+1'], ['p: prepare', 'o: notes', 'd: dashboard', 'x: hide']])
     expect(wide).toEqual([['◌', '▸ meeting "Lab meeting" in 45 min', '+1 more', '^X Tab: keys'], ['p: prepare', 'o: notes', 'd: dashboard', 'x: hide today']])
+  })
+
+  test('--band report: the meeting with what waits to be reported there, and its p and o', { options: { runtime: 'observe', band: 'quiet' } }, async ($, on) => {
+    const { narrow, wide } = await draw($, on, 'report')
+    expect(narrow).toEqual([['◌', '▸ meeting "Lab meeting" in 45 min · 3 to report'], ['p: prepare', 'o: notes', 'd: dashboard', 'x: hide']])
+    expect(wide).toEqual([['◌', '▸ meeting "Lab meeting" in 45 min · 3 to report', '^X Tab: keys'], ['p: prepare', 'o: notes', 'd: dashboard', 'x: hide today']])
   })
 
   test('--band open-meeting: c, and the hint at 120 columns only', { options: { runtime: 'observe', band: 'quiet' } }, async ($, on) => {

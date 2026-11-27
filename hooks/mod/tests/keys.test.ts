@@ -34,8 +34,9 @@ describe('the key registry', () => {
   })
 
   test('no pane decides on a letter: keep, accept, skip, reject, sync, migrate and a move are Enter and a yes; only the band, reached by ^X Tab, keeps y and n', () => {
-    // What a pane's letter may do: move, read, close, cancel a pick, open another view, re-check hashes.
-    const harmless = new Set(['pick', 'left', 'right', 'down', 'up', 'reread', 'close', 'cancel', 'go to phase', 'boards', 'verify'])
+    // What a pane's letter may do: move, read, close, cancel a pick, open another view, re-check hashes, or put a
+    // command in the prompt for the person to send (take: nothing is written, no model turn starts).
+    const harmless = new Set(['pick', 'left', 'right', 'down', 'up', 'reread', 'close', 'cancel', 'go to phase', 'boards', 'verify', 'take'])
     for (const [view, keys] of Object.entries(VIEW_KEYS)) {
       if (view === 'band') continue
       for (const [key, what] of Object.entries(keys)) expect(harmless.has(what), `${view}: ${key} (${what})`).toBe(true)

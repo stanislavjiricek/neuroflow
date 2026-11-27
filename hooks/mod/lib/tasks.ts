@@ -2,7 +2,8 @@
 // tasks/{column}/{slug}.md, the folder is the column, columns from tasks/config.json or the defaults.
 // Three levels share the format (commands/tasks.md → Levels): the project's .neuroflow/tasks/, the
 // person's flowie and every hive clone. The mod only reads them, from the local clones as they are:
-// it never pulls, writes or moves a task file.
+// it never pulls, writes or moves a task file. A flowie task file with `ref: hive:{org}/{repo}#{slug}` is a pointer
+// (commands/tasks.md → Pointer tasks): its card is the hive task's, read from that hive's local clone.
 import type { NfBoard, NfCard, NfTaskLevel, NfTaskView } from '../../../types'
 import { asList, asString, parseYamlSubset, splitFrontmatter } from './frontmatter'
 import type { NfIo } from './io'
@@ -83,8 +84,78 @@ export const cardLine = (card: NfCard): string =>
 /** The mark of this project's cards on flowie and hive boards (the prose's rendering rules use the same). */
 export const MINE = '◆'
 
-/** A card as the board and the dashboard draw it at its level: this project's cards marked on flowie and hive boards. */
-export const levelCardLine = (card: NfCard, kind: NfTaskLevel['kind']): string => `${card.isMine && kind !== 'project' && kind !== 'remote' ? `${MINE} ` : ''}${cardLine(card)}`
+/** The mark of a team task on the flowie board: a pointer to a hive task (commands/tasks.md → Pointer tasks). */
+export const TEAM = '⬡'
+
+/**
+ * A card as the board and the dashboard draw it at its level: this project's cards marked on flowie and hive boards,
+ * and a pointer to a team task marked `⬡`.
+ */
+export const levelCardLine = (card: NfCard, kind: NfTaskLevel['kind']): string =>
+  `${card.isMine && kind !== 'project' && kind !== 'remote' ? `${MINE} ` : ''}${card.team ? `${TEAM} ` : ''}${cardLine(card)}`
+
+// ── pointer tasks ─────────────────────────────────────────────────────────────────────────────
+
+/** `ref: hive:{org}/{repo}#{slug}` as tasks.py reads it (REF_RE there). */
+const REF = /^hive:([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#([a-z0-9][a-z0-9-]*)$/
+
+/** The hive (`org/repo`) and the hive task's slug a pointer task names, or null for an ordinary task. */
+export const parseRef = (text: string): { hive: string; slug: string } | null => {
+  const { block } = splitFrontmatter(text)
+  if (block === null) return null
+  const match = REF.exec((asString(parseYamlSubset(block).ref) ?? '').trim())
+  return match === null ? null : { hive: match[1] ?? '', slug: match[2] ?? '' }
+}
+
+/** A hive clone under ~/.neuroflow/hives/: its folder name, path, and `org/repo` from its origin (null when unknown). */
+export type HiveClone = { name: string; dir: string; repo: string | null }
+
+/** Every hive clone of this machine, each with the `org/repo` its origin names (projects.py → hive_levels). */
+export const hiveClones = async (io: NfIo, home: string): Promise<HiveClone[]> => {
+  const base = join(toSlash(home), '.neuroflow/hives')
+  const clones: HiveClone[] = []
+  for (const entry of await io.list(base)) {
+    const dir = join(base, entry.name)
+    const config = await gitConfigAt(io, dir)
+    const remote = config === null ? null : originUrl(config)
+    const key = remote === null ? null : repoKey(remote)
+    clones.push({ name: entry.name, dir, repo: key === null ? null : key.split('/').slice(1).join('/') })
+  }
+  return clones
+}
+
+/** The clone a pointer's `org/repo` names: by its origin, else a folder named `{org}-{repo}` or `{repo}` (projects.py → hive_for_ref). */
+export const hiveForRef = (clones: readonly HiveClone[], orgRepo: string): HiveClone | null => {
+  const target = orgRepo.trim().replace(/^\/+|\/+$/g, '').toLowerCase()
+  const byOrigin = clones.find(clone => clone.repo !== null && clone.repo.toLowerCase() === target)
+  if (byOrigin !== undefined) return byOrigin
+  const names = new Set([target.replace('/', '-'), target.split('/').pop() ?? target])
+  return clones.find(clone => names.has(clone.name.toLowerCase())) ?? null
+}
+
+/**
+ * A pointer read from its hive task (tasks.py → resolve): `ok` with the hive task's column and text, `closed` when it
+ * is in `done` or an archive column, `unresolved` when the hive is not cloned here, `dangling` when the task is gone.
+ */
+export type Resolved =
+  | { state: 'ok'; clone: HiveClone; column: string; text: string }
+  | { state: 'closed'; clone: HiveClone; column: string; text: string }
+  | { state: 'unresolved'; clone: null }
+  | { state: 'dangling'; clone: HiveClone }
+
+export const resolvePointer = async (io: NfIo, clones: readonly HiveClone[], ref: { hive: string; slug: string }): Promise<Resolved> => {
+  const clone = hiveForRef(clones, ref.hive)
+  if (clone === null) return { state: 'unresolved', clone: null }
+  const tasks = join(clone.dir, 'tasks')
+  const closed = new Set(columnsFromConfig(await io.read(join(tasks, 'config.json'))).filter(isClosed).map(column => column.id))
+  for (const folder of await io.list(tasks)) {
+    if (!folder.isDir) continue
+    const text = await io.read(join(tasks, folder.name, `${ref.slug}.md`))
+    if (text === null) continue
+    return { state: closed.has(folder.name) || folder.name === 'done' || folder.name === 'archive' ? 'closed' : 'ok', clone, column: folder.name, text }
+  }
+  return { state: 'dangling', clone }
+}
 
 // ── levels ────────────────────────────────────────────────────────────────────────────────────
 
@@ -194,9 +265,12 @@ export const legacyColumn = (status: string | null, columns: readonly Column[]):
  * Reads one level's board: open cards parsed, done and archive counted (their files are not read). `linked` is
  * this project's name at the level (its tasks' `project:`), null at project level or without a link.
  */
-export const loadLevel = async (io: NfIo, ref: LevelRef, today: string, linked: string | null): Promise<NfTaskLevel> => {
+export const loadLevel = async (io: NfIo, ref: LevelRef, today: string, linked: string | null, clones: readonly HiveClone[] = []): Promise<NfTaskLevel> => {
   const dir = join(ref.dir, 'tasks')
   const columns = columnsFromConfig(await io.read(join(dir, 'config.json')))
+  const openIds = new Set(columns.filter(column => !isClosed(column)).map(column => column.id))
+  let unreachable = 0
+  let dangling = 0
   const cards: Record<string, NfCard[]> = Object.fromEntries(columns.map(column => [column.id, [] as NfCard[]]))
   const add = (id: string, card: NfCard): void => {
     (cards[id] ??= []).push(card)
@@ -216,7 +290,22 @@ export const loadLevel = async (io: NfIo, ref: LevelRef, today: string, linked: 
         continue
       }
       const text = await io.read(join(dir, column.id, entry.name))
-      if (text !== null) add(column.id, read(text, slug))
+      if (text === null) continue
+      const pointer = ref.kind === 'flowie' ? parseRef(text) : null
+      if (pointer === null) {
+        add(column.id, read(text, slug))
+        continue
+      }
+      // A pointer: the hive task's fields and column, the hive always wins. One in a stale folder is drawn where its
+      // hive task is (tasks.py realign moves the file); one whose hive task is closed counts as done.
+      const found = await resolvePointer(io, clones, pointer)
+      if (found.state === 'unresolved') unreachable += 1
+      else if (found.state === 'dangling') dangling += 1
+      else if (found.state === 'closed') add('done', counted(slug))
+      else {
+        const card = read(found.text, slug)
+        add(openIds.has(found.column) ? found.column : column.id, { ...card, team: { hive: pointer.hive, folder: found.clone.name, slug: pointer.slug } })
+      }
     }
   }
   // Legacy files flat in tasks/ stay readable (commands/tasks.md → Legacy files): a .md with frontmatter.
@@ -240,6 +329,8 @@ export const loadLevel = async (io: NfIo, ref: LevelRef, today: string, linked: 
     mine: open.filter(card => card.isMine).length,
     board: buildBoard(columns, cards),
     top: [...open].sort(byPriority).slice(0, 5),
+    ...(unreachable > 0 ? { unreachable } : {}),
+    ...(dangling > 0 ? { dangling } : {}),
   }
 }
 
@@ -278,17 +369,22 @@ export const originUrl = (gitConfig: string): string | null => {
   return null
 }
 
-/** The git config of the repository holding `root` (a worktree's `.git` file followed to its common folder), or null. */
+/** The git config of the repository whose top folder is `dir` (a worktree's `.git` file followed to its common folder), or null. */
+const gitConfigAt = async (io: NfIo, dir: string): Promise<string | null> => {
+  const dotGit = (await io.read(join(dir, '.git')))?.trim() ?? ''
+  if (/^gitdir:/i.test(dotGit)) {
+    const gitdir = resolveFrom(dir, dotGit.replace(/^gitdir:\s*/i, ''))
+    const common = (await io.read(join(gitdir, 'commondir')))?.trim()
+    return (common ? await io.read(join(resolveFrom(gitdir, common), 'config')) : null) ?? (await io.read(join(gitdir, 'config')))
+  }
+  return io.read(join(dir, '.git/config'))
+}
+
+/** The git config of the repository holding `root`, found by walking up to the first folder with one, or null. */
 const gitConfigOf = async (io: NfIo, root: string): Promise<string | null> => {
   let dir = toSlash(root)
   for (let depth = 0; depth < 32; depth += 1) {
-    const dotGit = (await io.read(join(dir, '.git')))?.trim() ?? ''
-    if (/^gitdir:/i.test(dotGit)) {
-      const gitdir = resolveFrom(dir, dotGit.replace(/^gitdir:\s*/i, ''))
-      const common = (await io.read(join(gitdir, 'commondir')))?.trim()
-      return (common ? await io.read(join(resolveFrom(gitdir, common), 'config')) : null) ?? (await io.read(join(gitdir, 'config')))
-    }
-    const config = await io.read(join(dir, '.git/config'))
+    const config = await gitConfigAt(io, dir)
     if (config !== null) return config
     const parent = dirname(dir)
     if (parent === dir || parent === '.') return null
@@ -415,8 +511,10 @@ export const loadTaskView = async (io: NfIo, root: string, home: string | null, 
   const levels: NfTaskLevel[] = []
   // Changes queued on the claude.ai workbench (pending.json, as of when workbench.py wrote it) mark their cards.
   const pending = await loadPending(io, home === null ? null : toSlash(home))
+  // The hive clones a flowie pointer may lead to, read once: every folder under ~/.neuroflow/hives/, by its origin.
+  const clones = home !== null && refs.some(ref => ref.kind === 'flowie') ? await hiveClones(io, home) : []
   for (const ref of refs) {
-    const level = await loadLevel(io, ref, today, ref.kind === 'project' ? null : named.get(ref.id) ?? card)
+    const level = await loadLevel(io, ref, today, ref.kind === 'project' ? null : named.get(ref.id) ?? card, ref.kind === 'flowie' ? clones : [])
     const waiting = pendingSlugs(pending, ref, root)
     const mark = (item: NfCard): NfCard => (waiting.has(item.slug) ? { ...item, web: true } : item)
     levels.push(waiting.size === 0 ? level : {
@@ -482,3 +580,18 @@ export const moveTargets = (board: NfBoard, from: string | null): string[] => [.
 /** The command a move on the board puts in the prompt: /tasks moves the file and records it. */
 export const moveCommand = (level: Pick<NfTaskLevel, 'kind' | 'name'>, slug: string, column: string): string =>
   `/neuroflow:tasks${levelArgs(level)} --move ${slug} ${column}`
+
+/**
+ * The command a "take" on a hive card puts in the prompt (commands/tasks.md → Pointer tasks): the hive task on the
+ * person's flowie board as a pointer, by tasks.py take; the person sends it.
+ */
+export const takeCommand = (hive: string, slug: string): string => `/neuroflow:tasks --level flowie --take ${slug} --hive ${hive}`
+
+/** The hive tasks already on the flowie board as pointers, as `{hive folder}/{slug}` in lower case. */
+export const takenKeys = (view: NfTaskView): Set<string> =>
+  new Set(
+    view.levels
+      .filter(level => level.kind === 'flowie')
+      .flatMap(level => level.board.columns.flatMap(column => column.cards))
+      .flatMap(card => (card.team?.folder ? [`${card.team.folder.toLowerCase()}/${card.team.slug}`] : [])),
+  )

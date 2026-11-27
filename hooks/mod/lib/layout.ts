@@ -49,6 +49,8 @@ const DOCK: Readonly<Record<Exclude<View, 'band'>, number>> = {
   xray: 72,
   paper: 64,
   picker: 56,
+  meeting: 64,
+  glia: 72,
 }
 
 export const paneColumns = (view: Exclude<View, 'band'>): number => DOCK[view]

@@ -1,8 +1,11 @@
-// glia — the background service's state as the mod shows it (neuroflow-core → glia). The mod reads one file only,
-// .neuroflow/glia/local/status.json, which glia.py writes; it never runs glia, approves a rule or writes a glia file.
-// Pure helpers: the card above the prompt when a session starts, the band line while a job runs, and which failures
-// to toast. The feature that draws them is features/glia.tsx; without the mod, /neuroflow:glia says the same in prose.
-import type { NfGliaLimit, NfGliaRule, NfGliaRun, NfGliaStatus } from '../../../types'
+// glia — the background service's state as the mod shows it (neuroflow-core → glia). The card and the band read one
+// file, .neuroflow/glia/local/status.json, which glia.py writes; the nf-glia pane asks `glia.py status --json` (as
+// /neuroflow:glia does) and `glia.py logs <job> --json`, and reads rules.json for each rule's watch, pattern and recipe.
+// The mod never runs a job, approves, pauses or resumes a rule, and never writes a glia file itself.
+// Pure helpers: the card above the prompt when a session starts, the band line while a job runs, which failures to
+// toast, the pane's rows, and whether an edit touches the running job. The feature that draws them is features/glia.tsx;
+// without the mod, /neuroflow:glia says the same in prose.
+import type { NfGliaJob, NfGliaLimit, NfGliaPane, NfGliaQueued, NfGliaRule, NfGliaRuleRow, NfGliaRun, NfGliaStatus } from '../../../types'
 import { MARK, fit, widthClass } from './layout'
 
 export const STATUS_FILE = '.neuroflow/glia/local/status.json'
@@ -72,7 +75,7 @@ export const parseGliaStatus = (text: string | null): NfGliaStatus | null => {
     heartbeat: time(service.heartbeat),
     stopped: s.stopped === true,
     paused: str(s.project_paused) !== null || str(s.machine_paused) !== null,
-    running: rule === null ? null : { rule, unit: str(running.unit) ?? '', since: time(running.since) },
+    running: rule === null ? null : { rule, unit: str(running.unit) ?? '', since: time(running.since), job: str(running.job) },
     queued: num(s.queued) ?? 0,
     settling: num(s.settling) ?? 0,
     rules,
@@ -202,3 +205,156 @@ export const newFailures = (status: NfGliaStatus, sinceMs: number, toasted: read
 /** The toast for one failed run. */
 export const failureToast = (run: NfGliaRun): string =>
   `neuroflow: glia job failed — ${run.rule} on ${unitName(run.unit)}${run.error === null ? '' : `: ${fit(run.error, 80)}`} — /neuroflow:glia --logs`
+
+// ── the nf-glia pane ──────────────────────────────────────────────────────────────────────────
+
+export const GLIA_SCRIPT = 'skills/phase-glia/scripts/glia.py'
+export const RULES_FILE = '.neuroflow/glia/rules.json'
+
+/** What a rule in rules.json says (phase-glia → Rules): on or off, what starts it, what it runs, its own limits. */
+export type RuleDef = { enabled: boolean; trigger: string; recipe: string; script: string | null; limits: string[] }
+
+/** A limit entry as one short phrase: `runs 40 per day`. */
+const limitPhrase = (limit: Record<string, unknown>): string | null => {
+  const metric = str(limit.metric)
+  const max = num(limit.max)
+  return metric === null || max === null ? null : `${metric} ${max} per ${str(limit.per) ?? 'run'}`
+}
+
+/** The rules of .neuroflow/glia/rules.json by id; none when it is missing or not JSON. */
+export const parseRuleDefs = (rulesJson: string | null): Record<string, RuleDef> => {
+  let raw: unknown = null
+  try {
+    raw = rulesJson === null ? null : JSON.parse(rulesJson)
+  } catch {
+    raw = null
+  }
+  const out: Record<string, RuleDef> = {}
+  for (const rule of list(obj(raw).rules).map(obj)) {
+    const id = str(rule.id)
+    if (id === null) continue
+    const schedule = obj(rule.schedule)
+    const run = obj(rule.run)
+    const at = str(schedule.at)
+    const trigger = str(rule.watch) !== null
+      ? `watch ${str(rule.watch)} · ${str(rule.pattern) ?? '*'}`
+      : str(schedule.every) !== null
+        ? `every ${str(schedule.every)}${str(schedule.weekday) === null ? '' : ` ${str(schedule.weekday)}`}${at === null ? '' : ` at ${at}`}`
+        : 'no trigger'
+    const script = str(run.script)
+    const command = str(run.command)
+    const recipe = script !== null ? `script ${script}` : command !== null ? `claude ${command}` : str(run.prompt) !== null ? 'claude prompt' : 'no recipe'
+    out[id] = { enabled: rule.enabled === true, trigger, recipe, script, limits: list(rule.limits).map(obj).map(limitPhrase).filter((item): item is string => item !== null) }
+  }
+  return out
+}
+
+/**
+ * `glia.py status --json` and the rules file as the pane shows them: the status the card reads too, each rule with its
+ * trigger, recipe and limits, the queue, the recent jobs (newest first) and what needs a person. Null when the answer
+ * is no glia status (a project without rules.json, an error).
+ */
+export const parseGliaPane = (stdout: string, rulesJson: string | null, nowMs: number): NfGliaPane | null => {
+  const status = parseGliaStatus(stdout)
+  if (status === null) return null
+  let raw: Record<string, unknown> = {}
+  try {
+    raw = obj(JSON.parse(stdout))
+  } catch {
+    return null
+  }
+  const defs = parseRuleDefs(rulesJson)
+  const rules: NfGliaRuleRow[] = status.rules.map(rule => {
+    const def = defs[rule.id]
+    return { id: rule.id, on: def?.enabled ?? rule.state !== 'disabled', state: rule.state, detail: rule.detail, trigger: def?.trigger ?? '', recipe: def?.recipe ?? '', limits: def?.limits ?? [] }
+  })
+  const queue: NfGliaQueued[] = list(raw.queue).map(obj).flatMap(item => {
+    const rule = str(item.rule)
+    return rule === null ? [] : [{ rule, unit: str(item.unit) ?? '', ready: item.ready === true, settles: time(item.settles) }]
+  })
+  const runs: NfGliaJob[] = list(raw.recent).map(obj).map(run => ({
+    at: time(run.at),
+    rule: str(run.rule) ?? '',
+    unit: str(run.unit) ?? '',
+    job: str(run.job) ?? '',
+    status: str(run.status) ?? '',
+    minutes: num(run.minutes),
+    usd: num(run.usd) ?? 0,
+    turns: num(run.turns),
+    error: str(run.error),
+  })).reverse()
+  const attention = list(raw.attention).flatMap(item => (str(item) === null ? [] : [String(item)]))
+  return { status, rules, queue, runs, attention, detail: null, at: null, loadedAt: nowMs }
+}
+
+/** A job's result as a glyph and a word: `✔ done`, `✖ failed`, `⚠ limit`, `· waiting`. */
+export const jobResult = (status: string): { glyph: string; word: string; tone: GliaTone } =>
+  status === 'done'
+    ? { glyph: '✔', word: 'done', tone: 'text' }
+    : status === 'failed'
+      ? { glyph: '✖', word: 'failed', tone: 'error' }
+      : status === 'limit' || status === 'usage-limit'
+        ? { glyph: '⚠', word: status === 'limit' ? 'limit' : 'usage limit', tone: 'warning' }
+        : { glyph: '·', word: status === '' ? 'unknown' : status, tone: 'dim' }
+
+/** How long a job took: `3 min`, `under 1 min`, `1 h 5 min`; empty when unknown. */
+export const duration = (minutes: number | null): string =>
+  minutes === null ? '' : minutes < 1 ? 'under 1 min' : minutes < 60 ? `${Math.round(minutes)} min` : `${Math.floor(minutes / 60)} h ${Math.round(minutes % 60)} min`
+
+/** A recent job as one row: `14:02  c.xdf  ✖ failed  3 min` — the time, the file, the result, the duration. */
+export const jobRow = (job: NfGliaJob): string =>
+  [job.at === null ? '--:--' : clock(job.at), unitName(job.unit) || job.rule, `${jobResult(job.status).glyph} ${jobResult(job.status).word}`, duration(job.minutes)].filter(part => part !== '').join('  ')
+
+/** A rule as one row: `● on  intake-qc · active · watch sourcedata · *.xdf → script qc.py · runs 40 per day`. */
+export const ruleRow = (rule: NfGliaRuleRow, narrow: boolean): { head: string; more: string } => {
+  const head = `${rule.on ? '● on ' : '○ off'} ${rule.id} · ${rule.state}${rule.detail === '' ? '' : ` (${rule.detail})`}`
+  const more = [rule.trigger !== '' && rule.recipe !== '' ? `${rule.trigger} → ${rule.recipe}` : rule.trigger || rule.recipe, ...rule.limits].filter(part => part !== '').join(' · ')
+  return narrow ? { head, more } : { head: more === '' ? head : `${head} · ${more}`, more: '' }
+}
+
+/** A queued unit as one row: `· intake-qc  d.xdf  ready`, or `settling until 14:05`. */
+export const queueRow = (item: NfGliaQueued): string =>
+  `· ${item.rule}  ${unitName(item.unit)}  ${item.ready ? 'ready' : `settling${item.settles === null ? '' : ` until ${clock(item.settles)}`}`}`
+
+/** A limit as one row, in numbers: `usd 3.20/10 per week · 32% · project, pause`, `⚠` when hit. */
+export const limitRow = (limit: NfGliaLimit): string => {
+  const used = limit.used === null ? null : limit.metric === 'usd' ? limit.used.toFixed(2) : String(Math.round(limit.used * 10) / 10)
+  const share = limit.used === null || limit.max <= 0 ? '' : ` · ${Math.round((limit.used / limit.max) * 100)}%`
+  return `${limit.hit ? '⚠ ' : ''}${limit.metric} ${used === null ? '' : `${used}/`}${limit.max} per ${limit.per}${share} · ${[limit.rule === null ? limit.scope : `rule ${limit.rule}`, limit.onHit].filter(part => part !== '').join(', ')}${limit.hit ? ' · hit' : ''}`
+}
+
+/** The job's details: what ran on what, its result, time and cost, and its error. */
+export const jobDetail = (job: NfGliaJob): string[] => [
+  `${job.rule} on ${job.unit}`,
+  `${jobResult(job.status).glyph} ${jobResult(job.status).word}${job.at === null ? '' : ` · started ${clock(job.at)}`}${job.minutes === null ? '' : ` · ${duration(job.minutes)}`} · $${job.usd.toFixed(2)}${job.turns === null || job.turns === 0 ? '' : ` · ${job.turns} turns`}`,
+  ...(job.error === null ? [] : [`error: ${job.error}`]),
+]
+
+/** The last lines of a job's log from `glia.py logs <job> --json`, or null. */
+export const logTail = (stdout: string, lines = 8): string[] | null => {
+  try {
+    const log = str(obj(JSON.parse(stdout)).log)
+    return log === null ? null : log.replace(/\r\n/g, '\n').split('\n').filter(line => line.trim() !== '').slice(-lines)
+  } catch {
+    return null
+  }
+}
+
+/** The project-relative path as glia's units and scripts name it: forward slashes, no `./`. */
+const relPath = (path: string): string => path.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '')
+
+/**
+ * Whether an edit of `rel` (project-relative) touches what the running job processes: its unit (a file, or a folder
+ * and what is in it) or its recipe's script.
+ */
+export const touchesJob = (rel: string, running: { unit: string }, script: string | null): boolean => {
+  const file = relPath(rel)
+  const unit = relPath(running.unit)
+  return (unit !== '' && (file === unit || file.startsWith(`${unit}/`))) || (script !== null && file === relPath(script))
+}
+
+/** The band's warning while a job processes a file the person edited. */
+export const editWarningLine = (warning: { file: string; rule: string }, columns: number): GliaRow => ({
+  text: fit(`⚠ you edited ${warning.file} while glia's ${warning.rule} job processes it — check its result: /neuroflow:glia`, Math.max(8, columns)),
+  tone: 'warning',
+})
