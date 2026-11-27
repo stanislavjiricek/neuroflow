@@ -525,7 +525,12 @@ class Handler(BaseHTTPRequestHandler):
             return False, False
         ok, bearer = self.auth()
         if not ok:
-            self.send_error_json(401, "not signed in: open the app with /app (or app.py open)")
+            if self.command in ("GET", "HEAD") and not urlsplit(self.path).path.startswith("/api/"):
+                self.send_text(401, "<!doctype html><meta charset=utf-8><title>neuroflow</title><p>Not signed in: "
+                               "open the app from Claude Code with /app (or run app.py open).</p>",
+                               "text/html; charset=utf-8")
+            else:
+                self.send_error_json(401, "not signed in: open the app with /app (or app.py open)")
             return False, False
         if write and not self.origin_ok(bearer):
             self.send_error_json(403, "a write must come from this app (Origin)")
