@@ -13,15 +13,28 @@ Distinct from [`/notes`](notes.md), which captures unstructured live input. `/me
 | Flag | What it does |
 |------|-------------|
 | `--new` | Schedule a new meeting (from template or custom) |
-| `--prepare <slug>` | Populate agenda with active tasks, follow-ups from earlier meetings of the same series, and project context |
-| `--notes <slug>` | Take live notes straight into the meeting file (`a:` action items, `d:` decisions) |
+| `--prepare <slug>` | Build the agenda at the meeting's level: **Updates** from the `meeting` column, **Tensions** to discuss, follow-ups from earlier meetings of the same series, deadlines and context |
+| `--tension "text"` | Note something to discuss at the next meeting |
+| `--notes <slug>` | Take live notes straight into the meeting file (`a:` action items, `d:` decisions, `t:` tensions); optionally import the summary and action items from a meeting-notes connector |
+| `--live <slug>` | Run the meeting live: notes, the agenda item by item (`next`), and action items written as tasks at once; one push question at the end |
 | `--view <slug>` | Display meeting file with linked task statuses inline |
 | `--list` | List meetings at the current level — next upcoming and not-yet-closed first |
 | `--invite <slug>` | Send or re-send Google Calendar invites, after you confirm the recipient list |
-| `--close <slug>` | Finalize meeting and create tasks from action items (dry run first) |
+| `--close <slug>` | Finalize the meeting: tasks from action items (dry run first), the reported tasks moved on, an outcome for every tension, decisions into the reasoning log |
 | `--init` | Create recurring meeting templates |
 
 ---
+
+## The meeting loop
+
+```
+work finished → its task goes to `meeting` (neuroflow proposes it, with a one-line note)
+→ /meeting --prepare: Updates (that column) and Tensions (what to discuss)
+→ the meeting (--notes or --live)
+→ /meeting --close: reported tasks to done, action items to new tasks, tensions resolved, decisions logged
+```
+
+**Updates** are news in one line each, read quickly. **Tensions** are what someone needs to discuss: a blocker, a decision, something unclear. Note one at any time with `--tension "text"`, or mark a task `meeting_item: tension`; overdue and blocked tasks are offered as tensions too.
 
 ## Meeting levels
 

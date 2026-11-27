@@ -16,6 +16,16 @@ creates the task files, adds them to the meeting's `linked_tasks` and stamps
 `closed:` in the meeting frontmatter. Items already converted from this
 meeting are reported as "exists" and never duplicated.
 
+The agenda's `### Updates` and `### Tensions` lines that name a task
+(`- [level:slug] title`) are listed under "reported" with the column each
+task is in now, so /meeting --close can ask which of them are done; the
+script never moves a task (tasks.py does). On --write they join
+`linked_tasks` too.
+
+--item LINE (the live mode, /meeting --live) plans and writes only the
+action item on that line of the meeting file, and leaves `closed:` alone:
+the meeting is still running. A later --close finds the task as "exists".
+
 It never sends invites or emails, never pushes, and never touches the network.
 
 Level roots: project = <project root>/.neuroflow, flowie = ~/.neuroflow/flowie,
@@ -57,6 +67,10 @@ PLAIN_BULLET_RE = re.compile(rf"^\s*{BULLET}\s+(?!\[[ xX]\])(\S.*?)\s*$")
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 ANNOT_RE = re.compile(r"\[\s*([A-Za-z][\w-]*)\s*(?:/\s*([A-Za-z][\w-]*)\s*)?\]\s*$")
 DUE_RE = re.compile(r"(?<!\S)due:\s*(\S+)", re.IGNORECASE)
+REPORTED_RE = re.compile(
+    rf"^\s*{BULLET}\s+(?:\[[ xX]\]\s*)?\[(project|flowie|hive):([a-z0-9][a-z0-9-]*)\]\s*(.*?)\s*$"
+)
+REPORT_SECTIONS = ("Updates", "Tensions")
 OWNER_RE = re.compile(r"\s*(?:→|->)\s*@([A-Za-z0-9][\w.-]*)\s*$")
 FM_KEY_RE = re.compile(r"^([A-Za-z_][\w-]*):\s*(.*?)\s*$")
 PROJECTS_PY = Path(__file__).resolve().parents[2] / "neuroflow-core" / "scripts" / "projects.py"
@@ -100,6 +114,8 @@ class Plan:
     project: str | None = None  # the card id flowie and hive tasks name
     project_source: str = ""  # "--project", "card" or "none"; empty when no item needs a project
     warnings: list[str] = field(default_factory=list)
+    reported: list[dict] = field(default_factory=list)  # agenda Updates/Tensions lines naming a task
+    item_mode: bool = False  # --item: one action item, the meeting still running
 
     @property
     def errors(self) -> int:
@@ -427,6 +443,9 @@ def build_plan(args: argparse.Namespace, meeting: Meeting) -> Plan:
             )
         return columns_cache[lvl]
 
+    plan.item_mode = args.item is not None
+    if not plan.item_mode:
+        plan.reported = reported_tasks(meeting)
     section = find_section(meeting.lines, args.section)
     if section is None:
         plan.items.append(
@@ -456,6 +475,13 @@ def build_plan(args: argparse.Namespace, meeting: Meeting) -> Plan:
             plan.skipped.append(
                 {"line": idx + 1, "text": bullet.group(1), "reason": "not a checkbox"}
             )
+
+    if plan.item_mode:
+        chosen = [item for item in plan.items if item.line == args.item]
+        if not chosen:
+            chosen = [Item(line=args.item, text="", action="error",
+                           message=f"line {args.item} is no open action item under '{args.section}'")]
+        plan.items, plan.skipped = chosen, []
 
     existing: dict[str, list[dict]] = {}
     taken: dict[str, set[str]] = {}
@@ -524,7 +550,39 @@ def build_plan(args: argparse.Namespace, meeting: Meeting) -> Plan:
         ref = f"{item.level}:{item.slug}"
         if ref not in plan.linked_tasks:
             plan.linked_tasks.append(ref)
+    for entry in plan.reported:
+        ref = f"{entry['level']}:{entry['slug']}"
+        if entry["column"] is not None and ref not in plan.linked_tasks:
+            plan.linked_tasks.append(ref)
     return plan
+
+
+def reported_tasks(meeting: Meeting) -> list[dict]:
+    """The agenda's Updates and Tensions lines that name a task, each with the column it is in now (None: not found)."""
+    out: list[dict] = []
+    boards: dict[str, dict[str, str]] = {}
+    for heading in REPORT_SECTIONS:
+        section = find_section(meeting.lines, heading)
+        if section is None:
+            continue
+        for idx in range(*section):
+            m = REPORTED_RE.match(meeting.lines[idx])
+            if not m:
+                continue
+            level, slug = m.group(1), m.group(2)
+            entry = {"section": heading.lower(), "line": idx + 1, "level": level, "slug": slug,
+                     "text": m.group(3), "column": None, "message": ""}
+            root = meeting.roots.get(level)
+            if root is None:
+                entry["message"] = "no hive root - pass --hive-root ~/.neuroflow/hives/<org-repo>"
+            else:
+                if level not in boards:
+                    boards[level] = {t["slug"]: t["column"] for t in existing_tasks(root)}
+                entry["column"] = boards[level].get(slug)
+                if entry["column"] is None:
+                    entry["message"] = f"no task {slug} at {level} level (renamed or removed?)"
+            out.append(entry)
+    return out
 
 
 # --- writing -----------------------------------------------------------------
@@ -565,15 +623,16 @@ def parse_list_value(value: str) -> list[str]:
     return [unquote(value)]
 
 
-def update_meeting(lines: list[str], refs: list[str], today: str) -> list[str]:
-    """Merge refs into linked_tasks (flow style) and stamp closed: if empty or missing."""
+def update_meeting(lines: list[str], refs: list[str], today: str, stamp_closed: bool = True) -> list[str]:
+    """Merge refs into linked_tasks (flow style) and, unless the meeting is still running, stamp closed: if empty or
+    missing."""
     lines = list(lines)
     bounds = split_frontmatter(lines)
     if not bounds:
         return [
             "---",
             f"linked_tasks: [{', '.join(refs)}]",
-            f"closed: {today}",
+            *([f"closed: {today}"] if stamp_closed else []),
             "---",
             *lines,
         ]
@@ -603,6 +662,8 @@ def update_meeting(lines: list[str], refs: list[str], today: str) -> list[str]:
     else:
         lines.insert(end, f"linked_tasks: [{', '.join(refs)}]")
         end += 1
+    if not stamp_closed:
+        return lines
     for idx in range(start + 1, end):
         m = FM_KEY_RE.match(lines[idx])
         if m and m.group(1) == "closed" and not lines[idx].startswith((" ", "\t")):
@@ -631,7 +692,7 @@ def write_plan(plan: Plan, meeting: Meeting, today: str) -> None:
             raise UsageError(f"cannot write {path}: {exc.strerror or exc}") from exc
         plan.created.append(str(path))
     text = (
-        meeting.newline.join(update_meeting(meeting.lines, plan.linked_tasks, today))
+        meeting.newline.join(update_meeting(meeting.lines, plan.linked_tasks, today, stamp_closed=not plan.item_mode))
         + meeting.newline
     )
     data = (codecs.BOM_UTF8 if meeting.bom else b"") + text.encode("utf-8")
@@ -691,6 +752,11 @@ def render_text(plan: Plan) -> str:
         )
     if not plan.items:
         out.append("  (no open action items)")
+    if plan.reported:
+        out.append("Reported (agenda Updates and Tensions):")
+        for entry in plan.reported:
+            where = f"in {entry['column']}" if entry["column"] else entry["message"]
+            out.append(f"  {entry['section']:<8} {entry['level']}:{entry['slug']:<28} {where}")
     out += [f"Warning: {w}" for w in plan.warnings]
     if plan.skipped:
         checked = sum(1 for s in plan.skipped if s["reason"] == "checked")
@@ -704,7 +770,8 @@ def render_text(plan: Plan) -> str:
         )
     elif plan.meeting_updated:
         out.append(
-            f"Created {len(plan.created)} task file(s); linked_tasks and closed: updated in the meeting file."
+            f"Created {len(plan.created)} task file(s); linked_tasks"
+            + (" updated (the meeting is still running)." if plan.item_mode else " and closed: updated in the meeting file.")
         )
     else:
         out.append(
@@ -737,6 +804,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="the project card id flowie/hive tasks name (default: this folder's card, as /tasks resolves it)",
     )
     ap.add_argument("--home", help=argparse.SUPPRESS)  # stands in for the home folder (tests)
+    ap.add_argument(
+        "--item",
+        type=int,
+        metavar="LINE",
+        help="only the action item on this line of the meeting file; closed: stays empty (/meeting --live)",
+    )
     ap.add_argument(
         "--section",
         default="Action Items",

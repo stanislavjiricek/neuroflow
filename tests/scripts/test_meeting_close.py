@@ -323,6 +323,89 @@ class MeetingCloseTest(MeetingCase):
         self.assertFalse(long.endswith("-"))
 
 
+AGENDA = """## Agenda
+
+### Updates
+- [project:rerun-ica] Re-run ICA on sub-07 — @jana: done for all 30 subjects
+- [flowie:draft-methods] Methods draft v2
+- [project:gone-task] Something renamed
+
+### Tensions
+- [project:rerun-ica] Average or mastoid reference?
+- Not a task, just a tension in words
+
+"""
+
+
+class ReportedAndLiveTest(MeetingCase):
+    """The agenda's Updates and Tensions (item 6) and the live mode's one-item writes."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        for root, column, slug in ((self.nf, "meeting", "rerun-ica"), (self.flowie, "meeting", "draft-methods")):
+            (root / "tasks" / column).mkdir(parents=True, exist_ok=True)
+            (root / "tasks" / column / f"{slug}.md").write_text(f"---\ntitle: {slug}\nstatus: {column}\n---\n", encoding="utf-8")
+        self.meeting.write_text(MEETING.replace("## Agenda\n\n- [ ] not an action item (agenda checkbox)\n\n", AGENDA),
+                                encoding="utf-8")
+
+    def test_reported_tasks_are_listed_with_their_column(self) -> None:
+        code, plan = self.close()
+        self.assertEqual(code, 0, plan)
+        got = [(r["section"], r["level"], r["slug"], r["column"]) for r in plan["reported"]]
+        self.assertEqual(got, [
+            ("updates", "project", "rerun-ica", "meeting"),
+            ("updates", "flowie", "draft-methods", "meeting"),
+            ("updates", "project", "gone-task", None),
+            ("tensions", "project", "rerun-ica", "meeting"),
+        ])
+        self.assertIn("renamed or removed", plan["reported"][2]["message"])
+        self.assertFalse((self.nf / "tasks" / "done").exists(), "the script never moves a task")
+
+    def test_reported_tasks_join_linked_tasks_on_write(self) -> None:
+        code, plan = self.close("--write")
+        self.assertEqual(code, 0, plan)
+        linked = next(line for line in self.meeting.read_text(encoding="utf-8").splitlines()
+                      if line.startswith("linked_tasks:"))
+        self.assertIn("project:rerun-ica", linked)
+        self.assertIn("flowie:draft-methods", linked)
+        self.assertNotIn("project:gone-task", linked, "a task that is not found is not linked")
+        self.assertEqual(linked.count("project:rerun-ica"), 1, "listed in two sections, linked once")
+
+    def test_text_output_lists_reported_tasks(self) -> None:
+        code, out = run_text(str(self.meeting), "--flowie-root", str(self.flowie), "--home", str(self.home))
+        self.assertEqual(code, 0)
+        self.assertIn("Reported (agenda Updates and Tensions):", out)
+        self.assertIn("project:rerun-ica", out)
+
+    def test_live_item_writes_one_task_and_leaves_the_meeting_open(self) -> None:
+        line = next(n for n, text in enumerate(self.meeting.read_text(encoding="utf-8").splitlines(), 1)
+                    if "Update ethics form" in text)
+        code, plan = self.close("--item", str(line), "--write")
+        self.assertEqual(code, 0, plan)
+        self.assertEqual([i["slug"] for i in plan["items"]], ["update-ethics-form"])
+        self.assertTrue((self.nf / "tasks" / "inbox" / "update-ethics-form.md").exists())
+        self.assertFalse((self.nf / "tasks" / "active" / "fix-rt-pipeline.md").exists(), "only that item")
+        meeting = self.meeting.read_text(encoding="utf-8")
+        self.assertIn("linked_tasks: [project:update-ethics-form]", meeting)
+        self.assertNotIn("closed:", meeting, "the meeting is still running")
+        self.assertEqual(plan["reported"], [], "the live mode does not read the agenda")
+        # The close at the end finds it and writes the rest.
+        code, plan = self.close("--write")
+        self.assertEqual(code, 0, plan)
+        actions = {i["slug"]: i["action"] for i in plan["items"]}
+        self.assertEqual(actions["update-ethics-form"], "exists")
+        self.assertEqual(actions["fix-rt-pipeline"], "create")
+        self.assertIn("closed: 2026-10-07", self.meeting.read_text(encoding="utf-8"))
+
+    def test_live_item_on_a_line_that_is_no_open_action_item(self) -> None:
+        line = next(n for n, text in enumerate(self.meeting.read_text(encoding="utf-8").splitlines(), 1)
+                    if "Book the room" in text)
+        code, plan = self.close("--item", str(line), "--write")
+        self.assertEqual(code, 1)
+        self.assertIn("no open action item", plan["items"][0]["message"])
+        self.assertFalse((self.nf / "tasks" / "inbox").exists())
+
+
 class ProjectCardTest(MeetingCase):
     """#266: a flowie or hive task names the project card's id, never the repository's name."""
 

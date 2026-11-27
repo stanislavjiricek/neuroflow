@@ -73,6 +73,8 @@ created: 2026-08-13
 updated: 2026-08-14             # set on every change, moves included
 project: Oddball EEG            # flowie and hive levels — which project the task belongs to
 source: project:meetings/2026-08-12-lab-meeting.md   # optional — {level}:{path under that level's root}
+meeting_item: update            # optional — update | tension: how the next meeting takes it (/meeting); absent means update
+meeting_note: "done for all 30 subjects"   # optional — one line for that meeting: the news, or the question
 ---
 
 Free-form task notes below the frontmatter.

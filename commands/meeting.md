@@ -23,6 +23,10 @@ writes:
   - .neuroflow/tasks/**
   - ~/.neuroflow/flowie/tasks/**
   - ~/.neuroflow/hives/{org-repo}/tasks/**
+  - .neuroflow/meetings/tensions.md
+  - ~/.neuroflow/flowie/meetings/tensions.md
+  - ~/.neuroflow/hives/{org-repo}/meetings/tensions.md
+  - .neuroflow/reasoning/*.jsonl            # --close: the meeting's decisions, after one confirmation
   - .neuroflow/sessions/YYYY-MM-DD.md
 lifecycle: light
 produces:
@@ -60,10 +64,12 @@ If no flag given: default to `--list` if any meeting files exist, otherwise `--n
 | `--new` | Schedule a new meeting |
 | `--prepare <slug>` | Prepare agenda with project context |
 | `--notes <slug>` | Take live notes into the meeting file (same capture format as `/notes`) |
+| `--live <slug>` | Run the meeting live: notes, the agenda item by item, action items written as tasks at once, one push at the end |
+| `--tension "text"` | Note something to discuss at the next meeting (`meetings/tensions.md` at the level) |
 | `--view <slug>` | Show meeting file with task status inline |
 | `--list` | List meetings at current level — next upcoming and not-yet-closed first |
 | `--invite <slug>` | (Re)send calendar invites — only after the person confirms the recipient list |
-| `--close <slug>` | Finalize meeting and convert action items to tasks (`scripts/meeting_close.py`, dry run first) |
+| `--close <slug>` | Finalize the meeting: action items become tasks (`scripts/meeting_close.py`, dry run first), reported tasks move on, tensions get an outcome, decisions go to the reasoning log |
 | `--init` | Set up recurring meeting templates |
 
 Parse `--level project|flowie|hive` (default: `project` inside a project; outside one, Step 0).
