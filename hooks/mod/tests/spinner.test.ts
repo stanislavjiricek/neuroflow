@@ -7,10 +7,10 @@ import {
   FAVOURED_SHARE,
   NEURO_VERBS,
   VERB_GROUPS,
-  VERB_MARK,
+  VERB_SUFFIX,
   drawVerb,
   favouredGroups,
-  markedVerb,
+  neuroWord,
   newPlan,
   nextTurn,
   verbPhase,
@@ -111,10 +111,13 @@ describe('the verbs', () => {
     }
   })
 
-  test('the mark: neuroflow\'s static ◌, one cell, before the verb', () => {
-    expect(VERB_MARK).toBe('◌')
-    expect([...VERB_MARK].length).toBe(1)
-    expect(markedVerb('Spiking')).toBe('◌ Spiking')
+  test('the look: a lowercase verb (an acronym keeps its capitals) and a static one-cell wave for the ellipsis', () => {
+    for (const verb of ALL_VERBS) if (!/[A-Z]{2,}/.test(verb)) expect(verb).toBe(verb.toLowerCase())
+    expect(ALL_VERBS).toContain('spiking')
+    expect(ALL_VERBS).toContain('ReLU-ing')
+    expect(VERB_SUFFIX).toBe(' ~')
+    expect([...VERB_SUFFIX.trim()].length).toBe(1)
+    expect(neuroWord('spiking')).toEqual({ word: 'spiking', suffix: ' ~' })
   })
 })
 
@@ -187,22 +190,23 @@ describe('the spinner in a session', () => {
       // The engine draws the line every turn: nothing of the mod's own, so no colour of its own either.
       expect(tree).toMatchObject({ type: 'engine' })
       if (at % 2 === 0) expect(word).toBe('Sauteing')
-      else {
-        expect(word.startsWith(`${VERB_MARK} `)).toBe(true)
-        expect(ALL_VERBS).toContain(word.slice(2))
-      }
+      else expect(ALL_VERBS).toContain(word)
     }
-    // Only the word changes: the message, the suffix and the mode reach the engine as they came.
-    for (const props of seen.props) expect(props).toMatchObject({ message: null, suffix: '…' })
+    // Only the word and the suffix change: Claude Code's turns keep its ellipsis, neuroflow's have the wave; the
+    // message and the mode reach the engine as they came.
+    for (const props of seen.props) {
+      expect(props).toMatchObject({ message: null, suffix: props.word === 'Sauteing' ? '…' : VERB_SUFFIX })
+    }
     expect(seen.props.map(props => props.mode)).toEqual(Array.from({ length: 12 }, (_, at) => (at % 2 === 0 ? 'requesting' : 'tool-use')))
   })
 
-  test('a neuroscience verb always carries the mark, Claude Code\'s word never does', { options: { runtime: 'observe' } }, async ($, on) => {
+  test('a neuroscience verb always has neuroflow\'s look, Claude Code\'s word never does', { options: { runtime: 'observe' } }, async ($, on) => {
     const seen = setUp(on, project('brain-run'))
     await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
     const words = await turns($, seen, 20)
-    for (const word of words) expect(word === 'Sauteing' || (word.startsWith('◌ ') && ALL_VERBS.includes(word.slice(2)))).toBe(true)
-    expect(words.filter(word => word.startsWith('◌ ')).length).toBe(10)
+    for (const word of words) expect(word === 'Sauteing' || ALL_VERBS.includes(word)).toBe(true)
+    expect(words.filter(word => ALL_VERBS.includes(word)).length).toBe(10)
+    for (const props of seen.props) expect(props.suffix).toBe(props.word === 'Sauteing' ? '…' : VERB_SUFFIX)
     expect(words.filter(word => word === 'Sauteing').length).toBe(10)
   })
 
@@ -223,7 +227,7 @@ describe('the spinner in a session', () => {
     await $.command.run({ command: 'neuroflow:data-analyze', args: '' } as never)
     expect(await turns($, seen, 1)).toEqual(['Sauteing'])
     await $.command.run({ command: 'neuroflow:data-analyze', args: '' } as never)
-    expect(must((await turns($, seen, 1))[0], 'the word').startsWith('◌ ')).toBe(true)
+    expect(ALL_VERBS.includes(must((await turns($, seen, 1))[0], 'the word'))).toBe(true)
   })
 
   test('only where the mod is active: no project, the home folder and the plugin\'s own repository are left alone', { options: { runtime: 'observe' } }, async ($, on) => {
@@ -245,6 +249,6 @@ describe('the spinner in a session', () => {
     expect((await turn($, seen, 'terminal', { ...SPIN, message: 'Compacting conversation' })).words).toEqual(['Sauteing', 'Sauteing'])
     expect((await turn($, seen, 'desktop', { ...SPIN, word: 'Creating notes.md' })).words).toEqual(['Creating notes.md', 'Creating notes.md'])
     // Neither took the neuroscience turn: the next terminal turn still has it.
-    expect(must((await turns($, seen, 1))[0], 'the word').startsWith('◌ ')).toBe(true)
+    expect(ALL_VERBS.includes(must((await turns($, seen, 1))[0], 'the word'))).toBe(true)
   })
 })

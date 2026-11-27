@@ -341,6 +341,7 @@ Every release gets an English "What's new in X.Y.Z" video that covers **100% of 
 - **Alternation:** the mod alternates built-in and neuroscience verbs 1:1, drawn from a shuffle bag of 50 verbs in four groups (neuron, signal and dynamics, statistics and ML, memory).
 - **Phase weighting:** the project's phase draws 70% from its group and 30% from the rest.
 - **Spinner glyph:** a neuroscience verb replaces the spinner's star with the animated neuroflow "spike" (`◌ ○ ◎ ◉ ● ◉ ◎ ○`) in the theme's `suggestion` colour; reduced motion shows a static `◉`. If the mod can only rewrite the word, the fallback is a static `◌` before the verb.
+- **Decided (2026-11-28):** no ring at all. A mod cannot replace the star and keep Claude Code's stats, so the neuroscience verbs get their own look instead: lowercase, with a wave `~` in place of the ellipsis (`spiking ~` beside `Sauteing…`).
 - **Off switches:** the mod option `neuro_verbs: on | off`, and no change during `quiet` commands.
 - **Verify first:**
   - whether `ui.render{Spinner}` runs on every word change;

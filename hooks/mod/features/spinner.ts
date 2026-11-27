@@ -1,8 +1,8 @@
 // Spinner verbs — Claude Code's spinner alternates its own words with neuroscience verbs, 1:1 by turn.
 //
-// A neuroscience turn rewrites only the spinner's word (`◌ Spiking`): Claude Code keeps drawing its star, its animation
-// and its stats (elapsed time, tokens, effort), which reach no hook — the Spinner site carries `word`, `message`,
-// `suffix` and `mode` only. The other turn passes the line through untouched. The verbs, the phase weighting and the
+// A neuroscience turn rewrites only the spinner's word and suffix (`spiking ~`, lowercase, a wave for the ellipsis):
+// Claude Code keeps drawing its star, its animation and its stats (elapsed time, tokens, effort), which reach no hook —
+// the Spinner site carries `word`, `message`, `suffix` and `mode` only. The other turn passes the line through untouched. The verbs, the phase weighting and the
 // shuffle bags are lib/verbs.ts.
 //
 // Only where the mod is active (charter rule 23: a neuroflow project, not the home folder, not the plugin's own
@@ -15,7 +15,7 @@ import { atom, read } from 'claude-code'
 import type { On } from 'claude-code'
 
 import type { NfOptions } from '../lib/options'
-import { markedVerb, newPlan, nextTurn, verbPhase } from '../lib/verbs'
+import { neuroWord, newPlan, nextTurn, verbPhase } from '../lib/verbs'
 import type { SpinnerPlan } from '../lib/verbs'
 import { TURN_ENDS } from '../lib/matchers'
 import { isQuiet } from './scope'
@@ -65,6 +65,6 @@ export const registerSpinner = (on: On, opts: NfOptions): void => {
       verb = drawn.verb
       decided.set(key, verb)
     }
-    return verb === null ? next(e) : next({ ...e, props: { ...e.props, word: markedVerb(verb) } })
+    return verb === null ? next(e) : next({ ...e, props: { ...e.props, ...neuroWord(verb) } })
   }).catch(($, e, next) => next(e))
 }

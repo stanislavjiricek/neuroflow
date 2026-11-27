@@ -153,7 +153,7 @@ pause  logs  <span class="nf-key"><i>j:</i> ▾</span>  <span class="nf-key"><i>
 | Checks | Text hidden from human readers in documents from outside, reported after the model reads them; DOIs checked after manuscript writes and weekly for notices | `citations` and `runtime: on` for DOIs |
 | Context | A digest of the project's integrity facts as a neuroflow command starts — with this project's open tasks at every level (up to ten, team tasks included) and each level's habit from `tasks.py habits`, for the [finished-task check](../skills/neuroflow-core/SKILL.md) at the command's end (read once a session, never for `/neuroflow:tasks`); wiki pages a prompt names; up to three snippets from the [recall index](memory.md#recall) for a prompt you type (never a slash command), above a score threshold — the index is asked once per prompt with a 300 ms limit, and the prompt goes on without snippets past it; a capped digest of a linked flowie profile (no identity or wellbeing); the current and next phase marked in the slash menu | — |
 | Quiet | A `quiet` command such as `/idk` silences the band, status line and footer label until the next neuroflow command | — |
-| Spinner | In a project, every other turn a neuroscience verb behind neuroflow's `◌` in place of Claude Code's own word, its stats kept ([Spinner](#spinner)) | `neuro_verbs` |
+| Spinner | In a project, every other turn a neuroscience verb in neuroflow's look (`spiking ~`) in place of Claude Code's own word, its stats kept ([Spinner](#spinner)) | `neuro_verbs` |
 | Autoresearch driver | `/neuroflow:autoresearch drive <name>`: one iteration per turn, caps checked between turns, a stop key | `runtime: on` |
 | glia | In a project that uses [glia](glia.md): a card above the prompt as a session starts (what ran since your last visit, the queue, the running job, rules and limits, and why glia is not running here, a rule waiting for your approval, a login about to expire or rules that run on another machine), a line while a job runs, a toast when one fails, a warning when you edit a file the running job processes (its input or its recipe's script) — read from `.neuroflow/glia/local/status.json`; `/neuroflow:glia` with no flags opens the glia pane from `glia.py status` | `band` not `off` |
 
@@ -312,31 +312,35 @@ opens holding the keys; it works while the prompt has them (Esc first when a pan
 ## Spinner
 
 In a neuroflow project, Claude Code's spinner alternates, turn by turn, between its own word and a neuroscience verb —
-Claude Code's first. A neuroscience turn changes only the word: neuroflow's mark `◌` and the verb. Claude Code keeps
-drawing the rest of the line — its star and animation, the elapsed time, the tokens and the effort:
+Claude Code's first. A neuroscience verb has neuroflow's own look, so it never passes for one of Claude Code's: it is
+lowercase, like the wordmark, and a wave `~` stands where Claude Code draws its ellipsis. Only the word and that
+ending change; Claude Code keeps drawing the rest of the line — its star and animation, the elapsed time, the tokens
+and the effort:
 
 ```text
-✻ ◌ Bootstrapping… (12s · ↓ 1.2k tokens)
+✻ Sauteing… (4s · ↓ 310 tokens)
+✻ bootstrapping ~ (12s · ↓ 1.2k tokens)
 ```
 
-- **Fifty verbs in four groups.** Neuron (`Firing`, `Depolarizing`, `Pruning`, …), signal and dynamics
-  (`Oscillating`, `Phase-locking`, `Re-referencing`, …), statistics and ML (`Bootstrapping`, `Cross-validating`,
-  `ReLU-ing`, …) and memory (`Consolidating`, `Replaying`, `Dreaming`, `Encoding`).
+- **Fifty verbs in four groups.** Neuron (`firing`, `depolarizing`, `pruning`, …), signal and dynamics
+  (`oscillating`, `phase-locking`, `re-referencing`, …), statistics and ML (`bootstrapping`, `cross-validating`,
+  `ReLU-ing`, …) and memory (`consolidating`, `replaying`, `dreaming`, `encoding`). An acronym keeps its capitals.
 - **Weighted by the phase.** Seven verbs in ten come from the groups of the project's active phase (or of the running
   command), three from the others: `data` and `data-preprocess` signal; `data-analyze` statistics; `brain-build`,
   `brain-run` and `brain-optimize` neuron and dynamics; `ideation`, `paper` and `/neuroflow:wiki` memory and neuron.
   Any other phase gives each of the four groups a quarter of the verbs.
 - **No repeats.** The verbs come from shuffle bags: none comes twice before its round is over.
-- **Nothing that moves.** The mark is static; the only animation is Claude Code's own, under its own *Reduce motion*
+- **Nothing that moves.** The look is static; the only animation is Claude Code's own, under its own *Reduce motion*
   setting. So the mod reads no settings file for it.
 - **Left alone:** outside a neuroflow project, in your home folder and in the plugin's own repository (where the mod
   is not active); with `neuro_verbs: off`; during a `quiet` command such as `/idk` and the quiet after it; while
   Claude Code shows a message of its own in the line (compacting, for instance); and in the desktop app, whose
   spinner row says what the step is doing.
 
-Why only the word: Claude Code hands the spinner's hook its word, message, suffix and mode, but not the elapsed time,
-tokens or effort (checked on 2.1.292 and 2.1.332). A line the mod drew itself, with an animated spike in place of the
-star, would lose them. `◌` is one cell wide, so the verb sits where Claude Code's word would.
+Why only the word and its ending: Claude Code hands the spinner's hook its word, message, suffix and mode, but not the
+elapsed time, tokens or effort (checked on 2.1.292 and 2.1.332). A line the mod drew itself, with an animated spike in
+place of the star, would lose them. So the look lives in the word itself: lowercase, and the `~` one cell wide, so the
+line keeps its length.
 
 ---
 
@@ -367,7 +371,7 @@ them. Values are per user; per-project facts stay in `.neuroflow/`.
 | `guards` | `warn` · `enforce` | `warn` | `enforce` lets guards deny a tool call (only with `runtime: on`). `warn` says what a guard would have blocked. |
 | `band` | `off` · `quiet` · `normal` | `quiet` | The one-line band above the prompt. `quiet` shows only what needs attention. |
 | `citations` | `true` · `false` | `false` | After a turn that wrote a manuscript, grant, poster or report citing DOIs, look up the new DOIs with `cite_check.py`; once a week, re-check the manuscript's DOIs for retraction and correction notices. Needs `runtime: on` (it keeps a DOI cache in `.neuroflow/paper/`). |
-| `neuro_verbs` | `on` · `off` | `on` | In a project, every other turn Claude Code's spinner word is a neuroscience verb behind `◌`, weighted by the project's phase ([Spinner](#spinner)). `off` leaves the spinner alone. |
+| `neuro_verbs` | `on` · `off` | `on` | In a project, every other turn Claude Code's spinner word is a neuroscience verb in neuroflow's look (`spiking ~`), weighted by the project's phase ([Spinner](#spinner)). `off` leaves the spinner alone. |
 
 ## When the mod is not running
 

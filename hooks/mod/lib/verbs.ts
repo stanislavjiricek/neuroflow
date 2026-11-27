@@ -1,6 +1,7 @@
 // Neuroscience verbs for Claude Code's spinner — pure functions, no `$` (features/spinner.tsx hands them to the line).
 //
-// Turns alternate 1:1: one keeps Claude Code's own word, the next a neuroscience verb behind neuroflow's mark (`◌`).
+// Turns alternate 1:1: one keeps Claude Code's own word, the next a neuroscience verb in neuroflow's own look:
+// lowercase, like the wordmark, and a wave (`~`) where Claude Code draws its ellipsis (`spiking ~` beside `Sauteing…`).
 // Only the word is rewritten, so Claude Code keeps its star, its animation and its stats (elapsed time, tokens,
 // effort), which no prop of the Spinner site carries. Verbs come from shuffle bags, so none repeats within a round. A
 // phase with groups of its own draws FAVOURED_SHARE of the verbs from them and the rest from the others; without one,
@@ -14,18 +15,18 @@ export const VERB_GROUPS: readonly VerbGroup[] = ['neuron', 'signal', 'statistic
 /** The verbs, by group: neuron, signal and dynamics, statistics and ML, memory. */
 export const NEURO_VERBS: Readonly<Record<VerbGroup, readonly string[]>> = {
   neuron: [
-    'Firing', 'Spiking', 'Bursting', 'Depolarizing', 'Hyperpolarizing', 'Myelinating', 'Synapsing', 'Potentiating',
-    'Inhibiting', 'Gating', 'Pruning', 'Sprouting', 'Rewiring', 'Habituating',
+    'firing', 'spiking', 'bursting', 'depolarizing', 'hyperpolarizing', 'myelinating', 'synapsing', 'potentiating',
+    'inhibiting', 'gating', 'pruning', 'sprouting', 'rewiring', 'habituating',
   ],
   signal: [
-    'Oscillating', 'Fluctuating', 'Flowing', 'Resonating', 'Entraining', 'Phase-locking', 'Synchronizing', 'Bifurcating',
-    'Propagating', 'Integrating', 'Filtering', 'Epoching', 'Re-referencing', 'Detrending', 'Convolving', 'Band-passing',
+    'oscillating', 'fluctuating', 'flowing', 'resonating', 'entraining', 'phase-locking', 'synchronizing', 'bifurcating',
+    'propagating', 'integrating', 'filtering', 'epoching', 're-referencing', 'detrending', 'convolving', 'band-passing',
   ],
   statistics: [
-    'Regressing', 'Fitting', 'Overfitting', 'Bootstrapping', 'Permuting', 'Cross-validating', 'Backpropagating',
-    'Sigmoiding', 'ReLU-ing', 'Softmaxing', 'Saturating', 'XORing', 'Annealing', 'Simulating', 'Decoding', 'Thresholding',
+    'regressing', 'fitting', 'overfitting', 'bootstrapping', 'permuting', 'cross-validating', 'backpropagating',
+    'sigmoiding', 'ReLU-ing', 'softmaxing', 'saturating', 'XORing', 'annealing', 'simulating', 'decoding', 'thresholding',
   ],
-  memory: ['Consolidating', 'Replaying', 'Dreaming', 'Encoding'],
+  memory: ['consolidating', 'replaying', 'dreaming', 'encoding'],
 }
 
 export const ALL_VERBS: readonly string[] = VERB_GROUPS.flatMap(group => NEURO_VERBS[group])
@@ -98,12 +99,12 @@ export const drawVerb = (bag: VerbBag, phase: string | null, random: Random): { 
   const roll = random()
   let edge = 0
   const pool = pools.find(item => roll < (edge += item.share)) ?? pools[pools.length - 1]
-  if (pool === undefined) return { verb: ALL_VERBS[0] ?? 'Firing', bag: current }
+  if (pool === undefined) return { verb: ALL_VERBS[0] ?? 'firing', bag: current }
   const left = current.pools[pool.name] ?? []
   let round = left.length > 0 ? [...left] : shuffle(pool.verbs, random)
   if (left.length === 0 && round.length > 1 && round[0] === current.last) round = [...round.slice(1), ...round.slice(0, 1)]
   const [verb, ...rest] = round
-  const chosen = verb ?? ALL_VERBS[0] ?? 'Firing'
+  const chosen = verb ?? ALL_VERBS[0] ?? 'firing'
   return { verb: chosen, bag: { key, pools: { ...current.pools, [pool.name]: rest }, last: chosen } }
 }
 
@@ -114,8 +115,8 @@ export const nextTurn = (plan: SpinnerPlan, phase: string | null, random: Random
   return { plan: { slot: plan.slot + 1, bag: drawn.bag }, verb: drawn.verb }
 }
 
-/** neuroflow's mark in the terminal (neuroflow-develop → Visual style), before a neuroscience verb. Static: one cell. */
-export const VERB_MARK = '◌'
+/** What follows a neuroscience verb in place of Claude Code's ellipsis: a wave, static and one cell (`spiking ~`). */
+export const VERB_SUFFIX = ' ~'
 
-/** The word Claude Code's spinner draws on a neuroscience turn: `◌ Spiking`. */
-export const markedVerb = (verb: string): string => `${VERB_MARK} ${verb}`
+/** The Spinner props a neuroscience turn rewrites: the lowercase verb and the wave. Nothing else of the line. */
+export const neuroWord = (verb: string): { word: string; suffix: string } => ({ word: verb, suffix: VERB_SUFFIX })

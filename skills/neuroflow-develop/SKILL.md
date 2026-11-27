@@ -24,7 +24,7 @@ neuroflow/
 ├── .githooks/pre-push     ← local version-bump check (install_hooks.py)
 ├── scripts/
 │   └── automation/                  ← maintainer and CI scripts (stdlib)
-│       ├── repo_checks.py           ← the one implementation of every repo check (V1–V18)
+│       ├── repo_checks.py           ← the one implementation of every repo check (V1–V19)
 │       ├── validate_pr.py           ← runs repo_checks — CI on every PR, and locally
 │       ├── sentinel_check.py        ← daily report on the same checks
 │       ├── bump_version.py          ← bumps or syncs the four version sites
@@ -241,7 +241,7 @@ python scripts/automation/brand_assets.py           # --check: the same check th
 
 Two marks belong to the task boards, always with their word in the footer: `◆` a card of this project, `⬡` a team task on your flowie board (a pointer task, `/tasks` → Pointer tasks).
 
-Outside phases and dates a view may give one of these glyphs another job — `▸` marks the picked card or finding, `·` a row with no state to mark, `◌` (the mark) before a neuroscience verb in Claude Code's spinner (`hooks/mod/lib/verbs.ts`) — always with a word beside it. A file that still draws other marks — `/flowie`'s project timeline (`✓`) — moves to this legend when it is next changed.
+Outside phases and dates a view may give one of these glyphs another job — `▸` marks the picked card or finding, `·` a row with no state to mark — always with a word beside it. A file that still draws other marks — `/flowie`'s project timeline (`✓`) — moves to this legend when it is next changed.
 
 The mod's views (`hooks/mod/features/views.tsx`, `user.tsx`) draw this look with what every terminal has:
 

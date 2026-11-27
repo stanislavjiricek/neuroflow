@@ -358,10 +358,10 @@ Each view is drawn with characters: *note* every line below that does not hold.
 ### The spinner
 
 - [ ] Send four short prompts in the fixture project: the spinner alternates Claude Code's own word and a neuroscience
-  verb behind `◌` (`◌ Regressing`), starting with Claude Code's; the fixture's data-analyze phase gives mostly
-  statistics verbs.
+  verb in neuroflow's look, lowercase and ending in `~` (`regressing ~`), starting with Claude Code's; the fixture's
+  data-analyze phase gives mostly statistics verbs.
 - [ ] On a neuroscience turn Claude Code's star still animates and the elapsed time, tokens and effort still show after
-  the verb. *Note* whether your font draws `◌` as a dotted ring.
+  the verb. Claude Code's own words keep their `…`.
 - [ ] `/neuroflow:idk`: no verb of neuroflow's until the next neuroflow command. `neuro_verbs: off`, and a session in
   your home folder or outside a project: none at all.
 
