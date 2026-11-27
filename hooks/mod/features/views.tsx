@@ -7,6 +7,9 @@
 //  - /neuroflow:phase answered in code (M163, M011): a picker — arrows and Enter, or a click
 //  - /neuroflow:dashboard opens the pane; its integrity tab freezes, verifies and unfreezes a
 //    preregistration on a person's key press and confirmation (M018), through freeze.py
+//  - a request from the neuroflow app (features/app.ts reads ~/.neuroflow/app/requests.jsonl): the band offers the
+//    newest one after the drafted decision, a driven loop and a note capture — Enter puts its command in the prompt for
+//    the person to send, x dismisses it; either appends the request's new status line to the file
 //  - /neuroflow:tasks opens the task boards of every level — project, flowie, each hive (M070, M163); a move runs
 //    on Enter and the person's yes at project and flowie level, and goes into the prompt at a hive's for the person
 //    to send (rule 16)
@@ -62,6 +65,7 @@ import { KNOWN_SCHEMA, loadSnapshot, versionNotice } from '../lib/project'
 import { parseJson, runScript } from '../lib/scripts'
 import { MINE, TEAM, levelArgs, levelCardLine, levelSummary, loadTaskView, moveCommand, moveTargets, openColumnsOf, openingLevel, takeCommand, takenKeys, topCards } from '../lib/tasks'
 import { pendingBandItem, pendingText } from '../lib/workbench'
+import { markRequest, offeredRequest, requestText } from '../lib/app'
 import { TURN_ENDS } from '../lib/matchers'
 import { isQuiet } from './scope'
 import { NEWS_COMMAND, newsShows } from './status'
@@ -87,6 +91,7 @@ const keyAtAtom = atom({ plugin: 'neuroflow', key: 'keyAt' } as const, {})
 const keysLearnedAtom = atom({ plugin: 'neuroflow', key: 'keysLearned' } as const, null)
 const paneRingAtom = atom({ plugin: 'neuroflow', key: 'paneRing' } as const, {})
 const newsAtom = atom({ plugin: 'neuroflow', key: 'news' } as const, null)
+const appBridgeAtom = atom({ plugin: 'neuroflow', key: 'appBridge' } as const, null)
 
 const DASHBOARD = 'nf-dashboard'
 const PROJECTS_SCRIPT = 'skills/neuroflow-core/scripts/projects.py'
@@ -96,8 +101,12 @@ const BOARD = 'nf-board'
 const PANES_WITH_RING = /^(nf-dashboard|nf-board)$/
 /** $.store key: the ISO date on which the person hid the band (a preference, not research state). */
 const BAND_HIDDEN_ON = 'band.hiddenOn'
-/** The band's elements its ring starts on when it takes the keys: never one that writes or consents. */
-const BAND_TAKES: readonly string[] = ['nf-band-dashboard', 'nf-wellbeing']
+/**
+ * The band's elements its ring starts on when it takes the keys: never one that writes project memory, consents or
+ * starts a model turn. An app request's Enter only puts its command in the prompt (and records it taken in the app's
+ * own requests.jsonl): the person sends it.
+ */
+const BAND_TAKES: readonly string[] = ['nf-band-dashboard', 'nf-wellbeing', 'nf-app-take']
 
 // ── pure helpers (exported for tests) ──────────────────────────────────────────────────────────
 
@@ -1048,6 +1057,28 @@ const fillKey = async ($: EngineInterface, command: string, args: string): Promi
   $.ui.toast(filled ? `neuroflow: ${text} is in the prompt — Esc, then Enter sends it` : `neuroflow: run ${text} to apply your workbench changes`)
 }
 
+/**
+ * The band's Enter on a request from the app: its command goes into the prompt for the person to send (never run
+ * from here), and the request is marked taken — in this session at once, and in requests.jsonl as its last line, so
+ * no other session offers it again. x dismisses it the same way, with nothing in the prompt.
+ */
+const settleRequest = async ($: EngineInterface, id: string, take: boolean): Promise<void> => {
+  const bridge = await read($, appBridgeAtom)
+  const request = bridge?.pending.find(item => item.id === id)
+  if (bridge === null || request === undefined || bridge.handled.includes(id)) return
+  await update($, appBridgeAtom, current => (current === null ? null : { ...current, handled: [...current.handled, id].slice(-200) }))
+  if (take) {
+    const filled = await $.prompt.fill({ text: request.command }).then(result => result.isFilled, () => false)
+    $.ui.toast(filled ? `neuroflow: ${request.command} from the app is in the prompt — Esc, then Enter sends it` : `neuroflow: the app asks for ${request.command} — type it to run it`)
+  }
+  const io = ioOf($)
+  const home = await io.home()
+  if (home === undefined || home === '') return
+  if ((await markRequest(io, toSlash(home), id, take ? 'taken' : 'dismissed')) === 'failed') {
+    $.ui.toast(`neuroflow: could not mark the app's request ${take ? 'taken' : 'dismissed'} in ~/.neuroflow/app/requests.jsonl — this session will not offer it again`)
+  }
+}
+
 /** The check this session runs (one at a time): a second caller waits for the first. */
 let wellbeingChecking: Promise<void> | null = null
 
@@ -1586,10 +1617,14 @@ export const registerViews = (on: On, opts: NfOptions): void => {
     const columns = e.props.bodyColumns
     // The band's keys work once it holds the keyboard: the engine's chord says how, until it has been used.
     const hint = e.surface === 'terminal' && ((await read($, keysLearnedAtom)) ?? 0) < LEARNED_AFTER ? `${CHORD}: keys` : null
-    /** A band key: drawn as `k: text` (a plain Button), measured by the same words before anything is drawn. */
+    /**
+     * A band key: drawn as `k: text` (a plain Button), measured by the same words before anything is drawn. A key with
+     * no letter (`''`) is pressed only by Enter on it, or a click, and reads as its text alone.
+     */
     type Key = { element: string; hotkey: string; text: string; short?: string; onPress: () => unknown; autoFocus?: true }
     const key = (element: string, hotkey: string, text: string, onPress: () => unknown, short?: string): Key => ({ element, hotkey, text, onPress, ...(short === undefined ? {} : { short }) })
-    const labels = (keys: readonly Key[], short = false): string[] => keys.map(item => `${item.hotkey}: ${short ? (item.short ?? item.text) : item.text}`)
+    const labels = (keys: readonly Key[], short = false): string[] =>
+      keys.map(item => `${item.hotkey === '' ? '' : `${item.hotkey}: `}${short ? (item.short ?? item.text) : item.text}`)
     // The ring starts here when the band takes the keys: it writes and consents to nothing.
     const dashboard = (tab: NfDashboardTab): Key => ({ ...key('nf-band-dashboard', BAND.dashboard, 'dashboard', () => openDashboard($, tab)), autoFocus: true })
     /** The ring mark and the space after it, before the items. */
@@ -1631,7 +1666,7 @@ export const registerViews = (on: On, opts: NfOptions): void => {
               <Button
                 key={item.element}
                 label={fits.short ? (item.short ?? item.text) : item.text}
-                hotkey={item.hotkey}
+                {...(item.hotkey === '' ? {} : { hotkey: item.hotkey })}
                 plain
                 {...(item.autoFocus ? { autoFocus: true as const } : {})}
                 onPress={item.onPress}
@@ -1673,6 +1708,17 @@ export const registerViews = (on: On, opts: NfOptions): void => {
         1,
         [key('nf-capture-done', BAND.dismiss, 'stop', () => endCapture($))],
       )
+    }
+    // A request from the neuroflow app: the person asked for it there a moment ago, so it shows on a band hidden for
+    // today and in quiet mode too. The ring starts on Enter, which only fills the prompt; x dismisses.
+    const bridge = await read($, appBridgeAtom)
+    const asked = bridge === null ? { request: null, more: 0 } : offeredRequest(bridge.pending, bridge.handled)
+    if (asked.request !== null) {
+      const id = asked.request.id
+      return row([{ text: requestText(asked.request, asked.more), color: 'suggestion' }], 1, [
+        { ...key('nf-app-take', '', 'Enter: run', () => settleRequest($, id, true)), autoFocus: true },
+        key('nf-app-dismiss', BAND.dismiss, 'dismiss', () => settleRequest($, id, false)),
+      ])
     }
     // Hidden for today: the press sets the state (redraw now) and the store (kept across sessions).
     const isHidden = (await read($, bandHiddenAtom)) || (await $.store.get(BAND_HIDDEN_ON)) === isoDate(await $.clock.now())

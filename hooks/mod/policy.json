@@ -9,6 +9,7 @@
     "session.start",
     "tool.call",
     "turn.complete",
+    "turn.start",
     "ui.focus",
     "ui.render"
   ],
@@ -57,6 +58,7 @@
   "envWrites": [],
   "stateWrites": [
     "neuroflow.activeCommand",
+    "neuroflow.appBridge",
     "neuroflow.bandHidden",
     "neuroflow.boardLevel",
     "neuroflow.boardPick",

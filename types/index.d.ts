@@ -216,6 +216,35 @@ export type NfSnapshot = {
   consolidation?: string | null
 }
 
+/** A command the person sent from the neuroflow app to the live session (~/.neuroflow/app/requests.jsonl), still pending. */
+export type NfAppRequest = {
+  id: string
+  /** When the app asked, ms since the epoch. */
+  at: number
+  /** One line starting with `/`, as the person sent it. */
+  command: string
+  /** The project folder the app window was opened in; null for a window opened outside a project. */
+  project: string | null
+}
+
+/**
+ * The bridge from the app as this session sees it: the pending requests for this project, newest first, and the ids
+ * taken or dismissed here (also appended to requests.jsonl as their last line, which every session reads). A mirror
+ * of that file and per-session bookkeeping, never a second truth.
+ */
+export type NfAppBridge = {
+  pending: NfAppRequest[]
+  handled: string[]
+  /** `{size}:{mtimeMs}` of requests.jsonl when it was last read: an unchanged file is not read again. */
+  seen: string | null
+  /** The model turn running now (turn.start's id); null while idle, when the 5 s look runs. */
+  turn: string | null
+  /** The look's chain (the session start's time): a chain whose id is no longer this one stops. */
+  chain: number | null
+  /** When the look last ran (ms): a chain a hot reload cancelled is started again when a turn ends. */
+  lookedAt: number | null
+}
+
 /**
  * ~/.neuroflow/workbench/pending.json as workbench.py last wrote it (neuroflow-core → Workbench snapshot): how many
  * workbench changes wait for Claude Code, since when (`oldest`), and per level the board and the slugs they touch. As of
@@ -548,6 +577,10 @@ declare module 'claude-code' {
       /** The meeting /neuroflow:meeting --live runs, while its nf-meeting pane is open (null otherwise). */
       liveMeeting: NfLiveMeeting | null
       // </feature:meeting>
+      // <feature:app>
+      /** The bridge from the neuroflow app: requests the band offers (null outside an interactive project session). */
+      appBridge: NfAppBridge | null
+      // </feature:app>
     }
   }
 }
