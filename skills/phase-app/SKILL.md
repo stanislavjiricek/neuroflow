@@ -129,3 +129,43 @@ JSON; errors are `{error, finding?}` with a 4xx or 5xx status. Levels are `proje
 - Keep productivity statistics: presence (`refs/presence/{handle}`, opt-in with `app_presence: on`) is one commit
   replaced each time, with no history.
 - Listen on anything but `127.0.0.1`.
+
+## Lab operations
+
+`scripts/app_area_lab.py`, the view `Lab ops` (`/lab`, its tabs `?tab=roster|slots|resources|people`, run mode
+`?tab=run&run={id}`). Participants appear only by code; nothing here computes a statistic per person.
+
+| Where | What |
+|---|---|
+| project `.neuroflow/experiment/session-templates/{slug}.md` | a session template: `##` sections, `- [ ]` steps, `(N min)` at a step's end for a timer |
+| project `.neuroflow/experiment/runs/{YYYYMMDD}-{code}-{template}.jsonl` | one run, append-only: `start` (with the template's steps), `check`, `uncheck`, `timer`, `note`, `deviation`, `end` (its outcome also goes to the roster) |
+| project `.neuroflow/experiment/roster/{handle}.jsonl` | the coded roster, each person's own events (`scheduled`, `consented`, `completed`, `no-show`, `withdrawn`, `excluded`); the last event per code wins |
+| project `.neuroflow/ethics/status.md` `participant_cap` | the approval's cap, written by `/ethics`; its history is read from the file's git log |
+| hive `app/resources.json` | `resources` (the competences each needs, a keeper), `consumables`, `competences`, `onboarding` paths, `leaving` dates |
+| hive `app/bookings/{YYYY-MM}/{handle}.jsonl`, `app/consumables/{handle}.jsonl`, `app/competence/{handle}.jsonl`, `app/onboarding/{handle}.jsonl` | each person's own append-only lines (`merge=union`): bookings and their cancellations, use and restock, the sign-offs they gave, their own onboarding progress |
+| `~/.neuroflow/private/participants/{project}.json` | code → identity, `local` tier, outside every repository |
+
+- **The ethics gate** (`/ethics` → The gate) closes starting a run and scheduling, consenting or completing a code;
+  a withdrawal, an exclusion and a no-show are always recorded. A consent beyond `participant_cap` is refused
+  (finding `cap`).
+- **The identity key** never lands in a tracked path: the write is refused when the file would sit inside a git work
+  tree that does not ignore it (`identity-tracked`). It never shows on a shared screen or in the overview, and a
+  prompt to a model carries it only through `for_model`, which adds it only under `ai_processing: identifiable` set by
+  a person. A label or note that looks like an email address or a phone number is refused (`contact-details`).
+- **Bookings:** a known overlap on one resource is refused (`double-booking`); overlaps that arrive through a merge
+  show as a conflict on both bookings, and only the person who booked cancels their own (`not-yours`). A resource that
+  needs a competence books only for a person with a sign-off (`competence`); nobody signs themselves off (`self`). A
+  participant slot writes the booking (naming the project, never the code) and a `scheduled` roster event with the
+  slot.
+- **Sync:** project writes stay in the working tree (`local`); hive writes wait for the confirmed push (`pending`):
+  none of them is a live-sync category.
+
+| Route | What |
+|---|---|
+| `GET /api/lab` | `{handle, screen, hives, project: {name, gate, cap: {cap, counted, left, history}, templates, roster, runs} \| null}` |
+| `GET /api/lab/template?slug=`, `POST /api/lab/template` `{slug, text}` | one template, parsed, with its text; save one |
+| `GET /api/lab/run?id=`, `POST /api/lab/run/start` `{template, code}`, `POST /api/lab/run/log` `{id, kind, step?, text?, action?, outcome?}` | a run's state; start one; log one entry |
+| `POST /api/lab/roster` `{code, status, group?, note?, start?, end?}` | one roster event |
+| `GET /api/lab/identity`, `POST /api/lab/identity` `{code, label}` | this machine's identity key (`label: null` removes one) |
+| `GET /api/lab/hive?level=&from=&to=` | resources, bookings, conflicts, consumables, competences, people, the sign-off matrix, onboarding, departures |
+| `POST /api/lab/book` `{level, resource, start, end, purpose?, code?}`, `/book/cancel` `{level, id}`, `/consumable` `{level, item, delta, note?}`, `/competence` `{level, who, competence, granted}`, `/onboarding` `{level, path, step, done}`, `/resources` `{level, resources?, consumables?, competences?, onboarding?, leaving?}` | the hive writes |

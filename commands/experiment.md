@@ -81,6 +81,10 @@ Cover LSL outlet/inlet setup, trigger box wiring, synchronisation between stream
 
 Check stream health with `python <phase-tool-validate base dir>/scripts/lsl_check.py` (lists the streams on the network; `--stream NAME --duration 10` measures rate, gaps, clock offset and latency for named streams only). Exit 0 = healthy, 1 = findings (if nothing resolves, follow its multicast and firewall hint), 2 = pylsl not installed.
 
+## Session templates, runs and the coded roster
+
+For running participants, offer a session template: a Markdown checklist in `.neuroflow/experiment/session-templates/{slug}.md` (`##` sections, `- [ ]` steps, `(10 min)` at the end of a step for a timer). The app's run mode (`/app`, Lab ops) works through it and logs each run to `.neuroflow/experiment/runs/`; its roster keeps participants by code only in `.neuroflow/experiment/roster/{handle}.jsonl` (formats: `neuroflow:phase-app` → Lab operations). Never write a name or contact detail into these files, and never put a code-to-identity key in the project: it stays in the ethics-approved store or on the person's machine, outside every repository. Scheduling and running sessions stay behind the gate above.
+
 ---
 
 ## At end
