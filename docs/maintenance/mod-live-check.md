@@ -283,6 +283,18 @@ Each view is drawn with characters: *note* every line below that does not hold.
 - [ ] Light theme and 16 colours: the dim text, the warnings and the errors stay readable; nothing is drawn on a
   background colour except the engine's own focus highlight.
 
+### The spinner
+
+- [ ] Send four short prompts in the fixture project: the spinner alternates Claude Code's own line and a neuroscience
+  verb, starting with Claude Code's; the fixture's data-analyze phase gives mostly statistics verbs (`Regressing`,
+  `Bootstrapping`, …).
+- [ ] On a neuroscience turn the spike (`◌ ○ ◎ ◉ ●`) stands where the star was, in the theme's suggestion colour, and
+  the time after the verb counts on. *Note* whether any frame moves the verb (a glyph two cells wide) and whether your
+  font draws `◎`.
+- [ ] `"prefersReducedMotion": true` in `~/.claude/settings.json` (Claude Code's own "Reduce motion"), then a new
+  session: a still `◉`.
+- [ ] `/neuroflow:idk`: no verb of neuroflow's until the next neuroflow command. `neuro_verbs: off`: none at all.
+
 ### Typeahead
 
 - [ ] Type `/neuroflow:phase da`: under Claude Code's own rows, `data`, `data-analyze` and `data-preprocess` with
