@@ -289,6 +289,12 @@ export type NfDrive = {
   costAtStart: number | null
 }
 
+/**
+ * The what's-new notice after an update (skills/neuroflow-core/scripts/news.py --state): the band shows `line` until
+ * /neuroflow:news runs or `until` (epoch ms; null when unknown) has passed.
+ */
+export type NfNews = { version: string; line: string; until: number | null }
+
 /** The neuroflow command running in this turn, if any. */
 export type NfActiveCommand = { name: string; phase: string; lifecycle: string; startedAt: number }
 
@@ -333,6 +339,8 @@ declare module 'claude-code' {
       draftedDecision: NfDraftedDecision | null
       // </feature:bookkeeping>
       // <feature:status>
+      /** The what's-new notice the band shows this session (null when none is due, or once /neuroflow:news ran). */
+      news: NfNews | null
       // </feature:status>
       // <feature:guards>
       /** Whether this machine is an HPC login node (null until the first shell call checks). */

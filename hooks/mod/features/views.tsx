@@ -21,7 +21,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On } from 'claude-code'
 
-import type { NfBoard, NfCard, NfDashboardTab, NfDraftedDecision, NfDrive, NfFlowieSync, NfLoopView, NfSnapshot, NfTaskLevel, NfTaskView } from '../../../types'
+import type { NfBoard, NfCard, NfDashboardTab, NfDraftedDecision, NfDrive, NfFlowieSync, NfLoopView, NfNews, NfSnapshot, NfTaskLevel, NfTaskView } from '../../../types'
 import { completions } from '../lib/complete'
 import { setActivePhase } from '../lib/config'
 import { NO_SYNC, SYNC_QUEUE, asQueue, checkRemoteEntry, enqueue, syncState } from '../lib/flowiesync'
@@ -62,6 +62,7 @@ import { parseJson, runScript } from '../lib/scripts'
 import { MINE, levelArgs, levelCardLine, levelSummary, loadTaskView, moveCommand, moveTargets, openColumnsOf, openingLevel, topCards } from '../lib/tasks'
 import { pendingBandItem, pendingText } from '../lib/workbench'
 import { isQuiet } from './scope'
+import { NEWS_COMMAND, newsShows } from './status'
 
 const scopeAtom = atom({ plugin: 'neuroflow', key: 'scope' } as const, null)
 const snapshotAtom = atom({ plugin: 'neuroflow', key: 'snapshot' } as const, null)
@@ -83,6 +84,7 @@ const openedAtAtom = atom({ plugin: 'neuroflow', key: 'openedAt' } as const, {})
 const keyAtAtom = atom({ plugin: 'neuroflow', key: 'keyAt' } as const, {})
 const keysLearnedAtom = atom({ plugin: 'neuroflow', key: 'keysLearned' } as const, null)
 const paneRingAtom = atom({ plugin: 'neuroflow', key: 'paneRing' } as const, {})
+const newsAtom = atom({ plugin: 'neuroflow', key: 'news' } as const, null)
 
 const DASHBOARD = 'nf-dashboard'
 const PROJECTS_SCRIPT = 'skills/neuroflow-core/scripts/projects.py'
@@ -98,7 +100,8 @@ const BAND_TAKES: readonly string[] = ['nf-band-dashboard', 'nf-wellbeing']
 export type Tone = 'error' | 'warning' | 'success' | 'suggestion' | 'subtle'
 /** A press on the band runs one neuroflow command (the person's explicit request); `fill` puts it in the prompt instead. */
 export type BandAction = { key: string; label: string; hotkey: string; command: string; args: string; fill?: boolean }
-export type BandItem = { level: 'alert' | 'warn' | 'info'; glyph: string; text: string; actions?: BandAction[] }
+/** `quietToo`: an info item the quiet band shows as well (the what's-new notice); an empty glyph draws none. */
+export type BandItem = { level: 'alert' | 'warn' | 'info'; glyph: string; text: string; actions?: BandAction[]; quietToo?: true }
 
 export const when = (days: number): string => (days === 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days`)
 
@@ -138,8 +141,23 @@ export const flowieSyncItem = (sync: NfFlowieSync | null): BandItem | null => {
  */
 export const keyFillsPrompt = (sync: NfFlowieSync | null): boolean => sync !== null && sync.pending.length > 0 && !sync.isHeld
 
-/** What the band may show, most urgent first. Quiet mode keeps alerts and warnings only. */
-export const bandItems = (snap: NfSnapshot, quiet: boolean, sync: NfFlowieSync | null = null): BandItem[] => {
+/**
+ * The what's-new notice after an update (news.py --state; neuroflow-core → Command lifecycle, step 3): its line after
+ * the band's mark, `◌ neuroflow X · what's new — /news`, with the key that runs /neuroflow:news.
+ */
+export const newsBandItem = (news: NfNews): BandItem => ({
+  level: 'info',
+  glyph: '',
+  text: news.line,
+  quietToo: true,
+  actions: [{ key: 'nf-news', label: "what's new", hotkey: BAND.news, command: NEWS_COMMAND, args: '' }],
+})
+
+/**
+ * What the band may show, most urgent first. Quiet mode keeps alerts and warnings only, and the what's-new notice
+ * (`news`, passed only while it shows), which waits behind them and the version notice.
+ */
+export const bandItems = (snap: NfSnapshot, quiet: boolean, sync: NfFlowieSync | null = null, news: NfNews | null = null): BandItem[] => {
   const items: BandItem[] = []
   const ethics = snap.ethics
   if (ethics !== null && (ethics.status === 'expired' || ethics.status === 'withdrawn')) {
@@ -195,6 +213,7 @@ export const bandItems = (snap: NfSnapshot, quiet: boolean, sync: NfFlowieSync |
       actions: [{ key: 'nf-migrate', label: 'migrate', hotkey: BAND.migrate, command: 'neuroflow:migrate', args: '' }],
     })
   }
+  if (news !== null) items.push(newsBandItem(news))
   if (!quiet) {
     if (snap.wikiPending > 0) {
       items.push({
@@ -212,18 +231,18 @@ export const bandItems = (snap: NfSnapshot, quiet: boolean, sync: NfFlowieSync |
   }
   const rank = { alert: 0, warn: 1, info: 2 } as const
   const sorted = [...items].sort((a, b) => rank[a.level] - rank[b.level])
-  return quiet ? sorted.filter(item => item.level !== 'info') : sorted
+  return quiet ? sorted.filter(item => item.level !== 'info' || item.quietToo === true) : sorted
 }
 
 /**
- * The keys the band offers for the items it shows: the first item's own, and the version notice's migrate key
- * wherever the notice stands among them (a key already taken is not offered twice).
+ * The keys the band offers for the items it shows: the first item's own, and the version notice's migrate key and the
+ * what's-new notice's key wherever the notice stands among them (a key already taken is not offered twice).
  */
 export const bandActions = (shown: readonly BandItem[]): BandAction[] => {
   const actions = [...(shown[0]?.actions ?? [])]
   for (const item of shown.slice(1)) {
     for (const action of item.actions ?? []) {
-      if (action.key === 'nf-migrate' && !actions.some(taken => taken.key === action.key || taken.hotkey === action.hotkey)) actions.push(action)
+      if ((action.key === 'nf-migrate' || action.key === 'nf-news') && !actions.some(taken => taken.key === action.key || taken.hotkey === action.hotkey)) actions.push(action)
     }
   }
   return actions
@@ -961,6 +980,8 @@ const runKey = async ($: EngineInterface, command: string, args: string, ask?: A
   }
   if (ask !== undefined && !(await confirm($, ask.question, 'Not now', ask.yes, ask.header, ask.pane))) return false
   await $.command.run({ command, args })
+  // A key's command does not reach the mod's own command.run hooks, so the band drops the what's-new notice here.
+  if (command === NEWS_COMMAND) await update($, newsAtom, () => null)
   return true
 }
 
@@ -1621,7 +1642,8 @@ export const registerViews = (on: On, opts: NfOptions): void => {
     if (isHidden) return next(e)
     const snap = await read($, snapshotAtom)
     if (snap === null) return next(e)
-    const items = bandItems(snap, opts.band === 'quiet', await read($, flowieSyncAtom))
+    const news = await read($, newsAtom)
+    const items = bandItems(snap, opts.band === 'quiet', await read($, flowieSyncAtom), newsShows(news, await $.clock.now()) ? news : null)
     // Self-reported wellbeing (M146, opt-in in flowie): one field, no scores kept anywhere but the file. The ring
     // starts in the field, so ^X Tab and the scores are all it takes.
     const idle = (await read($, activeCommandAtom)) === null
@@ -1661,7 +1683,7 @@ export const registerViews = (on: On, opts: NfOptions): void => {
     // A second item stays only where it fits beside the keys it would bring; the first always shows.
     const shown = offered.slice(0, plan(offered.length, items.length, fixed(offered)).items)
     return row(
-      shown.map(item => ({ text: `${item.glyph} ${item.text}`, color: item.level === 'alert' ? 'error' : item.level === 'warn' ? 'warning' : 'suggestion' })),
+      shown.map(item => ({ text: item.glyph === '' ? item.text : `${item.glyph} ${item.text}`, color: item.level === 'alert' ? 'error' : item.level === 'warn' ? 'warning' : 'suggestion' })),
       items.length,
       fixed(shown),
     )
