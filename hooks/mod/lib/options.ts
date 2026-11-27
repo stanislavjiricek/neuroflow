@@ -13,6 +13,8 @@ export type NfOptions = {
   band: 'off' | 'quiet' | 'normal'
   /** check DOIs of citations after manuscript writes */
   citations: boolean
+  /** on: the spinner alternates Claude Code's words with neuroscience verbs. off: the spinner is left alone. */
+  neuroVerbs: 'on' | 'off'
 }
 
 const pick = <T extends string>(value: unknown, allowed: readonly T[], fallback: T): T =>
@@ -23,6 +25,7 @@ export const readOptions = (options: PluginOptions): NfOptions => ({
   guards: pick(options.guards, ['warn', 'enforce'] as const, 'warn'),
   band: pick(options.band, ['off', 'quiet', 'normal'] as const, 'quiet'),
   citations: options.citations === true,
+  neuroVerbs: pick(options.neuro_verbs, ['on', 'off'] as const, 'on'),
 })
 
 /** True when a guard may actually deny (never in observe mode). */
