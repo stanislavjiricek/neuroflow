@@ -197,6 +197,9 @@ class ServerTest(unittest.TestCase):
         levels = {r["level"] for r in sync["repos"]}
         self.assertEqual(levels, {"flowie", "hive:example-lab-hive"}, "the project is not a git repository here")
         self.assertTrue(all("key" not in r for r in sync["repos"]))
+        self.assertTrue(all(r["remote"] in (None, True, False) for r in sync["repos"]))
+        unchecked = [r for r in sync["repos"] if r["last"] is None and r["state"] == "synced"]
+        self.assertTrue(all(r["remote"] is not True for r in unchecked), "no remote is claimed before a check found one")
 
     def test_settings_round_trip_and_known_keys_only(self) -> None:
         status, result = self.post("/api/settings", {"settings": {"theme": "dark", "notify": {"chat": True}},

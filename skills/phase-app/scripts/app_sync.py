@@ -110,6 +110,7 @@ class Repo:
     behind: int = 0
     last: str | None = None  # the last successful check, ISO
     remote: bool = True
+    checked: bool = False  # whether a check has run: until then the API says remote is unknown (null)
     branch: str | None = None
     error: str | None = None
     conflict: dict | None = None
@@ -122,7 +123,7 @@ class Repo:
 
     def view(self) -> dict:
         return {"key": self.key, "kind": self.kind, "repo": self.org_repo, "state": self.state, "ahead": self.ahead,
-                "behind": self.behind, "last": self.last, "remote": self.remote, "branch": self.branch,
+                "behind": self.behind, "last": self.last, "remote": self.remote if self.checked else None, "branch": self.branch,
                 "error": self.error, "conflict": self.conflict, "pending": sorted(self.pending),
                 "queued": self.push_due is not None}
 
@@ -246,6 +247,7 @@ class SyncEngine:
         repo = self.repo(key)
         with repo.lock:
             branch, upstream = self.upstream(repo)
+            repo.checked = True
             if upstream is None or not branch:
                 repo.remote = False
                 self.set_state(repo, "synced")
