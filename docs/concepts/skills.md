@@ -83,6 +83,7 @@ Each research phase has a corresponding skill that orients Claude's approach, su
 | `neuroflow:phase-fails` | `/fails` |
 | `neuroflow:phase-output` | `/output` |
 | `neuroflow:phase-pipeline` | `/pipeline` |
+| `neuroflow:phase-glia` | `/glia` |
 | `neuroflow:phase-search` | `/search` |
 | `neuroflow:phase-flowie` | `/flowie` |
 | `neuroflow:phase-hive` | `/hive` |

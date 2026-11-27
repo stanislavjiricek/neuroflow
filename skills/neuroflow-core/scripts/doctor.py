@@ -15,6 +15,8 @@ which is `nf_check.py` / `/sentinel`):
   waiting in ~/.neuroflow/flowie-sync.log — /neuroflow:flowie --sync resolves all three
 - the recall index (~/.neuroflow/index/recall.sqlite, recall.py): its size, last update, and whether this
   Python's SQLite has FTS5 — information only, since /search falls back to flow.md without it
+- glia, when it is set up here or the project has glia rules: installed and running, the Claude Code login it
+  uses (valid, expiring), and its last error
 
 Usage:
     python doctor.py [--project PATH] [--json]
@@ -316,6 +318,63 @@ def check_recall(checks: list[dict], home: Path | None) -> None:
     check(checks, "recall", "ok", f"recall index: {chunks} chunks, {size / 1_048_576:.1f} MB, updated {updated} (FTS5 available)")
 
 
+def _load_glia():
+    """glia.py (phase-glia) is the one home of glia's service and login state; None when it is not there."""
+    path = Path(__file__).resolve().parents[2] / "phase-glia" / "scripts" / "glia.py"
+    if not path.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("glia_for_doctor", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    try:
+        spec.loader.exec_module(module)
+    except Exception:  # noqa: BLE001 — a broken glia.py must not stop the other checks
+        return None
+    return module
+
+
+def check_glia(checks: list[dict], home: Path | None, project: Path, now: float) -> None:
+    """glia (optional): installed and running on this machine, the Claude Code login it uses, and its last error.
+
+    Says nothing when glia is neither set up on this machine nor used by the project. Reads glia's own files only."""
+    if home is None:
+        return
+    gdir = home / ".neuroflow" / "glia"
+    rules = project / ".neuroflow" / "glia" / "rules.json"
+    if not gdir.is_dir() and not rules.is_file():
+        return
+    glia = _load_glia()
+    if glia is None:
+        check(checks, "glia", "info", "glia files found, but this neuroflow has no glia.py to read them")
+        return
+    service = glia.service_info(glia.Ctx(home=home, now=lambda: now))
+    if not service["installed"]:
+        status = "warn" if rules.is_file() else "info"
+        check(checks, "glia", status, "glia is not installed on this machine" + (" — this project has glia rules: /neuroflow:glia --install" if rules.is_file() else ""))
+    elif service["running"]:
+        check(checks, "glia", "ok", f"glia is installed ({service['kind']}) and running")
+    else:
+        beat = service["heartbeat"]
+        check(checks, "glia", "warn", f"glia is installed ({service['kind']}) but not running" + (f" — last seen {beat}" if beat else "")
+              + " — /neuroflow:glia says why; /neuroflow:glia --install registers it again")
+    machine = glia.read_json(gdir / "machine.json", {})
+    auth = machine.get("auth") or {}
+    if auth.get("checked_at"):
+        if not auth.get("logged_in"):
+            check(checks, "glia-login", "warn", f"glia's Claude Code login is not valid (checked {auth['checked_at']}) — claude auth login, or claude setup-token on a headless machine")
+        elif auth.get("expiring"):
+            check(checks, "glia-login", "warn", f"glia's Claude Code login expires {auth.get('expires_at')} — log in again before then")
+        else:
+            until = f" until {auth['expires_at']}" if auth.get("expires_at") else ""
+            check(checks, "glia-login", "ok", f"glia's Claude Code login is valid{until} (checked {auth['checked_at']})")
+    errors = [e for e in (machine.get("last_error"), glia.read_json(project / ".neuroflow" / "glia" / "local" / "status.json", {}).get("last_error"))
+              if isinstance(e, dict) and e.get("message")]
+    if errors:
+        last = max(errors, key=lambda e: str(e.get("at") or ""))
+        where = f" in rule {last['rule']}" if last.get("rule") else ""
+        check(checks, "glia-error", "info", f"glia's last error{where} ({last.get('at')}): {last['message']} — /neuroflow:glia --logs")
+
+
 def utf8_stdio() -> None:
     """Make stdout and stderr UTF-8, so a path in any script survives a Windows pipe."""
     for stream in (sys.stdout, sys.stderr):
@@ -350,6 +409,7 @@ def main(argv: list[str] | None = None) -> int:
     check_git_files(checks, project)
     check_flowie(checks, home)
     check_recall(checks, home)
+    check_glia(checks, home, project, now)
     if args.json:
         print(json.dumps({"project": str(project), "checks": checks}, indent=1))
     else:

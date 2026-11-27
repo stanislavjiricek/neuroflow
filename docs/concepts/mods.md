@@ -113,6 +113,7 @@ move "Rerun ICA" →  inbox  ready  <span class="nf-ring">review</span>  meeting
 | Quiet | A `quiet` command such as `/idk` silences the band, status line and footer label until the next neuroflow command | — |
 | Spinner | In a project, every other turn a neuroscience verb behind neuroflow's `◌` in place of Claude Code's own word, its stats kept ([Spinner](#spinner)) | `neuro_verbs` |
 | Autoresearch driver | `/neuroflow:autoresearch drive <name>`: one iteration per turn, caps checked between turns, a stop key | `runtime: on` |
+| glia | In a project that uses [glia](glia.md): a card above the prompt as a session starts (what ran since your last visit, the queue, the running job, rules and limits, and why glia is not running here, a rule waiting for your approval, a login about to expire or rules that run on another machine), a line while a job runs, a toast when one fails — read from `.neuroflow/glia/local/status.json` only | `band` not `off` |
 
 When changes you made on your claude.ai [workbench](workbench.md) wait for Claude Code (as `~/.neuroflow/workbench/pending.json`
 last recorded them), the band says how many and `a` puts `/neuroflow:tasks --apply-web` in the prompt for you to send;

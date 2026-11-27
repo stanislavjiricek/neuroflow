@@ -67,6 +67,7 @@
     "neuroflow.drive",
     "neuroflow.flowieSync",
     "neuroflow.gitAlias",
+    "neuroflow.glia",
     "neuroflow.keyAt",
     "neuroflow.keysLearned",
     "neuroflow.loginNode",

@@ -371,6 +371,17 @@ class MigrateTest(unittest.TestCase):
 
     # -- git files and instruction blocks -------------------------------------
 
+    def test_an_older_gitignore_gets_the_glia_line(self) -> None:
+        self.write(".neuroflow/project_config.md", "---\nnf_schema: 1\nactive_phase: paper\n---\n")
+        older = [line for line in migrate.sc.GITIGNORE_LINES if line != ".neuroflow/glia/local/"]
+        self.write(".gitignore", "\n".join(older) + "\n")
+        self.migrate("--apply")
+        ignore = self.read(".gitignore").splitlines()
+        self.assertIn(".neuroflow/glia/local/", ignore, "glia's machine-local state is never committed")
+        self.assertEqual(ignore.count(".neuroflow/glia/local/"), 1)
+        self.migrate("--apply")
+        self.assertEqual(self.read(".gitignore").splitlines().count(".neuroflow/glia/local/"), 1, "added once")
+
     def test_git_lines_and_blocks(self) -> None:
         self.write(".neuroflow/project_config.md", "---\nnf_schema: 1\nactive_phase: paper\n---\n")
         self.write(".gitignore", "node_modules/\n")

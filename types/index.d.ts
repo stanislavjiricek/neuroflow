@@ -53,6 +53,49 @@ export type NfMeeting = {
   openActions: number
 }
 
+/** One glia rule's state on this machine (glia.py status: active, unapproved, changed, paused, other-host, …). */
+export type NfGliaRule = { id: string; state: string; detail: string; runsOn: string | null }
+
+/** One glia limit with what its current period has used (null for a per-run limit). */
+export type NfGliaLimit = { metric: string; max: number; per: string; scope: string; onHit: string; used: number | null; hit: boolean; rule: string | null }
+
+/** One glia run from status.json's recent list; times in ms since the epoch. */
+export type NfGliaRun = { at: number | null; rule: string; unit: string; job: string; status: string; usd: number; error: string | null }
+
+/** .neuroflow/glia/local/status.json as the mod reads it (written by glia.py; the mod never writes it). Times in ms. */
+export type NfGliaStatus = {
+  host: string | null
+  machineOn: boolean
+  installed: boolean
+  heartbeat: number | null
+  stopped: boolean
+  paused: boolean
+  running: { rule: string; unit: string; since: number | null } | null
+  queued: number
+  settling: number
+  rules: NfGliaRule[]
+  limits: NfGliaLimit[]
+  recent: NfGliaRun[]
+  seenAt: number | null
+  sinceSeen: { done: number; failed: number; usd: number }
+  login: { loggedIn: boolean | null; expiresAt: number | null; expiring: boolean }
+  usageWaitUntil: number | null
+  writtenAt: number | null
+}
+
+/** What the glia feature keeps: the status, whether the session's start card still shows, and what was toasted. */
+export type NfGliaView = {
+  status: NfGliaStatus
+  /** The card above the prompt shows until the person sends a prompt. */
+  card: boolean
+  /** Runs after this time count as "since your last visit" (ms; null: never visited). */
+  since: number | null
+  /** When this session started watching (ms): only runs that fail after it are toasted. */
+  watchingSince: number
+  /** Jobs already toasted as failed this session. */
+  toasted: string[]
+}
+
 /** One row of a phase's autoresearch pointer registry. */
 export type NfLoop = { phase: string; name: string; location: string; iterations: string; best: string; status: string }
 
@@ -415,6 +458,10 @@ declare module 'claude-code' {
       /** The card picked in the review pane (its file name). */
       wikiPick: string | null
       // </feature:user>
+      // <feature:glia>
+      /** glia's state in this project, from .neuroflow/glia/local/status.json (null: the project does not use glia). */
+      glia: NfGliaView | null
+      // </feature:glia>
     }
   }
 }

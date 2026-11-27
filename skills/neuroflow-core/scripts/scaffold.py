@@ -52,6 +52,7 @@ GITIGNORE_LINES = [
     ".neuroflow/flowie/",
     ".neuroflow/paper/xray-*",
     ".neuroflow/wiki/.pending/",
+    ".neuroflow/glia/local/",
 ]
 GITIGNORE_HEADER = "# neuroflow: local-only project memory, never committed (neuroflow-core, Sharing tiers)"
 

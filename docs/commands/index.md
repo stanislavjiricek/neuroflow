@@ -91,6 +91,7 @@ flowchart LR
 | [`/ethics`](ethics.md) | Ethics and IRB workflow — protocol submissions and amendments, versioned consent forms, approval status and expiry; the hard gate before any human data collection |
 | [`/git`](git.md) | Context-aware git utility — smart push/pull, commit message generation, branch management, and PR creation with shorthand aliases |
 | [`/pipeline`](pipeline.md) | Define and run a multi-step research pipeline — one step per invocation from a saved plan; interactive by default, or `--executor` for brutal mode (no questions) |
+| [`/glia`](glia.md) | Optional background automation on one machine — runs approved recipes when new data settles or on a schedule, within limits; never commits or pushes |
 | [`/autoresearch`](autoresearch.md) | Open-ended improvement loop for any research artifact — one focused change per iteration, judged against the current best, kept or reverted, with a per-loop wiki as memory; stops at the caps you set or when you stop it |
 | [`/output`](output.md) | Export project memory or the whole project — pack as a zip archive or copy to a folder for sharing, archiving, or handoff |
 | [`/slideshow`](slideshow.md) | Build a presentation from selected areas of the project — pick phases, figures and key findings, get a structured slide deck ready to export |
