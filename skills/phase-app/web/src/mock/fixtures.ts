@@ -48,8 +48,10 @@ export function isoAt(today: string, offset: number, hhmm: string): string {
   return `${isoDay(today, offset)}T${hhmm}:00Z`
 }
 
+/** A card as app_data.board sends it: tasks.py board, plus `tags` and `blocked_by` (always lists) and the
+ * frontmatter scalars a task file has (phase, meeting_item, meeting_note, created, updated). */
 function card(c: Partial<Card> & Pick<Card, 'slug' | 'title' | 'column'>): Card & { own: boolean } {
-  return { folder: c.column, owner: null, due: null, project: 'oddball-eeg', ...c, own: c.owner === 'jana' }
+  return { folder: c.column, owner: null, due: null, project: 'oddball-eeg', tags: [], blocked_by: [], ...c, own: c.owner === 'jana' }
 }
 
 /** A short list for unit tests; the dev and preview servers read the real commands/*.md instead. */
@@ -151,6 +153,7 @@ export function makeFixtures(today: string, commands: CommandInfo[] = SAMPLE_COM
       session(-9, '11:05', 'data', 'BIDS validator clean for 24 participants'),
       session(-30, '14:20', 'tool-validate', 'Marker latency 2.1 ms ± 0.4 against the photodiode'),
     ],
+    repos: [],
   }
 
   const boards: Record<string, Board> = {
@@ -158,7 +161,7 @@ export function makeFixtures(today: string, commands: CommandInfo[] = SAMPLE_COM
       level: 'project',
       columns: COLUMNS,
       cards: [
-        card({ slug: 'ica-remaining', title: 'Run ICA for sub-07 to sub-24', column: 'active', owner: 'jana', due: day(5) }),
+        card({ slug: 'ica-remaining', title: 'Run ICA for sub-07 to sub-24', column: 'active', owner: 'jana', due: day(5), tags: ['eeg', 'ica'], phase: 'data-preprocess', created: day(-6), updated: day(-1) }),
         card({ slug: 'qc-report', title: 'QC report to Alex', column: 'active', owner: 'jana', due: day(2) }),
         card({ slug: 'epoch-threshold', title: 'Document the epoch rejection threshold', column: 'review', owner: 'jana' }),
         card({ slug: 'line-noise', title: 'Check line noise in the second lab', column: 'ready', owner: 'alex', due: day(9) }),
@@ -192,7 +195,7 @@ export function makeFixtures(today: string, commands: CommandInfo[] = SAMPLE_COM
       cards: [
         card({ slug: 'share-channel-map', title: 'Share the channel map with the lab', column: 'ready', owner: 'jana', due: day(-3) }),
         card({ slug: 'cap-sizes', title: 'Order two medium caps', column: 'active', owner: 'alex', due: day(4), project: null }),
-        card({ slug: 'ethics-amendment', title: 'Ethics amendment for the second site', column: 'meeting', owner: 'alex', due: day(10) }),
+        card({ slug: 'ethics-amendment', title: 'Ethics amendment for the second site', column: 'meeting', owner: 'alex', due: day(10), meeting_item: 'tension', meeting_note: 'The second site needs its own consent form' }),
         card({ slug: 'preproc-review', title: 'Preprocessing review for oddball-eeg', column: 'meeting', owner: 'jana' }),
         card({ slug: 'onboarding-wiki', title: 'Onboarding page for new students', column: 'inbox', owner: null, project: null }),
         card({ slug: 'room-booking', title: 'Book the EEG room for January', column: 'done', owner: 'alex', project: null }),
@@ -202,21 +205,28 @@ export function makeFixtures(today: string, commands: CommandInfo[] = SAMPLE_COM
 
   const home: WireHome = {
     projects: [
-      { name: 'oddball-eeg', card: 'oddball-eeg', card_level: 'hive:example-lab', status: 'active', phase: 'data-preprocess', next_deadline: deadline(2, 'QC report to Alex'), open_tasks: 5, glia: { set_up: true, on: true, running: false, queued: 0, failed_since_seen: 0 }, current: true },
-      { name: 'memory-fmri', card: 'memory-fmri', card_level: 'flowie', status: 'active', phase: 'paper', next_deadline: deadline(19, 'Resubmission'), open_tasks: 3, glia: { set_up: false }, current: false },
-      { name: 'spindle-model', card: 'spindle-model', card_level: 'flowie', status: 'active', phase: 'brain-optimize', next_deadline: null, open_tasks: 2, glia: { set_up: true, on: true, running: true, queued: 1, failed_since_seen: 0 }, current: false },
-      { name: 'reading-group', card: null, card_level: null, status: null, phase: 'notes', next_deadline: deadline(-1, 'Pick the next paper'), open_tasks: 1, glia: { set_up: true, on: false }, current: false },
+      { name: 'oddball-eeg', card: 'oddball-eeg', card_level: 'hive:example-lab', status: 'active', phase: 'data-preprocess', visited: PHASE_IDS.filter(id => visited.includes(id)), next_deadline: deadline(2, 'QC report to Alex'), open_tasks: 5, glia: { set_up: true, on: true, running: false, queued: 0, failed_since_seen: 0 }, current: true },
+      { name: 'memory-fmri', card: 'memory-fmri', card_level: 'flowie', status: 'active', phase: 'paper', visited: ['ideation', 'preregistration', 'experiment', 'data', 'data-preprocess', 'data-analyze'], next_deadline: deadline(19, 'Resubmission'), open_tasks: 3, glia: { set_up: false }, current: false },
+      { name: 'spindle-model', card: 'spindle-model', card_level: 'flowie', status: 'active', phase: 'brain-optimize', visited: ['ideation', 'brain-build', 'brain-run'], next_deadline: null, open_tasks: 2, glia: { set_up: true, on: true, running: true, queued: 1, failed_since_seen: 0 }, current: false },
+      { name: 'reading-group', card: null, card_level: null, status: null, phase: 'notes', visited: [], next_deadline: deadline(-1, 'Pick the next paper'), open_tasks: 1, glia: { set_up: true, on: false }, current: false },
     ],
   }
 
   const repo = (level: string, kind: WireRepo['kind'], name: string | null, state: WireRepo['state'], behind: number, last: string | null): WireRepo => ({
     level, kind, repo: name, state, ahead: 0, behind, last, remote: true, branch: 'main', error: null, conflict: null, pending: [], queued: false,
+    incoming: [], outgoing: [],
   })
 
   const sync: WireRepo[] = [
     repo('project', 'project', 'example-lab/oddball-eeg', 'synced', 0, at(0, '09:58')),
     repo('flowie', 'flowie', 'jana/flowie', 'synced', 0, at(0, '09:57')),
-    repo('hive:example-lab', 'hive', 'example-lab/hive', 'behind', 2, at(0, '09:31')),
+    {
+      ...repo('hive:example-lab', 'hive', 'example-lab/hive', 'behind', 2, at(0, '09:31')),
+      incoming: [
+        { sha: '9c41e07b2d5f8a3c6e1b0d4f7a2c5e8b1d3f6a90', subject: 'tasks: move cap-sizes → active', author: 'alex', at: at(0, '09:29') },
+        { sha: '4be8a1c3f6d9e2b5a8c1d4f7e0b3a6c9d2f5e8b1', subject: 'meeting: lab meeting agenda', author: 'alex', at: at(0, '09:12') },
+      ],
+    },
   ]
 
   const news: WireNews = {

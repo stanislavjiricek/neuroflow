@@ -37,6 +37,8 @@ export interface WireHome {
     card_level: string | null
     status: string | null
     phase: string | null
+    /** the phases worked on, in pipeline order (phase folders, the card's visited_phases, session lines) */
+    visited: string[]
     next_deadline: WireDeadline | null
     open_tasks: number
     glia: WireGlia
@@ -75,6 +77,40 @@ export interface WireProject {
   needs_attention: { kind: 'ethics' | 'deadline' | 'overdue' | 'glia' | 'sync'; text: string; slug?: string; level?: string }[]
   decisions: WireDecision[]
   sessions: { date: string; time: string; phase: string; text: string }[]
+  /** the card's other repositories: read-only board levels `repo:{key}` (key = host/owner/repo) */
+  repos: { key: string; name: string }[]
+}
+
+/** One commit in GET /api/sync's `incoming` / `outgoing` and GET /api/task's `history`. */
+export interface WireCommit {
+  sha: string
+  subject: string
+  author: string
+  at: string
+}
+
+/** GET /api/task?level=&slug= */
+export interface WireTask {
+  level: string
+  card: Record<string, unknown>
+  notes: string
+  history: WireCommit[]
+}
+
+/** GET /api/inbox: flowie app/inbox.jsonl, one item per id (its last line wins), newest first */
+export interface WireInbox {
+  items: {
+    id: string
+    kind: 'assignment' | 'mention' | 'job' | 'conflict'
+    title: string
+    at: string
+    detail?: string
+    level?: string
+    ref?: string
+    from?: string
+    due?: string
+    priority?: true
+  }[]
 }
 
 export interface WireRepo {
@@ -91,6 +127,9 @@ export interface WireRepo {
   conflict: null | { files: string[]; reason: string; tier: 'autostash' | 'agent' | 'rules'; at: string }
   pending: string[]
   queued: boolean
+  /** the newest commits (at most 5) on the remote not pulled yet, and here not pushed yet, newest first */
+  incoming: WireCommit[]
+  outgoing: WireCommit[]
 }
 
 export interface WireSettings {

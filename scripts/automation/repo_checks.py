@@ -63,6 +63,8 @@ ROOT = Path(__file__).resolve().parents[2]
 CORE_SKILL = "skills/neuroflow-core/SKILL.md"
 FAIL, WARN = "fail", "warn"
 FIX_VERSION_SYNC = "version-sync"
+# Never read by a check: caches and installed toolchains (skills/phase-app/web/node_modules is a dev-only npm install).
+_SKIP_PARTS = {"__pycache__", "node_modules"}
 
 
 def _load_nf_check():
@@ -540,7 +542,8 @@ def rule_ids(root: Path) -> tuple[set[str], bool]:
 
 
 def _prose_files(root: Path) -> list[Path]:
-    files = sorted((root / "skills").rglob("*.md")) + sorted((root / "commands").glob("*.md"))
+    files = sorted(p for p in (root / "skills").rglob("*.md") if not _SKIP_PARTS & set(p.parts))
+    files += sorted((root / "commands").glob("*.md"))
     return files + sorted((root / "agents").glob("*.md"))
 
 
@@ -912,7 +915,7 @@ def _scan_files(root: Path, dirs: tuple[str, ...]) -> list[Path]:
         base = root / d
         if base.is_dir():
             files.extend(sorted(p for p in base.rglob("*")
-                                if p.is_file() and p.suffix in _SCAN_SUFFIXES and "__pycache__" not in p.parts))
+                                if p.is_file() and p.suffix in _SCAN_SUFFIXES and not _SKIP_PARTS & set(p.parts)))
     return files
 
 

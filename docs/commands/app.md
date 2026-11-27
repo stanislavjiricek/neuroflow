@@ -65,3 +65,15 @@ Claude, and what Claude cannot settle comes to you as a conflict card; your work
 - [`/tasks`](tasks.md), [`/meeting`](meeting.md), [`/hive`](hive.md), [`/flowie`](flowie.md) — what the app shows,
   as commands
 - The [`phase-app` skill](../skills/phase-app/SKILL.md) — the API, the sync rules and the conflict tiers in full
+
+## What the core views read
+
+- **Home** shows each project's ring with the phases you have worked on: a phase folder, the card's visited phases
+  and the phases your session lines name.
+- **Board** cards show their tags, phase and meeting keys. The other repositories on the project's card appear as
+  read-only boards: from a copy on this machine, or from a small cache the app refreshes while a window is open.
+- **The task drawer** shows the task's notes and the commits that touched it.
+- **Inbox** reads your flowie's `app/inbox.jsonl` (never on a shared screen) beside what it gathers from the boards,
+  the sync and finished runs.
+- **Health** lists the newest commits waiting to come in and to go out for each repository; its messages name the
+  repository, never a folder on your disk.

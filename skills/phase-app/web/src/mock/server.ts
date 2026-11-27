@@ -4,8 +4,8 @@
 //
 // Writes behave like the server: a project write is `local`, a flowie write `private`, a hive write
 // `pending` (needs_push) until POST /api/push {level, confirm: true, files} names exactly the
-// repository's pending files. Two routes go beyond the server, and the app does without them:
-// GET /api/inbox (flowie app/inbox.jsonl) and GET /api/task (a task's notes and history).
+// repository's pending files. GET /api/inbox (flowie app/inbox.jsonl, {items}) and GET /api/task
+// ({level, card, notes, history}) answer as app_data.inbox and app_data.task do.
 
 import type { ApiError, Card, CommandInfo } from '../api/types'
 import type { WriteSync } from '../api/wire'
@@ -135,14 +135,18 @@ export class MockApi {
         return board ? ok(board) : err(404, `no level ${level}`)
       }
       case 'GET /api/task': {
-        const level = q.get('level') ?? ''
+        const level = q.get('level') ?? 'project'
         const slug = q.get('slug') ?? ''
-        const found = this.fx.boards[level]?.cards.find(c => c.slug === slug)
-        if (!found) return err(404, 'no such task')
+        if (!/^[a-z0-9][a-z0-9-]{0,80}$/.test(slug)) return err(400, 'slug must be a task slug (a-z, 0-9, -)')
+        if (screen && level === 'flowie') return err(403, 'the flowie is private: not on a shared screen')
+        if (!this.fx.boards[level]) return err(404, `no level ${level}`)
+        const found = this.fx.boards[level]!.cards.find(c => c.slug === slug)
+        if (!found) return err(404, `no task ${slug} on the ${level} board`)
         return ok({
+          level,
           card: found,
           notes: this.fx.notes[slug] ?? '',
-          history: [{ sha: 'a1b2c3d', at: `${this.today}T09:00:00Z`, subject: `tasks: move ${found.slug} → ${found.column}`, author: found.owner ?? 'jana' }],
+          history: [{ sha: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678', at: `${this.today}T09:00:00+00:00`, subject: `tasks: move ${found.slug} → ${found.column}`, author: found.owner ?? 'jana' }],
         })
       }
       case 'POST /api/tasks/move':

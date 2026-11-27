@@ -463,6 +463,13 @@ class HygieneTests(RepoCase):
         write(self.root, {"scripts/key.md": "-----BEGIN RSA PRIVATE KEY-----\n" + "A" * 64 + "\n-----END RSA PRIVATE KEY-----\n"})
         self.assertEqual([f.severity for f in self.run_checks("V14")], [rc.FAIL])
 
+    def test_node_modules_is_never_scanned(self):
+        # skills/phase-app/web/node_modules is a dev-only npm install: its licences and package files are not ours.
+        write(self.root, {"skills/phase-alpha/web/node_modules/pkg/package.json": '{"author": "dev@example.com"}\n',
+                          "skills/phase-alpha/web/node_modules/pkg/README.md": "<!-- nf-rule: NOT-A-RULE -->\nx\n"})
+        self.assertEqual(self.run_checks("V14"), [])
+        self.assertNotIn("NOT-A-RULE", self.text("V8"))
+
     def test_stale_paths(self):
         write(self.root, {"commands/alpha.md": FILES["commands/alpha.md"] + "Save it to .neuroflow/flowie/profile.md\n"
                                                                             "Ignored: .neuroflow/flowie/\n"})

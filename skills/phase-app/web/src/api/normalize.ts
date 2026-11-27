@@ -128,6 +128,7 @@ export function projectOf(raw: unknown, card: string | null = null): Project {
     decisions: (p.decisions ?? []).map(decisionOf),
     sessions,
     next: recommended ? { phase: recommended.id, command: `/neuroflow:${recommended.id}`, why: `${recommended.id} is the recommended next phase.` } : null,
+    repos: Array.isArray(p.repos) ? p.repos : [],
   }
 }
 
@@ -149,6 +150,7 @@ export function boardOf(raw: unknown): Board {
     columns: b.columns ?? DEFAULT_COLUMNS,
     cards: Array.isArray(b.cards) ? b.cards.map(cardOf) : [],
     archive_after_days: b.archive_after_days ?? 90,
+    ...(b.read_only ? { read_only: true, source: b.source, fetched: b.fetched ?? null, ...(b.error ? { error: b.error } : {}) } : {}),
   }
 }
 
@@ -179,6 +181,8 @@ export function repoOf(raw: WireRepo | RepoSync): RepoSync {
     error: r.error ?? null,
     conflict: r.conflict ?? null,
     remote: r.remote,
+    incoming: r.incoming ?? [],
+    outgoing: r.outgoing ?? [],
   }
 }
 

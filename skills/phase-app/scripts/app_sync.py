@@ -51,6 +51,7 @@ VISIBLE_EVERY = 5.0
 HIDDEN_EVERY = 30.0
 DEBOUNCE = 2.0
 PRESENCE_EVERY = 60.0
+SUBJECTS = 5  # commit subjects shown per direction (incoming, outgoing) in GET /api/sync
 AUTH_RE = re.compile(r"authentication failed|permission denied|could not read username|terminal prompts disabled|"
                      r"403|401|access denied|repository not found|invalid credentials|publickey", re.I)
 CONFLICT_RE = re.compile(r"^(<{7}|>{7})( |$)", re.M)
@@ -116,6 +117,8 @@ class Repo:
     conflict: dict | None = None
     pending: list[str] = field(default_factory=list)  # files that wait for a confirmed push
     uncommitted: set[str] = field(default_factory=set)  # app-written paths left uncommitted (pending)
+    incoming: list[dict] = field(default_factory=list)  # the newest commits on the upstream not here yet
+    outgoing: list[dict] = field(default_factory=list)  # the newest commits here not on the upstream yet
     next_check: float = 0.0
     push_due: float | None = None
     presence_at: float = 0.0
@@ -125,7 +128,7 @@ class Repo:
         return {"key": self.key, "kind": self.kind, "repo": self.org_repo, "state": self.state, "ahead": self.ahead,
                 "behind": self.behind, "last": self.last, "remote": self.remote if self.checked else None, "branch": self.branch,
                 "error": self.error, "conflict": self.conflict, "pending": sorted(self.pending),
-                "queued": self.push_due is not None}
+                "queued": self.push_due is not None, "incoming": list(self.incoming), "outgoing": list(self.outgoing)}
 
 
 class SyncEngine:
@@ -212,6 +215,20 @@ class SyncEngine:
         if proc.returncode == 0 and proc.stdout.split():
             behind, ahead = proc.stdout.split()[:2]
             repo.behind, repo.ahead = int(behind), int(ahead)
+        repo.incoming = self.subjects(repo, "HEAD..@{u}") if repo.behind else []
+        repo.outgoing = self.subjects(repo, "@{u}..HEAD") if repo.ahead else []
+
+    def subjects(self, repo: Repo, span: str) -> list[dict]:
+        """The newest SUBJECTS commits of a range: {sha, subject, author, at} each, newest first."""
+        proc = self.run(repo, "log", f"-n{SUBJECTS}", "--format=%H%x1f%s%x1f%an%x1f%cI", span)
+        if proc.returncode != 0:
+            return []
+        out = []
+        for line in proc.stdout.splitlines():
+            parts = line.split("\x1f")
+            if len(parts) == 4:
+                out.append({"sha": parts[0], "subject": parts[1][:200], "author": parts[2][:80], "at": parts[3]})
+        return out
 
     def ahead_commits(self, repo: Repo) -> list[tuple[str, bool, list[str]]]:
         """Commits above the upstream, oldest first: (sha, whether it carries the live trailer, files)."""

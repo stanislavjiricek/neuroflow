@@ -17,7 +17,6 @@ import dataclasses
 import hashlib
 import hmac
 import json
-import mimetypes
 import os
 import queue
 import re
@@ -40,7 +39,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import app_areas  # noqa: E402
 import app_data  # noqa: E402
 import app_sync  # noqa: E402
-from app_data import AppData, Context, DataError, encode, script  # noqa: E402
+from app_data import REPO_PREFIX, AppData, Context, DataError, encode, script  # noqa: E402
 
 PLUGIN = app_data.PLUGIN
 ASSETS = Path(__file__).resolve().parents[1] / "assets" / "app"
@@ -51,6 +50,7 @@ IDLE_SECONDS = 2 * 3600
 DEFAULT_PORT = 47820
 EVENT_BUFFER = 500
 HEARTBEAT = 15.0
+BOARDS_EVERY = 600.0  # seconds between fetches of the card repositories' board caches, while a window is open
 JOB_RE = re.compile(r"^j-[a-z0-9]{12}$")
 THREAD_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 PLACEHOLDER = b"""<!doctype html>
@@ -61,7 +61,32 @@ background:var(--nf-bg,#0b0d10);color:var(--nf-text,#e6e6e6)}main{max-width:32re
 <body><main><h1>neuroflow</h1><p>The app's server is running. Its interface is not built in this copy of
 neuroflow yet; the API answers under <code>/api/</code>.</p></main></body></html>
 """
-CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+# Static types are fixed here, never read from the system's MIME table: on Windows `mimetypes` reads the registry,
+# which can map .js to text/plain — and a module script served as text/plain does not run (X-Content-Type-Options).
+STATIC_TYPES = {
+    ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+    ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+    ".json": "application/json; charset=utf-8", ".map": "application/json; charset=utf-8",
+    ".webmanifest": "application/manifest+json; charset=utf-8", ".txt": "text/plain; charset=utf-8",
+    ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp",
+    ".gif": "image/gif", ".ico": "image/x-icon", ".avif": "image/avif",
+    ".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf", ".otf": "font/otf",
+}
+HASHED_RE = re.compile(r"^assets/[^/]+-[A-Za-z0-9_-]{8,}\.[a-z0-9]+$")  # vite's content-hashed build files
+
+
+def static_type(name: str) -> str:
+    return STATIC_TYPES.get(Path(name).suffix.lower(), "application/octet-stream")
+
+
+def cache_control(rel: str) -> str:
+    """A content-hashed build file never changes: cached for a year. Everything else — index.html, sw.js, the
+    manifest, the brand files, nf.css — is revalidated on every load (its ETag answers 304), so an update shows at
+    once and the service worker is never stuck on an old copy."""
+    return "public, max-age=31536000, immutable" if HASHED_RE.match(rel) else "no-cache"
+
+
+CSP = ("default-src 'self'; script-src 'self';style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
        "font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self'; "
        "frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
 
@@ -126,13 +151,14 @@ class requests_lock:
             try:
                 self.fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
                 return self
-            except FileExistsError:
+            except (FileExistsError, PermissionError):
+                # Windows answers PermissionError while the last holder's lock file is still being deleted.
                 try:
                     if time.time() - self.path.stat().st_mtime > LOCK_STALE_SECONDS:
                         self.path.unlink()  # a writer that died holding it
                         continue
                 except OSError:
-                    continue
+                    pass
                 if time.monotonic() > deadline:
                     raise OSError(f"{self.path} is held by another writer")
                 time.sleep(0.02)
@@ -448,10 +474,43 @@ class App:
 
     def refresh_repos(self) -> None:
         repos = []
+        pj = script("projects")
         for lv in self.all_levels():
             if (lv.repo / ".git").exists():
-                repos.append((self.sync_key(lv), lv.kind, lv.repo, lv.org_repo))
+                org_repo = lv.org_repo
+                if org_repo is None and lv.kind == "project":  # what Health shows for it: org/repo of its origin
+                    key = pj.repo_key(pj.origin_url(lv.repo) or "")
+                    org_repo = "/".join(key.split("/")[1:]) if key else None
+                repos.append((self.sync_key(lv), lv.kind, lv.repo, org_repo))
         self.engine.set_repos(repos)
+
+    def refresh_boards(self) -> None:
+        """Fetches the board cache of each card repository without a local copy (projects.py refresh_cache: a
+        shallow, sparse clone of its .neuroflow/tasks/ in ~/.neuroflow/boards/, local tier). Runs from the sync
+        loop while a window is open, never from a GET; a failure shows on that board as its `error`."""
+        pj = script("projects")
+        done: set[str] = set()
+        for ctx in list(self.contexts.values()):
+            for key, lv in self.data.repo_levels(Context(ctx.id, ctx.root, False)).items():
+                if self.stopping.is_set():
+                    return
+                if key in done:
+                    continue
+                done.add(key)
+                if (lv.repo / ".neuroflow").is_dir() and not (lv.repo / pj.BOARD_MARK).is_file():
+                    continue  # a local copy: read as it is
+                url = next((u for k, u, _ in pj.remote_repos(self.home, self.data.card_of(ctx.root)[2], ctx.root)
+                            if REPO_PREFIX + k == key), None)
+                if url is None:
+                    continue
+                try:
+                    ok, reason = pj.refresh_cache(self.home, url, key[len(REPO_PREFIX):])
+                except (OSError, pj.UsageError) as exc:
+                    ok, reason = False, str(exc)
+                if ok:
+                    self.data.repo_errors.pop(key, None)
+                else:
+                    self.data.repo_errors[key] = self.scrub(reason)[:200]
 
     def install_drivers(self) -> None:
         mt = script("merge_task")
@@ -537,12 +596,22 @@ class App:
         return events
 
     def sync_loop(self) -> None:
+        boards_due = 0.0
         while not self.stopping.wait(0.5):
             clients, visible = self.hub.counts()
             try:
                 self.engine.tick(clients, visible)
             except Exception:  # noqa: BLE001
                 pass
+            if clients > 0 and time.monotonic() >= boards_due:
+                boards_due = time.monotonic() + BOARDS_EVERY
+                threading.Thread(target=self.refresh_boards_quietly, name="nf-app-boards", daemon=True).start()
+
+    def refresh_boards_quietly(self) -> None:
+        try:
+            self.refresh_boards()
+        except Exception:  # noqa: BLE001 - a cache refresh never stops the server
+            pass
 
     def idle_loop(self) -> None:
         while not self.stopping.wait(min(30.0, max(0.05, self.idle_seconds / 4))):
@@ -565,12 +634,45 @@ class App:
         return level in keys
 
     def public_event(self, event: dict, ctx: Context) -> dict:
-        """The event as the window sees it: a project is `project`, and no folder path travels."""
+        """The event as the window sees it: a project is `project`, and no folder path travels — not as a level,
+        and not inside a git message (an error, a conflict's reason), where a path becomes the repository's name."""
         event = {k: v for k, v in event.items() if k != "key"}
         level = event.get("level")
         if isinstance(level, str) and level.startswith("project:"):
             event["level"] = "project"
+        if isinstance(event.get("error"), str):
+            event["error"] = self.scrub(event["error"])
+        if isinstance(event.get("conflict"), dict) and isinstance(event["conflict"].get("reason"), str):
+            event["conflict"] = {**event["conflict"], "reason": self.scrub(event["conflict"]["reason"])}
         return event
+
+    def public_repo(self, repo: dict, ctx: Context) -> dict:
+        """One repository of the sync engine as GET /api/sync shows it (its `repo` is org/repo, never a folder)."""
+        return self.public_event({**repo, "level": repo["key"]}, ctx)
+
+    def level_name(self, key: str) -> str:
+        """What a person calls a repository in a message: the project's name, `flowie`, the hive's name."""
+        if key.startswith("project:"):
+            root = Path(key[len("project:"):])
+            return str(self.data.project_config(root).get("project_name") or root.name)
+        if key == "flowie":
+            return "flowie"
+        found = next((lv for lv in self.data.hive_levels() if lv.key == key), None)
+        return found.name if found else key
+
+    def scrub(self, text: str) -> str:
+        """A git message with every folder of this machine the app knows replaced by its name."""
+        names: dict[str, str] = {}
+        for repo in list(self.engine.repos.values()):
+            names[str(repo.path)] = self.level_name(repo.key)
+        for ctx in list(self.contexts.values()):
+            if ctx.root is not None:
+                names.setdefault(str(ctx.root), self.level_name(f"project:{ctx.root}"))
+        names[str(self.home)] = "~"
+        for raw in sorted(names, key=len, reverse=True):
+            for form in {raw, raw.replace("\\", "/"), raw.replace("/", "\\")}:
+                text = re.sub(re.escape(form), lambda _m, n=names[raw]: n, text, flags=re.I)
+        return text
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -797,22 +899,21 @@ class Handler(BaseHTTPRequestHandler):
 
     # ── static files ──
 
-    def send_file(self, path: Path, content_type: str | None = None) -> None:
+    def send_file(self, path: Path, content_type: str | None = None, rel: str = "") -> None:
         try:
             st = path.stat()
         except OSError:
             return self.send_error_json(404, "not found")
         etag = '"' + hashlib.sha1(f"{path}|{st.st_mtime_ns}|{st.st_size}".encode()).hexdigest()[:20] + '"'
+        cache = cache_control(rel)
         if self.headers.get("If-None-Match") == etag:
             self.send_response(304)
             self.send_header("ETag", etag)
+            self.send_header("Cache-Control", cache)
             self.send_header("Content-Length", "0")
             self.end_headers()
             return
-        ctype = content_type or mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-        if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
-            ctype += "; charset=utf-8" if "charset" not in ctype else ""
-        cache = "no-cache" if path.name == "index.html" or path.suffix == ".css" else "public, max-age=31536000, immutable"
+        ctype = content_type or static_type(path.name)
         self.headers_common(ctype, st.st_size, {"ETag": etag, "Cache-Control": cache})
         if self.command == "HEAD":
             return
@@ -841,7 +942,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error_json(404, "not found")
         if not target.is_file():
             return self.send_error_json(404, "not found")
-        return self.send_file(target)
+        return self.send_file(target, rel=rel)
 
     # ── GET routes ──
 
@@ -859,11 +960,16 @@ class Handler(BaseHTTPRequestHandler):
             view = data.project_view(ctx)
             for repo in app.engine.snapshot():
                 if repo["state"] == "needs-you" and app.visible_to({"level": repo["key"]}, ctx):
-                    view["needs_attention"].append({"kind": "sync", "text": f"{repo['key']}: {repo['error']}",
-                                                    "level": "project" if repo["key"].startswith("project:") else repo["key"]})
+                    public = app.public_repo(repo, ctx)
+                    view["needs_attention"].append({"kind": "sync", "level": public["level"],
+                                                    "text": f"{app.level_name(repo['key'])}: {public['error'] or 'needs you'}"})
             return self.send_json(view)
         if path == "/api/board":
             return self.send_json(None, raw=data.board(ctx, self.q(query, "level") or "project"))
+        if path == "/api/task":
+            return self.send_json(data.task(ctx, self.q(query, "level") or "project", self.q(query, "slug")))
+        if path == "/api/inbox":
+            return self.send_json(None, raw=data.inbox(ctx))
         if path == "/api/meetings":
             return self.send_json(None, raw=data.meetings(ctx, self.q(query, "level") or "project"))
         if path == "/api/meeting":
@@ -885,8 +991,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/settings":
             return self.send_json(data.settings(ctx))
         if path == "/api/sync":
-            repos = [app.public_event({**r, "level": r["key"]}, ctx) for r in app.engine.snapshot()
-                     if app.visible_to({"level": r["key"]}, ctx)]
+            repos = [app.public_repo(r, ctx) for r in app.engine.snapshot() if app.visible_to({"level": r["key"]}, ctx)]
             return self.send_json({"repos": repos})
         if path == "/api/events":
             return self.events(ctx, query)
@@ -968,6 +1073,9 @@ class Handler(BaseHTTPRequestHandler):
         if action not in ("move", "add", "edit"):
             raise DataError(404, f"no route /api/tasks/{action}")
         lv = data.level(ctx, body.get("level") if isinstance(body.get("level"), str) else None)
+        if lv.kind == "repo":
+            raise DataError(409, f"the board of {lv.name} is read-only here: open that repository with /app to change it",
+                            "read-only")
         key = app.sync_key(lv)
         with app.engine.locked(key):
             try:

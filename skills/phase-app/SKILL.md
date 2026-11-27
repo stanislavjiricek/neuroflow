@@ -129,3 +129,23 @@ JSON; errors are `{error, finding?}` with a 4xx or 5xx status. Levels are `proje
 - Keep productivity statistics: presence (`refs/presence/{handle}`, opt-in with `app_presence: on`) is one commit
   replaced each time, with no history.
 - Listen on anything but `127.0.0.1`.
+
+## Core views: what the server adds beyond contract v1
+
+The core views (Home, Project, Board, Inbox, the task drawer, Health) read a few things contract v1 does not list.
+The mock API (`web/src/mock/`) answers them the same way.
+
+| Route or field | What |
+|---|---|
+| `GET /api/inbox` | `{items}` from the flowie's `app/inbox.jsonl`: one item per `id`, its last line wins, `status: done \| dismissed \| archived` closes it, newest first; `kind` is `assignment`, `mention`, `job` or `conflict` (anything else reads as a mention). Never on a shared screen. The views add the items they derive (assignments from the boards, conflicts from `/api/sync`, finished jobs from the events) and keep done and snoozed in `flowie/app/settings.json` |
+| `GET /api/task?level=&slug=` | `{level, card, notes, history}`: the board card, the notes below the task's frontmatter, and the last 20 commits that touched the task file in any column (`{sha, at, author, subject}`; empty without git). The slug is checked; the file is the board's, never a path parameter |
+| `visited` on each `GET /api/home` project | the phases worked on, in pipeline order: a `.neuroflow/{phase}/` folder (as `/phase` reads it), the card's `visited_phases` (names or `{phase, entered}`), and the phase of a session line |
+| task fields on board cards | `tags` and `blocked_by` (always lists), and when the task file has them `phase`, `meeting_item` (`update` \| `tension`), `meeting_note`, `created`, `updated`; a pointer card shows its hive task's fields and `team_state` |
+| `repos` in `GET /api/project`, `GET /api/board?level=repo:{host/owner/repo}` | the card's other repositories as read-only boards: the local copy `local-projects.json` names, else the board cache in `~/.neuroflow/boards/` (`source`, `fetched`, `error`). The server fetches the cache every 10 minutes while a window is open, never during a GET; a task write there answers 409 |
+| `incoming`, `outgoing` in `GET /api/sync` | the newest five commits waiting to be pulled and to be pushed, `{sha, subject, author, at}` |
+| `GET /api/glia` outside a project | `{set_up: false, project: null, attention: []}` (Health asks everywhere), not a 404 |
+
+A sync message (an `error`, a conflict's `reason`, a needs-attention line) names the repository — the project's name,
+`flowie`, the hive's name, `~` for the home folder — never a folder path. Static files have fixed types (`.js` is
+`text/javascript`, never the system's MIME table); content-hashed build files are cached for a year, everything else
+(`index.html`, `sw.js`, `manifest.webmanifest`, the brand files, `nf.css`) is revalidated on every load.
