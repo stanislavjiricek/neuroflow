@@ -15,6 +15,10 @@ tasks through this file, so a move means the same everywhere.
     realign move every pointer into the column its hive task is in now (a teammate moved it), one commit.
     board   a level's cards with every pointer read from its hive task: state ok, closed (done or archive in
             the hive), unresolved (the hive is not cloned here) or dangling (the hive task is gone).
+    add     a new task file in a column (default inbox), its slug from the title (/tasks → Task file format), each
+            field checked; committed by path at the flowie and hive levels, never pushed.
+    edit    set or remove frontmatter fields (title, owner, due, phase, tags, blocked_by, project, meeting_item,
+            meeting_note) or replace the notes; `updated` is set, every other byte kept. A pointer takes notes only.
 
 A pointer's move is its hive task's move: `move --level flowie` on a pointer moves the hive task (a hive commit,
 pushed only after the person's yes) and then the pointer, so nothing can drift.
@@ -30,6 +34,8 @@ Usage:
     python tasks.py take --hive example-lab-hive --slug rerun-ica [--json]
     python tasks.py realign [--json]
     python tasks.py board --level flowie [--json]
+    python tasks.py add --level hive --hive example-lab-hive --title "Re-run ICA" [--owner jana] [--due 2026-12-01]
+    python tasks.py edit --level flowie --slug rerun-ica --set due=2026-12-01 --unset owner [--notes TEXT]
 
 Exit codes: 0 = done (or nothing to do); 1 = a finding (no such task or column, a legacy file, conflict markers,
 a rebase in progress) - nothing was changed; 2 = usage or runtime error.
@@ -477,6 +483,216 @@ def realign(home: Path, commit: bool = True) -> dict:
     return {"moved": moved, "problems": problems, "committed": committed, "needs_push": committed is not None}
 
 
+# ── add and edit ────────────────────────────────────────────────────────────────────────────────
+
+SLUG_MAX = 40
+HANDLE_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
+WORD_RE = re.compile(r"^[A-Za-z0-9][\w.+-]{0,63}$")
+PHASE_RE = re.compile(r"^[a-z][a-z-]{1,30}$")
+EDITABLE = ("title", "owner", "due", "phase", "tags", "blocked_by", "project", "meeting_item", "meeting_note")
+
+
+def slugify(title: str) -> str:
+    """A task's slug from its title (/tasks → Task file format): lowercase ASCII, accents dropped, every other run of
+    characters → `-`, at most 40 characters cut at a hyphen where one is near, `task` if nothing is left."""
+    import unicodedata
+    text = unicodedata.normalize("NFKD", title)
+    text = "".join(ch for ch in text if not unicodedata.combining(ch)).lower()
+    slug = re.sub(r"[^a-z0-9]+", "-", text).strip("-")
+    if len(slug) > SLUG_MAX:
+        cut = slug[:SLUG_MAX]
+        if "-" in cut[SLUG_MAX // 2:]:
+            cut = cut[: cut.rfind("-")]
+        slug = cut.strip("-")
+    return slug or "task"
+
+
+def one_line(value, name: str, limit: int) -> str:
+    text = str(value).strip()
+    if not text or "\n" in text or "\r" in text or len(text) > limit:
+        raise Finding(f"{name} must be one line of 1-{limit} characters")
+    return text
+
+
+def word_list(value, name: str) -> list[str]:
+    items = value if isinstance(value, list) else [item for item in str(value).split(",")]
+    items = [str(item).strip() for item in items if str(item).strip()]
+    for item in items:
+        if not WORD_RE.match(item):
+            raise Finding(f"{name}: {item!r} is not a plain word (letters, digits, - _ . +)")
+    return items
+
+
+def render_fields(fields: dict) -> dict[str, str | None]:
+    """The frontmatter values to write, each checked and rendered as YAML; None removes the key."""
+    out: dict[str, str | None] = {}
+    for key, value in fields.items():
+        if key not in EDITABLE:
+            raise Finding(f"{key!r} cannot be set here ({', '.join(EDITABLE)})")
+        if value is None or value == "" or value == []:
+            if key == "title":
+                raise Finding("a task needs a title")
+            out[key] = None
+        elif key == "title":
+            out[key] = json.dumps(one_line(value, "title", 200), ensure_ascii=False)
+        elif key == "owner":
+            owner = str(value).strip().lstrip("@")
+            if not HANDLE_RE.match(owner):
+                raise Finding(f"owner {owner!r} is not a roster handle")
+            out[key] = owner
+        elif key == "due":
+            try:
+                out[key] = date.fromisoformat(str(value).strip()).isoformat()
+            except ValueError as exc:
+                raise Finding(f"due {value!r} is not YYYY-MM-DD") from exc
+        elif key == "phase":
+            if not PHASE_RE.match(str(value).strip()):
+                raise Finding(f"phase {value!r} is not a phase id")
+            out[key] = str(value).strip()
+        elif key in ("tags", "blocked_by"):
+            items = word_list(value, key)
+            out[key] = "[" + ", ".join(items) + "]" if items else None
+        elif key == "meeting_item":
+            if str(value).strip() not in ("update", "tension"):
+                raise Finding("meeting_item is update or tension")
+            out[key] = str(value).strip()
+        else:  # project, meeting_note
+            out[key] = json.dumps(one_line(value, key, 300), ensure_ascii=False)
+    return out
+
+
+def edit_keys(text: str, values: dict[str, str | None]) -> str:
+    """set_keys plus removal: a None value drops the key's line and its block-list lines; a set value replaces them."""
+    bom = "﻿" if text.startswith("﻿") else ""
+    body = text[len(bom):]
+    newline = "\r\n" if "\r\n" in body else "\n"
+    lines = body.split(newline)
+    if not lines or lines[0].strip() != "---":
+        raise Finding("the task file has no frontmatter - fix it by hand")
+    end = next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), None)
+    if end is None:
+        raise Finding("the task file's frontmatter is not closed - fix it by hand")
+    to_set = {}
+    for key, value in values.items():
+        at = next((i for i in range(1, end) if re.match(rf"^{key}\s*:", lines[i])), None)
+        if at is None:
+            if value is not None:
+                to_set[key] = value
+            continue
+        stop = at + 1
+        while stop < end and lines[stop][:1] in (" ", "\t"):
+            stop += 1
+        replacement = [] if value is None else [f"{key}: {value}"]
+        lines[at:stop] = replacement
+        end -= (stop - at) - len(replacement)
+    text = bom + newline.join(lines)
+    return set_keys(text, to_set) if to_set else text
+
+
+def with_notes(text: str, notes: str) -> str:
+    """The task text with its notes (everything below the frontmatter) replaced."""
+    newline = "\r\n" if "\r\n" in text else "\n"
+    lines = text.split(newline)
+    end = next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), None)
+    if end is None:
+        raise Finding("the task file's frontmatter is not closed - fix it by hand")
+    clean = notes.replace("\r\n", "\n").strip("\n")
+    tail = ["", *clean.split("\n"), ""] if clean else [""]
+    return newline.join(lines[: end + 1] + tail)
+
+
+@dataclass
+class Change:
+    level: str
+    action: str  # add | edit
+    slug: str
+    path: str
+    column: str
+    changed: list[str] = field(default_factory=list)
+    committed: str | None = None
+    needs_push: bool = False
+    owner: str | None = None
+    notes: list[str] = field(default_factory=list)
+
+
+def commit_change(level: str, root: Path, result: Change, message: str, paths: list[Path], commit: bool) -> None:
+    """Flowie and hive: commit by path (never pushed); the project stays in the working tree."""
+    if level == "project" or not commit or not is_repo(root):
+        return
+    problem = busy(root)
+    if problem:
+        result.notes.append(f"written, not committed: {problem}")
+        return
+    result.committed = commit_paths(root, message, paths)
+    result.needs_push = result.committed is not None
+
+
+def add(level: str, root: Path, fields: dict, today: str, column: str | None = None, notes: str = "",
+        commit: bool = True) -> Change:
+    """A new task file in `column` (default: the board's first column, `inbox`), its slug from the title."""
+    tasks_dir = root / "tasks"
+    columns = columns_of(tasks_dir)
+    column = (column or columns[0]).strip().lower()
+    if column not in columns:
+        raise Finding(f"no column {column!r} on this board ({', '.join(columns)})")
+    values = render_fields(fields)
+    if values.get("title") is None:
+        raise Finding("a task needs a title")
+    taken = {p.stem for p in task_files(tasks_dir)} | {p.stem for p in tasks_dir.glob("*.md")} if tasks_dir.is_dir() else set()
+    base = slugify(json.loads(values["title"]))
+    slug, n = base, 2
+    while slug in taken:
+        slug, n = f"{base}-{n}", n + 1
+    lines = ["---", f"title: {values['title']}", f"status: {column}"]
+    lines += [f"{key}: {values[key]}" for key in ("owner", "due", "phase", "tags", "blocked_by") if values.get(key)]
+    lines += [f"created: {today}", f"updated: {today}"]
+    lines += [f"{key}: {values[key]}" for key in ("project", "meeting_item", "meeting_note") if values.get(key)]
+    lines.append("---")
+    text = "\n".join(lines) + "\n" + ("\n" + notes.replace("\r\n", "\n").strip("\n") + "\n" if notes.strip() else "")
+    path = tasks_dir / column / f"{slug}.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "x", encoding="utf-8", newline="\n") as fh:
+        fh.write(text)
+    owner = values.get("owner")
+    result = Change(level, "add", slug, path.relative_to(root).as_posix(), column, sorted(k for k, v in values.items() if v),
+                    owner=owner)
+    commit_change(level, root, result, f"tasks: add {slug}", [path], commit)
+    return result
+
+
+def edit(level: str, root: Path, slug: str, fields: dict, today: str, notes: str | None = None,
+         commit: bool = True) -> Change:
+    """Set or remove frontmatter fields of a task (and replace its notes); `updated` is set, every other byte kept."""
+    tasks_dir = root / "tasks"
+    path = locate(tasks_dir, slug)
+    raw = path.read_bytes()
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise Finding("the task file is not UTF-8 - fix it by hand") from exc
+    if CONFLICT_RE.search(text):
+        raise Finding("the task file holds conflict markers - resolve them first")
+    if level == "flowie" and pointer_of(text) is not None and fields:
+        raise Finding("a pointer task has no fields of its own - edit the hive task; only its notes are yours")
+    values = render_fields(fields)
+    new = edit_keys(text, values) if values else text
+    if notes is not None:
+        new = with_notes(new, notes)
+    owner = frontmatter(new).get("owner") or None
+    result = Change(level, "edit", slug, path.relative_to(root).as_posix(), path.parent.name, sorted(values),
+                    owner=owner)
+    if notes is not None:
+        result.changed.append("notes")
+    if new == text:
+        result.notes.append("nothing changed")
+        return result
+    if pointer_of(new) is None:
+        new = set_keys(new, {"updated": today})
+    path.write_bytes(new.encode("utf-8"))
+    commit_change(level, root, result, f"tasks: edit {slug}", [path], commit)
+    return result
+
+
 # ── habits ──────────────────────────────────────────────────────────────────────────────────────
 
 @dataclass
@@ -533,9 +749,11 @@ def build_parser() -> argparse.ArgumentParser:
     for name, text in (("move", "move a task to another column"), ("habits", "where finished tasks went"),
                        ("board", "a level's cards, pointers read from their hive tasks"),
                        ("take", "a hive task on your flowie board, as a pointer"),
-                       ("realign", "pointers into their hive tasks' columns")):
+                       ("realign", "pointers into their hive tasks' columns"),
+                       ("add", "a new task, its slug from the title"),
+                       ("edit", "set or remove a task's fields, or replace its notes")):
         p = sub.add_parser(name, help=text)
-        if name in ("move", "habits", "board"):
+        if name in ("move", "habits", "board", "add", "edit"):
             p.add_argument("--level", required=True, choices=("project", "flowie", "hive"))
         p.add_argument("--hive", help="the hive's folder under ~/.neuroflow/hives (when several are cached)")
         p.add_argument("--root", type=Path, help="where to look for the project (default: the current folder)")
@@ -554,6 +772,19 @@ def build_parser() -> argparse.ArgumentParser:
     sub.choices["realign"].add_argument("--no-commit", action="store_true", help="move without committing")
     sub.choices["realign"].add_argument("--today", help=argparse.SUPPRESS)
     sub.choices["board"].add_argument("--today", help=argparse.SUPPRESS)
+    add_p = sub.choices["add"]
+    add_p.add_argument("--title", required=True)
+    add_p.add_argument("--column", help="the column (default: the board's first, inbox)")
+    for key in EDITABLE[1:]:
+        add_p.add_argument(f"--{key.replace('_', '-')}", dest=key, help="tags and blocked-by: comma-separated")
+    edit_p = sub.choices["edit"]
+    edit_p.add_argument("--slug", required=True)
+    edit_p.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help=f"one of {', '.join(EDITABLE)}")
+    edit_p.add_argument("--unset", action="append", default=[], metavar="KEY")
+    for p in (add_p, edit_p):
+        p.add_argument("--notes", help="the task's notes (edit: replaces them)")
+        p.add_argument("--today", help="the date to stamp (YYYY-MM-DD, default: today)")
+        p.add_argument("--no-commit", action="store_true", help="flowie/hive: write without committing")
     return ap
 
 
@@ -586,6 +817,24 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(result, indent=2, ensure_ascii=False) if args.json else text)
             return 1 if result["problems"] else 0
         root = level_root(args.level, home, args.root, args.hive)
+        if args.command in ("add", "edit"):
+            if args.command == "add":
+                fields = {key: getattr(args, key) for key in EDITABLE if getattr(args, key, None)}
+                result = asdict(add(args.level, root, fields, today.isoformat(), args.column, args.notes or "",
+                                    commit=not args.no_commit))
+            else:
+                fields = {}
+                for item in args.set:
+                    key, sep, value = item.partition("=")
+                    if not sep:
+                        raise UsageError(f"--set {item!r} is not KEY=VALUE")
+                    fields[key.strip()] = value
+                fields.update({key.strip(): None for key in args.unset})
+                result = asdict(edit(args.level, root, args.slug, fields, today.isoformat(), args.notes,
+                                     commit=not args.no_commit))
+            text = f"{result['action']} {result['slug']} ({result['path']})" + (" (committed)" if result["committed"] else "")
+            print(json.dumps(result, indent=2, ensure_ascii=False) if args.json else text)
+            return 0
         if args.command == "board":
             result = board(args.level, root, home)
             text = "\n".join(f"{c['column']:<10} {c['slug']:<32} {c['title']}" + ("  [team]" if c.get("pointer") else "")
