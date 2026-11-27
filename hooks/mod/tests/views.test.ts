@@ -862,6 +862,12 @@ describe('the live check\'s band states (docs/maintenance/mod-live-check.md → 
   const STATES: Record<string, Record<string, string>> = {
     deadline: { [`${project}/.neuroflow/timeline.md`]: '| Date | What | Gates |\n|---|---|---|\n| 2026-10-08 | Abstract deadline | paper |\n' },
     meeting: { ...LAB, ...PI },
+    report: {
+      [`${project}/.neuroflow/meetings/lab-2026-10-07.md`]: '---\ntitle: Lab meeting\ndate: 2026-10-07T13:45\nlinked_tasks: []\nclosed: ""\n---\n',
+      [`${project}/.neuroflow/tasks/meeting/report-qc.md`]: '---\ntitle: Report qc\nstatus: meeting\ncreated: 2026-10-04\n---\n',
+      [`${project}/.neuroflow/tasks/meeting/report-pilot.md`]: '---\ntitle: Report pilot\nstatus: meeting\ncreated: 2026-10-04\n---\n',
+      [`${project}/.neuroflow/meetings/tensions.md`]: '# Tensions\n\n- [ ] Average or mastoid reference? — @li 2026-10-06\n',
+    },
     'open-meeting': PI,
     notice: {},
     wiki: Object.fromEntries([1, 2].map(n => [`${project}/.neuroflow/wiki/.pending/2026-10-07-card-${n}.md`, `---\ntitle: Card ${n}\ntype: decision\nevidence: reasoning/data-analyze.jsonl\nstatus: pending\nby: mod\n---\nA card to review.\n`])),
@@ -901,6 +907,12 @@ describe('the live check\'s band states (docs/maintenance/mod-live-check.md → 
     const { narrow, wide } = await draw($, on, 'meeting')
     expect(narrow).toEqual([['◌', '▸ meeting "Lab meeting" in 45 min', '+1'], ['p: prepare', 'o: notes', 'd: dashboard', 'x: hide']])
     expect(wide).toEqual([['◌', '▸ meeting "Lab meeting" in 45 min', '+1 more', '^X Tab: keys'], ['p: prepare', 'o: notes', 'd: dashboard', 'x: hide today']])
+  })
+
+  test('--band report: the meeting with what waits to be reported there, and its p and o', { options: { runtime: 'observe', band: 'quiet' } }, async ($, on) => {
+    const { narrow, wide } = await draw($, on, 'report')
+    expect(narrow).toEqual([['◌', '▸ meeting "Lab meeting" in 45 min · 3 to report'], ['p: prepare', 'o: notes', 'd: dashboard', 'x: hide']])
+    expect(wide).toEqual([['◌', '▸ meeting "Lab meeting" in 45 min · 3 to report', '^X Tab: keys'], ['p: prepare', 'o: notes', 'd: dashboard', 'x: hide today']])
   })
 
   test('--band open-meeting: c, and the hint at 120 columns only', { options: { runtime: 'observe', band: 'quiet' } }, async ($, on) => {
