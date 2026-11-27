@@ -1,0 +1,144 @@
+// The board: keys like the mod, drag and drop, Undo, the drawer, filters, live events, and the push
+// dialog that lists what leaves and pushes only on its button.
+
+import { expect, keys, open, test } from './fixtures'
+
+test('h/j/k/l move the focus, Shift+L moves the card, Ctrl+Z puts it back', async ({ app }) => {
+  await open(app, '/board?level=project')
+  await keys(app, 'j')
+  await expect(app.locator('[data-card="erp-plan"]')).toBeFocused()
+  await keys(app, 'l', 'l', 'j')
+  await expect(app.locator('[data-card="qc-report"]')).toBeFocused()
+  await keys(app, 'Shift+L')
+  await expect(app.locator('[data-col="review"] [data-card="qc-report"]')).toBeVisible()
+  await expect(app.locator('[data-card="qc-report"]')).toBeFocused()
+  await expect(app.locator('.ap-toast')).toContainText('Moved “QC report to Alex” to review')
+  await keys(app, 'Control+z')
+  await expect(app.locator('[data-col="active"] [data-card="qc-report"]')).toBeVisible()
+  const board = await (await app.request.get('/api/board?level=project')).json() as { cards: { slug: string; column: string }[] }
+  expect(board.cards.find(c => c.slug === 'qc-report')?.column).toBe('active')
+})
+
+test('a card moves by drag and drop', async ({ app }) => {
+  await open(app, '/board?level=project')
+  await app.locator('[data-card="line-noise"]').dragTo(app.locator('[data-col="active"]'))
+  await expect(app.locator('[data-col="active"] [data-card="line-noise"]')).toBeVisible()
+  const board = await (await app.request.get('/api/board?level=project')).json() as { cards: { slug: string; column: string }[] }
+  expect(board.cards.find(c => c.slug === 'line-noise')?.column).toBe('active')
+})
+
+test('a refused move rolls back and offers Retry', async ({ app }) => {
+  await open(app, '/board?level=project')
+  await app.route('**/api/tasks/move', route => route.fulfill({ status: 422, contentType: 'application/json', body: JSON.stringify({ error: 'no such task', finding: 'the file moved meanwhile' }) }))
+  await app.locator('[data-card="erp-plan"]').dragTo(app.locator('[data-col="ready"]'))
+  await expect(app.locator('.ap-toast.is-error')).toContainText('Could not move “Draft the ERP analysis script from the frozen plan”: no such task: the file moved meanwhile')
+  await expect(app.locator('[data-col="inbox"] [data-card="erp-plan"]')).toBeVisible()
+  await expect(app.locator('.ap-toast.is-error').getByRole('button', { name: 'Retry' })).toBeVisible()
+})
+
+type Repos = { repos: { level: string; pending: string[]; ahead: number }[] }
+const hiveRepo = async (app: import('@playwright/test').Page) =>
+  ((await (await app.request.get('/api/sync')).json()) as Repos).repos.find(r => r.level === 'hive:example-lab')!
+
+test('a hive move asks before anything leaves, listing exactly the pending files', async ({ app }) => {
+  await open(app, '/board?level=hive:example-lab')
+  await app.locator('[data-card="cap-sizes"]').dragTo(app.locator('[data-col="done"]'))
+  const dialog = app.getByRole('dialog', { name: 'Push to the shared repository' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog.locator('h2')).toHaveText('Push to example-lab/hive?')
+  await expect(dialog).toContainText('1 commit ahead of example-lab/hive')
+  await expect(dialog.locator('.is-files li')).toHaveText(['tasks/active/cap-sizes.md', 'tasks/done/cap-sizes.md'])
+  await expect(dialog.getByRole('button', { name: /Not now/ })).toBeFocused()
+  const sent = app.waitForRequest(r => r.url().endsWith('/api/push') && r.method() === 'POST')
+  await dialog.getByRole('button', { name: 'Push 2 files to example-lab/hive' }).click()
+  expect((await sent).postDataJSON()).toEqual({ level: 'hive:example-lab', confirm: true, files: ['tasks/active/cap-sizes.md', 'tasks/done/cap-sizes.md'] })
+  await expect(dialog).toBeHidden()
+  await expect(app.locator('.ap-toast').last()).toContainText('Pushed 2 files to example-lab/hive')
+  expect((await hiveRepo(app)).pending).toEqual([])
+})
+
+test('"Not now" keeps the commit local, and Health offers the push again', async ({ app }) => {
+  await open(app, '/board?level=hive:example-lab')
+  await app.locator('[data-card="onboarding-wiki"]').dragTo(app.locator('[data-col="ready"]'))
+  const dialog = app.getByRole('dialog', { name: 'Push to the shared repository' })
+  await expect(dialog).toBeVisible()
+  await keys(app, 'Escape')
+  await expect(dialog).toBeHidden()
+  expect((await hiveRepo(app)).pending).toHaveLength(2)
+  await keys(app, 'g', 'y')
+  await app.getByRole('button', { name: 'Review the push' }).click()
+  await expect(dialog.locator('.is-files li')).toHaveCount(2)
+})
+
+test('a flowie or project move needs no push dialog', async ({ app }) => {
+  await open(app, '/board?level=flowie')
+  await app.locator('[data-card="read-ica-paper"]').dragTo(app.locator('[data-col="active"]'))
+  await expect(app.locator('.ap-toast').last()).toContainText('Moved “Read the ICA labelling comparison” to active')
+  await expect(app.getByRole('dialog', { name: 'Push to the shared repository' })).toBeHidden()
+})
+
+test('the flowie board marks this project and team tasks', async ({ app }) => {
+  await open(app, '/board?level=flowie')
+  const pointer = app.locator('[data-card="share-channel-map"]')
+  await expect(pointer).toContainText('this project')
+  await expect(pointer).toContainText('team: ready')
+  await expect(pointer.locator('[data-glyph="⬡"]')).toHaveCount(1)
+  await expect(pointer.locator('[data-glyph="◆"]')).toHaveCount(1)
+})
+
+test('the drawer edits a task, saves it and undoes it', async ({ app }) => {
+  await open(app, '/board?level=project')
+  await app.locator('[data-card="ica-remaining"]').click()
+  const drawer = app.getByRole('dialog', { name: 'Task: Run ICA for sub-07 to sub-24' })
+  await expect(drawer).toBeVisible()
+  await expect(drawer).toContainText('Use the 1 Hz copy for fitting.')
+  await expect(drawer).toContainText('tasks: move ica-remaining → active')
+  await drawer.getByLabel('Owner', { exact: true }).fill('alex')
+  await drawer.getByLabel('Owner', { exact: true }).press('Enter')
+  await expect(app.locator('.ap-toast').last()).toContainText('Saved “Run ICA for sub-07 to sub-24”')
+  await drawer.getByLabel('Meeting item').selectOption('tension')
+  await expect(app.locator('.ap-toast').last()).toContainText('Saved')
+  await drawer.getByRole('button', { name: /Undo the last change/ }).click()
+  await keys(app, 'Escape')
+  await expect(drawer).toBeHidden()
+  await expect(app.locator('[data-card="ica-remaining"]')).toContainText('@alex')
+  await expect.poll(async () => {
+    const board = await (await app.request.get('/api/board?level=project')).json() as { cards: { slug: string; owner: string; meeting_item?: string | null }[] }
+    const card = board.cards.find(c => c.slug === 'ica-remaining')!
+    return [card.owner, card.meeting_item ?? null]
+  }).toEqual(['alex', null])
+})
+
+test('filters and group by narrow and split the board', async ({ app }) => {
+  await open(app, '/board?level=project')
+  await keys(app, 'f')
+  await expect(app.locator('#ap-board-filter')).toBeFocused()
+  await app.locator('#ap-board-filter').fill('ica')
+  await expect(app.locator('.ap-card')).toHaveCount(1)
+  await app.locator('#ap-board-filter').fill('')
+  await app.getByRole('combobox', { name: 'Owner', exact: true }).selectOption('alex')
+  await expect(app.locator('.ap-card')).toHaveCount(2)
+  await app.getByRole('combobox', { name: 'Owner', exact: true }).selectOption('')
+  await app.getByRole('combobox', { name: 'Group by', exact: true }).selectOption('owner')
+  await expect(app.locator('.ap-lane__head')).toHaveText(['@alex', '@jana', 'no owner'])
+  await app.getByLabel(/Show archive/).check()
+  await expect(app.locator('[data-col="archive"] .ap-card')).toHaveCount(1)
+})
+
+test('the level tabs answer their digits', async ({ app }) => {
+  await open(app, '/board?level=project')
+  await expect(app.locator('.ap-tab')).toHaveText([/Project/, /flowie/, /Example Lab/])
+  await keys(app, '3')
+  await expect(app).toHaveURL(/level=hive%3Aexample-lab|level=hive:example-lab/)
+  await expect(app.locator('[data-card="ethics-amendment"]')).toContainText('Ethics amendment for the second site')
+})
+
+test('a live event rereads the board: another person\'s task appears, a removed one goes', async ({ app }) => {
+  await open(app, '/board?level=project')
+  await expect.poll(async () => (await (await app.request.get('/__mock/clients')).json() as { clients: number }).clients).toBeGreaterThan(0)
+  // alex adds a task on another machine; the server names the changed slug on the stream
+  await app.request.post('/api/tasks/add', { data: { level: 'project', title: 'Added by Alex just now', owner: 'alex', column: 'ready' } })
+  await expect(app.locator('[data-col="ready"] [data-card="added-by-alex-just-now"]')).toBeVisible()
+  await app.request.post('/__mock/emit', { data: { type: 'board', level: 'project', changed: [], removed: ['added-by-alex-just-now'] } })
+  await expect(app.locator('[data-card="added-by-alex-just-now"]')).toHaveCount(0)
+})

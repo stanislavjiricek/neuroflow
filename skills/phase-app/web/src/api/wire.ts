@@ -1,0 +1,135 @@
+// What the app server (skills/phase-app/scripts/app_server.py and app_data.py) sends, key for key.
+// The mock sends exactly these shapes; normalize.ts turns them into the view types of types.ts, so
+// a server change touches one adapter, never a view.
+
+export interface WireContext {
+  version: string
+  context: string
+  project: { name: string; card: string | null; phase: string | null; glia: boolean } | null
+  flowie: boolean
+  /** key is the level key itself: `hive:{folder}` */
+  hives: { key: string; name: string; repo: string | null }[]
+  handle: string | null
+  screen: boolean
+  start: 'glia' | 'project' | 'home'
+}
+
+export interface WireDeadline {
+  date: string
+  what: string
+  gates: string | null
+  days_left: number
+}
+
+export interface WireGlia {
+  set_up: boolean
+  on?: boolean
+  running?: boolean
+  queued?: number
+  failed_since_seen?: number
+  written_at?: string | null
+}
+
+export interface WireHome {
+  projects: {
+    name: string
+    card: string | null
+    card_level: string | null
+    status: string | null
+    phase: string | null
+    next_deadline: WireDeadline | null
+    open_tasks: number
+    glia: WireGlia
+    current: boolean
+    path?: string
+  }[]
+}
+
+export interface WireIntegrity {
+  status: string | null
+  effective: string | null
+  set_by?: string | null
+  expires?: string | null
+  ai_processing?: string | null
+  frozen_at?: string | null
+  approval_id?: string | null
+}
+
+export interface WireDecision {
+  phase: string
+  statement?: string
+  source?: string
+  reasoning?: string
+  date?: string
+  at?: string
+  drafted_by?: 'model' | 'mod'
+  approved_by?: 'person'
+}
+
+export interface WireProject {
+  name: string
+  phase: string | null
+  phases: { id: string; state: 'current' | 'visited' | 'recommended' | 'other' }[]
+  integrity: { ethics: WireIntegrity; preregistration: WireIntegrity }
+  deadlines: WireDeadline[]
+  needs_attention: { kind: 'ethics' | 'deadline' | 'overdue' | 'glia' | 'sync'; text: string; slug?: string; level?: string }[]
+  decisions: WireDecision[]
+  sessions: { date: string; time: string; phase: string; text: string }[]
+}
+
+export interface WireRepo {
+  level: string
+  kind: 'project' | 'flowie' | 'hive'
+  repo: string | null
+  state: 'synced' | 'syncing' | 'behind' | 'resolving' | 'needs-you' | 'offline' | 'auth'
+  ahead: number
+  behind: number
+  last: string | null
+  remote: boolean
+  branch: string | null
+  error: string | null
+  conflict: null | { files: string[]; reason: string; tier: 'autostash' | 'agent' | 'rules'; at: string }
+  pending: string[]
+  queued: boolean
+}
+
+export interface WireSettings {
+  settings: Record<string, unknown>
+  user: Record<string, string | string[] | null>
+  flowie: boolean
+  user_keys: Record<string, string[] | 'list'>
+}
+
+export interface WireNewsEntry {
+  version: string
+  in_short: string | null
+  try: string | null
+  intro: string
+  bullets: string[]
+  url: string | null
+}
+
+export interface WireNews {
+  running: string
+  news_seen: string | null
+  unseen: WireNewsEntry[]
+  recent: WireNewsEntry[]
+}
+
+/** The sync fields every task write carries. */
+export type WriteSync = 'local' | 'private' | 'live' | 'pending' | 'none'
+
+export interface WirePushResult {
+  pushed: string | null
+  files: string[]
+  error?: string
+  note?: string
+}
+
+export interface WireHealth {
+  ok: boolean
+  pid: number
+  port: number
+  version: string | null
+  clients: number
+}

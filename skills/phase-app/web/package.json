@@ -1,0 +1,32 @@
+{
+  "name": "neuroflow-app-web",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Sources of the neuroflow app (/app). Development only: the build is committed to ../assets/app/, so users install nothing.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.19"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview --port 4173 --strictPort",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "e2e": "playwright test",
+    "e2e:update": "playwright test --update-snapshots"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.0",
+    "@playwright/test": "1.65.0",
+    "@preact/signals": "2.11.4",
+    "@types/node": "24.19.2",
+    "jsdom": "27.4.0",
+    "playwright-core": "1.65.0",
+    "preact": "10.29.8",
+    "typescript": "5.9.3",
+    "vite": "7.3.8",
+    "vitest": "4.1.12"
+  }
+}

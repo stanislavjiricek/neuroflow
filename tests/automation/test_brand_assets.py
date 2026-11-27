@@ -117,6 +117,79 @@ class RepoImagesTests(unittest.TestCase):
             self.assertIn(f"assets/brand/{name}", head)
 
 
+APP_WEB = REPO / "skills" / "phase-app" / "web"
+APP_BUILD = REPO / "skills" / "phase-app" / "assets" / "app"
+
+
+def ts_number(source: str, name: str) -> float:
+    match = re.search(rf"export const {name}\s*=\s*([\d.]+)", source)
+    if not match:
+        raise AssertionError(f"ring-geometry.ts has no {name}")
+    return float(match.group(1))
+
+
+def ts_ring(source: str, name: str) -> dict[str, float]:
+    """The fields of `export const NAME: Ring = { ... }` in ring-geometry.ts, in snake_case."""
+    match = re.search(rf"export const {name}: Ring = \{{(.*?)\}}", source, re.S)
+    if not match:
+        raise AssertionError(f"ring-geometry.ts has no Ring {name}")
+    fields = dict(re.findall(r"(\w+):\s*([\w.]+)", match.group(1)))
+    snake = {re.sub(r"([A-Z])", lambda m: "_" + m.group(1).lower(), k): v for k, v in fields.items()}
+    return {k: (v == "true") if v in ("true", "false") else float(v) for k, v in snake.items()}
+
+
+class AppRingTests(unittest.TestCase):
+    """The app's rings (skills/phase-app/web) are drawn from the generator's numbers, and its
+    phases sit in the landing dial's order."""
+
+    def setUp(self):
+        self.geometry = (APP_WEB / "src" / "design" / "ring-geometry.ts").read_text(encoding="utf-8")
+
+    def test_phase_and_tick_counts_and_inks(self):
+        self.assertEqual(ts_number(self.geometry, "PHASES"), ba.PHASES)
+        self.assertIn("export const TICKS = PHASES * 4", self.geometry)
+        self.assertEqual(ba.TICKS, ba.PHASES * 4)
+        for name in ("TICK_ALPHA", "RING_ALPHA", "DOT_ALPHA"):
+            with self.subTest(name):
+                self.assertEqual(ts_number(self.geometry, name), getattr(ba, name))
+
+    def test_dial_and_icon_equal_the_generator(self):
+        for name, ring in (("DIAL", ba.DIAL), ("ICON", ba.ICON)):
+            with self.subTest(name):
+                self.assertEqual(ts_ring(self.geometry, name), {k: (v if isinstance(v, bool) else float(v))
+                                                                for k, v in ring.__dict__.items()})
+
+    def test_favicon_drawing_equals_the_generator(self):
+        match = re.search(r"export const FAVICON = \{(.*?)\}", self.geometry, re.S)
+        self.assertIsNotNone(match)
+        fav = {k: float(v) for k, v in re.findall(r"(\w+):\s*([\d.]+)", match.group(1))}
+        body = "".join(ba.favicon_body(ba.palette(REPO)))
+        self.assertIn(f'cx="{fav["cx"]:g}" cy="{fav["cy"]:g}" r="{fav["r"]:g}"', body)
+        self.assertIn(f'stroke-opacity="{ba.alpha(fav["ringAlpha"])}" stroke-width="{fav["ringW"]:g}"', body)
+        self.assertIn(f'cx="{fav["topCx"]:g}" cy="{fav["topCy"]:g}" r="{fav["topR"]:g}"', body)
+
+    def test_phases_follow_the_landing_dial(self):
+        source = (APP_WEB / "src" / "design" / "phases.ts").read_text(encoding="utf-8")
+        listed = re.search(r"PHASE_IDS = \[(.*?)\] as const", source, re.S)
+        self.assertIsNotNone(listed)
+        ours = re.findall(r"'([a-z-]+)'", listed.group(1))
+        home = (REPO / "overrides" / "home.html").read_text(encoding="utf-8")
+        dial = re.findall(r'<div data-at="p\d+">.*?<div class="nfo-ct">([a-z-]+)</div>', home)
+        self.assertEqual(len(ours), ba.PHASES)
+        self.assertEqual(ours, dial[:ba.PHASES])
+
+    def test_the_app_loads_the_landing_fonts(self):
+        href = re.search(r'href="(https://fonts\.googleapis\.com/css2\?[^"]+)"', ba.FONT_LINK).group(1).replace("&amp;", "&")
+        main = (APP_WEB / "src" / "main.tsx").read_text(encoding="utf-8")
+        self.assertIn(f"'{href}'", main)
+
+    def test_the_build_ships_the_brand_icons_unchanged(self):
+        for name in ("favicon.svg", "icon-512.png"):
+            with self.subTest(name):
+                self.assertEqual((APP_BUILD / "brand" / name).read_bytes().replace(b"\r\n", b"\n"),
+                                 (BRAND / name).read_bytes().replace(b"\r\n", b"\n"))
+
+
 class RulesTests(unittest.TestCase):
     def test_svg_rules(self):
         self.assertEqual(ba.svg_problems('<svg><circle r="4"/></svg>'), [])
