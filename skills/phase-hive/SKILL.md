@@ -174,15 +174,16 @@ Connect the current neuroflow project to a Hive repo for the first time.
 **If joining an existing hive repo:**
 - Clone it into `~/.neuroflow/hives/{org-repo}/` (`git clone --depth 1`) and read `hive.md` and `members.md`
 - Write this member's sync state to `.git/neuroflow-sync.json` in the clone — never to a `sync.json` in the work tree, which an older hive repo may still track with another member's state
+- Set up the task merge driver in the clone: `python <neuroflow-core skill base dir>/scripts/merge_task.py --install --repo ~/.neuroflow/hives/{org-repo} --json` (neuroflow-core → **Merge safety**; exit `0` done, `2` say why). It writes only the clone's `.git/config`, nothing the team sees.
 - Inside a project: update `.neuroflow/flow.md` + `project_config.md` (outside one, skip this step)
 - Show team identity from `hive.md` and members from `members.md`
 
 **If creating a new hive repo:**
-- Scaffold full structure (all folders and files from the structure above, including `.gitignore` with `sync.json`)
+- Scaffold full structure (all folders and files from the structure above, including `.gitignore` with `sync.json` and a `.gitattributes` with the merge rules `tasks/**/*.md merge=neuroflow-task` and `app/**/*.jsonl merge=union` — neuroflow-core → **Merge safety**)
 - Ask: *"Team name and description?"*
 - Ask: *"Active research directions? (one per line)"* → write to `## Active research directions` in `hive.md`
 - Ask: *"Add team members? (name, email, GitHub handle, role — one per line, Enter to skip)"* → write to `members.md` exactly as given (no email the person did not type)
-- Create the private repo and push the scaffold: `gh repo create {org}/{hive-repo} --private`, then clone it into `~/.neuroflow/hives/{org-repo}/` and write this member's sync state there (Local hive cache)
+- Create the private repo and push the scaffold: `gh repo create {org}/{hive-repo} --private`, then clone it into `~/.neuroflow/hives/{org-repo}/`, write this member's sync state there (Local hive cache) and set up the task merge driver in the clone, as above
 
 ### `--sync`
 Pull latest state and show a digest of what changed since last pull.

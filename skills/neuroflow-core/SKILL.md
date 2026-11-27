@@ -298,7 +298,12 @@ set_at: 2026-09-12T09:00:00Z
 .neuroflow/fails/*.md merge=union
 .neuroflow/preregistration/deviations.md merge=union
 .neuroflow/data-analyze/multiverse.md merge=union
+.neuroflow/tasks/**/*.md merge=neuroflow-task
 ```
+
+The flowie and each hive get the same rules for their own layout (`/neuroflow:migrate`, Step 5): `tasks/**/*.md merge=neuroflow-task` and `app/**/*.jsonl merge=union`.
+
+- **The task merge driver** (`neuroflow-task`): `skills/neuroflow-core/scripts/merge_task.py` merges a task file's frontmatter field by field — a field only one side changed takes that side's value; a field both sides changed takes the value of the side whose `updated` is later — and its notes with `git merge-file`; a conflict left in the notes stops the merge like any other. git keeps a merge driver in each clone's `.git/config`, never in the repository, so every clone sets it once: `python <neuroflow-core skill base dir>/scripts/merge_task.py --install --repo <clone> --json` (exit `0` set or already set; `2` not a git repository — say so). `/hive --init`, the flowie setup and `/neuroflow:migrate` run it, and `/app` sets it in every repository it syncs. A clone without it merges task files with git's text merge: safe, only less often clean.
 
 - Append-only files never carry running totals or "last updated" lines that every append rewrites.
 - A `flow.md` is a derived index: after a merge conflict in one, rebuild its rows from the folder contents instead of hand-merging them.

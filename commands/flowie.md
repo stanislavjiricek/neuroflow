@@ -203,6 +203,8 @@ git clone --depth 1 https://github.com/{username}/flowie ~/.neuroflow/flowie
 
 After cloning, scaffold any missing files/folders from the spec below without overwriting existing content. If `.gitignore` exists but does not list `integrations.json`, append that line.
 
+Either way, once `~/.neuroflow/flowie/` is a clone: make sure its `.gitattributes` holds the merge rules `tasks/**/*.md merge=neuroflow-task` and `app/**/*.jsonl merge=union` (append the missing ones), and set up the task merge driver: `python <neuroflow-core skill base dir>/scripts/merge_task.py --install --repo ~/.neuroflow/flowie --json` (neuroflow-core → **Merge safety**; exit `0` done, `2` say why). It writes only the clone's `.git/config`.
+
 **If creating a new repo** (Step 2b created one):
 
 Create `~/.neuroflow/flowie/` and scaffold the full structure:
@@ -211,6 +213,7 @@ Create `~/.neuroflow/flowie/` and scaffold the full structure:
 ~/.neuroflow/flowie/
   .flow                          ← root index (neuroflow convention)
   .gitignore                     ← integrations.json (never synced)
+  .gitattributes                 ← the merge rules (neuroflow-core → Merge safety)
   profile.md                     ← research identity template
   ideas.md                       ← cross-project hypotheses template
   sync.json
