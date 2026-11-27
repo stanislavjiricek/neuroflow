@@ -1,6 +1,6 @@
 ---
 name: migrate
-description: Bring neuroflow's memory up to the installed version after a plugin update — the project (project_config.md frontmatter, JSON Lines reasoning logs, merge-safe .gitattributes, local-only .gitignore lines, the static instruction block), your flowie and the team hive (task files in the current format, local-only files kept out of git). Shows the plan first and writes only after you agree.
+description: Bring neuroflow's memory up to the installed version after a plugin update — the project (project_config.md frontmatter, JSON Lines reasoning logs, merge-safe .gitattributes, local-only .gitignore lines, the static instruction block), your flowie and the team hive (task files in the current format, local-only files kept out of git), and once, what the removed claude.ai workbench left behind. Shows the plan first and writes only after you agree.
 phase: utility
 reads:
   - .neuroflow/project_config.md
@@ -15,6 +15,9 @@ reads:
   - ~/.neuroflow/hives/{org-repo}/.gitignore
   - ~/.neuroflow/flowie/projects/
   - ~/.neuroflow/hives/{org-repo}/projects/
+  - ~/.neuroflow/hives/{org-repo}/hive.md   # the removed workbench's opt-in
+  - ~/.neuroflow/flowie/workbench.json    # the removed workbench's record
+  - ~/.neuroflow/workbench/               # the removed workbench's machine-local state
   - ~/.claude/CLAUDE.md                   # report only
   - .github/copilot-instructions.md       # report only
   - AGENTS.md                             # report only
@@ -33,6 +36,9 @@ writes:
   - ~/.neuroflow/hives/{org-repo}/.git/neuroflow-sync.json   # this member's sync state, machine-local
   - ~/.neuroflow/flowie/projects/         # one card per project: pointers (committed and pushed)
   - ~/.neuroflow/hives/{org-repo}/projects/   # a team card's merged values, only after the person's yes
+  - ~/.neuroflow/hives/{org-repo}/hive.md     # workbench_mirror removed, only after the person's yes
+  - ~/.neuroflow/flowie/workbench.json        # removed with git rm (the removed workbench's record)
+  - ~/.neuroflow/workbench/                   # deleted (machine-local)
 lifecycle: light
 produces:
   - .neuroflow/project_config.md
@@ -43,7 +49,7 @@ next:
 
 # /migrate
 
-Bring neuroflow's memory up to the version that is running, level by level: the project (`neuroflow:neuroflow-core` → **project_config.md — the config contract**, **Reasoning log**, **Merge safety**, **Sharing tiers**, **Project instruction block**), then your flowie and the team hive (task files as `/tasks` → **Task file format** defines them, local-only files kept out of git). Nothing is written until the person has seen the plan and agreed.
+Bring neuroflow's memory up to the version that is running, level by level: the project (`neuroflow:neuroflow-core` → **project_config.md — the config contract**, **Reasoning log**, **Merge safety**, **Sharing tiers**, **Project instruction block**), then your flowie and the team hive (task files as `/tasks` → **Task file format** defines them, local-only files kept out of git), then, once, what the removed claude.ai workbench left behind (Step 6). Nothing is written until the person has seen the plan and agreed.
 
 Read the `neuroflow:neuroflow-core` skill first: the script ships in its `scripts/` folder, and Claude Code shows the skill's base directory when it loads.
 
@@ -57,6 +63,7 @@ Read the `neuroflow:neuroflow-core` skill first: the script ships in its `script
 - `.claude/CLAUDE.md` holds an older neuroflow block that names a phase
 - flowie or hive task files still sit flat in `tasks/` or carry `id` / `assignee` / `responsible` / `level` keys
 - a flowie or hive task's `project:` names a repository (`repo-a`, `org/repo-a`) instead of the project card's `id`
+- the person used the claude.ai workbench (`/dashboard --web`, `/tasks --apply-web`), which 0.2.32 removed: [`/app`](app.md) replaced it
 
 ---
 
@@ -152,10 +159,27 @@ The same plan-then-apply flow for the folders outside the project: your flowie (
 
 ---
 
+## Step 6 — The removed claude.ai workbench, once
+
+neuroflow 0.2.32 removed the claude.ai workbench; [`/app`](app.md) replaced it. This step clears what it left, once: after it, the dry run finds nothing and the step says nothing.
+
+1. **Dry run:**
+   ```bash
+   python <neuroflow-core base dir>/scripts/migrate.py --workbench --root . --json
+   ```
+   (`--root .` finds the project when there is one; without a project the step still runs.) Exit `0`: nothing is left — say nothing and go to **At end**. Exit `2`: show the message and skip the step. Exit `1`: it lists `records` (the workbench pages, with their account label), `pending` (how many clicks were waiting when the workbench last checked), `remove` (what `--apply` deletes) and `mirror` (a team's `workbench_mirror` in a shared file, each with its `target`). When only `mirror` is left and the person already said no to it in an earlier run, say in one line that the key stays harmless and that `--remove-mirror {target}` removes it, and ask nothing.
+2. **The clicks that never reached Claude Code** — for each record, read its `url` with the Artifact tool. Only when the result says the person is a writer, list the page's waiting clicks with the `ArtifactData` tool (action `list`, collection `data/users/me/inbox/intents`) and save the result as a JSON file in the scratchpad (one file, or one per document); a page that is gone or not theirs has nothing to list — say so in one line. Then run the dry run again with `--intents {that file or folder}`. Each click in `clicks` is `ready`, `stale` (the card moved or was edited since the page showed it — the reason says how), `unresolved` (its board is not on this machine, or it belongs to another project: the reason says where to run it) or `skipped` (cancelled on the page, already in place, or in a form this neuroflow does not read). Show them, one line each, and ask with `AskUserQuestion`: **Apply the ready ones** / **Choose one by one** / **Skip them**. Apply a click by running `python <neuroflow-core base dir>/scripts/tasks.py {args}` with the click's `args`, each argument quoted (a title may hold spaces) — `tasks.py` is the one implementation of a move and an add (`/tasks` → **Moves**): a flowie or hive change is committed by path, never pushed, and a hive commit is pushed only after the person's yes (`/tasks` → Moves; `neuroflow:phase-hive` → **Pushing to the hive**). A `stale` click is applied only after its own yes. Nothing is written back to the page.
+3. **The pages:** offer to delete each workbench page — **Delete the page** / **Keep it** (`AskUserQuestion`, one question per `url`, naming its account label). On yes, delete it with the Artifact tool (`action: "delete"`, its `url`), which asks the person to confirm once more; on no, it stays on claude.ai, unlinked from neuroflow, for the person to delete later. Deleting is permanent and stops the link for everyone who had it.
+4. **The records and this machine's state:** say what `remove` lists — the records (the flowie's `workbench.json`, `workbench_records` in `user.yaml`), the other `workbench*` keys of `~/.neuroflow/user.yaml` and `~/.neuroflow/workbench/` — and ask **Remove them** / **Keep them for now**. On yes run the same command with `--apply`. The script deletes them, keeps every other line of `user.yaml` with its line endings, and stages the flowie's `workbench.json` as a `git rm` (`commit_paths` in `--json`): commit it by path in the flowie (`git -C ~/.neuroflow/flowie commit -m "chore: remove the workbench record" -- workbench.json`) and push as in 5.6.
+5. **The team's opt-in:** each `mirror` entry is a shared file — the project's `project_config.md` or a hive's `hive.md` — that still says `workbench_mirror`. Nothing reads it any more. Ask once per entry: for the project, **Remove it** / **Leave it**; for a hive, which the whole team shares, **Remove it and push to the hive** / **Leave it**. On yes run `--apply --remove-mirror {target}` (repeatable). The project's file stays changed in the working tree (suggest `/neuroflow:git`); a hive's is staged in its clone (`commit_paths`): commit it by path (`git -C ~/.neuroflow/hives/{org-repo} commit -m "chore: remove workbench_mirror" -- hive.md`) and push in the same turn as in 5.6.
+
+The script writes nothing on a dry run, never deletes a page, never commits and never pushes. Exit codes after `--apply`: `0` — nothing is left; `1` — something stays (a `mirror` the person kept). Run in a test or by hand with `--home {folder}`, it works on that folder instead of the person's home.
+
+---
+
 ## At end
 
 - When something was written, append `## HH:MM — [migrate] {what changed, per level}` to `.neuroflow/sessions/YYYY-MM-DD.md` if `.neuroflow/` exists — e.g. `## 10:12 — [migrate] project to nf_schema 1 and neuroflow 0.2.22; flowie: 3 task files in the current format`.
 - Add a line to `reasoning/general.jsonl` for each decision the person made in Step 2 (for example the phase chosen for a legacy value).
 - Suggest committing the project's migration on its own (`/neuroflow:git`), so collaborators see one clean change. Collaborators on an older neuroflow should update the plugin before they write to `.neuroflow/` again.
-- If the person keeps a claude.ai workbench (`workbench: on` in `~/.neuroflow/user.yaml`), say in one line that `/neuroflow:dashboard --web` upgrades its page when the installed neuroflow ships a newer one — this command never publishes or uploads anything.
 - Close with `Next: /neuroflow:phase`.
