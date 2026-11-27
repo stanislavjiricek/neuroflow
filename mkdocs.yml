@@ -137,6 +137,7 @@ nav:
       - "hive": commands/hive.md
       - "tasks": commands/tasks.md
       - "dashboard": commands/dashboard.md
+      - "app": commands/app.md
       - Your workbench: concepts/workbench.md
       - "meeting": commands/meeting.md
       - "wiki": commands/wiki.md
@@ -210,6 +211,7 @@ nav:
           - "phase-output": skills/phase-output/SKILL.md
           - "phase-pipeline": skills/phase-pipeline/SKILL.md
           - "phase-glia": skills/phase-glia/SKILL.md
+          - "phase-app": skills/phase-app/SKILL.md
           - "phase-flowie": skills/phase-flowie/SKILL.md
           - "phase-hive": skills/phase-hive/SKILL.md
           - "phase-meeting": skills/phase-meeting/SKILL.md

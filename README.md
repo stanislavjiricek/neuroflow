@@ -84,6 +84,7 @@ Run `/neuroflow:<command>` in any project folder. Start with `/neuroflow:neurofl
 
 | Command | What it does |
 |---|---|
+| [`/app`](commands/app.md) | The neuroflow app — a local cockpit in your browser beside Claude Code: boards, meetings, wiki, search, glia and sync for the project, its hive and your flowie; starts in under a second, runs on 127.0.0.1 only, pushes to the team only what you confirm (or what live sync covers) |
 | [`/dashboard`](commands/dashboard.md) | The project at a glance — phase map, deadlines, integrity state, task board counts, the running autoresearch loop (a live pane with the neuroflow mod); `--web` publishes your private claude.ai workbench |
 | [`/doctor`](commands/doctor.md) | Health check of the setup around a project — tools, backups, storage location, contracts, and whether the neuroflow mod is live |
 | [`/git`](commands/git.md) | Context-aware git utility — smart push/pull, commit messages, branches, PRs with shorthand aliases whose scope is final; never commits local-only files (sessions, reviews, credentials) |
@@ -147,6 +148,7 @@ Claude loads a skill on its own when it is relevant, or when you name it.
 | [`neuroflow:phase-brain-run`](skills/phase-brain-run/SKILL.md) | Phase guidance for /brain-run — long runs, HPC job templates, run registry, output sanity checks |
 | [`neuroflow:phase-search`](skills/phase-search/SKILL.md) | Phase guidance for /search — tag-based scoping, flow.md-first indexing strategy, compact summary format |
 | [`neuroflow:phase-pipeline`](skills/phase-pipeline/SKILL.md) | Phase guidance for /pipeline — one step per invocation, interactive vs executor mode, pipeline plan format, resume logic |
+| [`neuroflow:phase-app`](skills/phase-app/SKILL.md) | Guidance for /app — the scripts, starting and stopping, the security model, contexts, the API, the sync engine (live sync, confirmed pushes), the conflict tiers and what the app never does |
 | [`neuroflow:phase-glia`](skills/phase-glia/SKILL.md) | Phase guidance for /glia — the rule format, settle modes and schedules, the limits model, rule states, safety rules and example rules |
 | [`neuroflow:phase-flowie`](skills/phase-flowie/SKILL.md) | Phase guidance for /flowie — profile read and apply rules, write rules for `~/.neuroflow/flowie/`, one git pattern for sync |
 | [`neuroflow:phase-meeting`](skills/phase-meeting/SKILL.md) | Phase guidance for /meeting — meeting file format, recurring templates, attendee resolution, calendar integration, and `meeting_close.py` |
