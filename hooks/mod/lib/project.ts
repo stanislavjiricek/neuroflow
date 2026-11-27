@@ -4,6 +4,7 @@
 import type { NfDeadline, NfEthics, NfLoop, NfMeeting, NfPrereg, NfScope, NfSnapshot } from '../../../types'
 import { manifestVersion } from './config'
 import { loadConsolidation } from './consolidate'
+import { countToReport, isNextMeeting, meetingDirs } from './meetings'
 import { asList, asMap, asNumber, asString, parseLegacyConfig, parseYamlSubset, splitFrontmatter } from './frontmatter'
 import type { Frontmatter } from './frontmatter'
 import type { NfIo } from './io'
@@ -118,6 +119,7 @@ export const parseMeeting = (text: string, slug: string, level: NfMeeting['level
   const closed = (asString(fm.closed) ?? '').trim() !== ''
   return {
     level,
+    template: asString(fm.template),
     slug,
     title: asString(fm.title) ?? slug,
     date,
@@ -181,17 +183,24 @@ export const loadSnapshot = async (io: NfIo, root: string): Promise<NfSnapshot> 
   }
   const meetings: NfMeeting[] = []
   const home = await io.home()
-  const meetingDirs: [string, NfMeeting['level']][] = [[join(nfDir, 'meetings'), 'project']]
-  if (home) meetingDirs.push([join(toSlash(home), '.neuroflow/flowie/meetings'), 'flowie'])
-  for (const [dir, level] of meetingDirs) {
+  // The project's meetings, the flowie's and every hive clone's (phase-meeting → Meeting levels).
+  const dirs = await meetingDirs(io, nfDir, home ? toSlash(home) : null)
+  for (const { dir, level, hive } of dirs) {
     for (const entry of await io.list(dir)) {
       if (entry.isDir || !entry.name.endsWith('.md')) continue
       const text = await io.read(join(dir, entry.name))
       const meeting = text === null ? null : parseMeeting(text, entry.name.replace(/\.md$/, ''), level, nowMs)
-      if (meeting !== null && meeting.startsIn > -2 * 24 * 60 && meeting.startsIn < 2 * 24 * 60) meetings.push(meeting)
+      if (meeting !== null && meeting.startsIn > -2 * 24 * 60 && meeting.startsIn < 2 * 24 * 60) meetings.push(hive === null ? meeting : { ...meeting, hive })
     }
   }
   meetings.sort((a, b) => a.startsIn - b.startsIn)
+  // The next meeting within a day: how much waits to be reported there (the band says `· N to report`).
+  const next = meetings.find(isNextMeeting)
+  if (next !== undefined) {
+    const at = dirs.find(item => item.level === next.level && (item.hive ?? null) === (next.hive ?? null))
+    const count = at === undefined ? null : await countToReport(io, root, home ? toSlash(home) : null, next, at.dir, nowMs).catch(() => null)
+    if (count !== null) next.toReport = count
+  }
   let wikiPending = 0
   for (const entry of await io.list(join(nfDir, 'wiki/.pending'))) {
     if (entry.isDir || !entry.name.endsWith('.md')) continue

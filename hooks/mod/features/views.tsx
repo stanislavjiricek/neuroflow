@@ -53,6 +53,7 @@ import {
   tabStrip,
   widthClass,
 } from '../lib/layout'
+import { isNextMeeting } from '../lib/meetings'
 import { appendLine, isoDate, sessionLine, sessionLogPath } from '../lib/memory'
 import type { NfOptions } from '../lib/options'
 import { join, resolveFrom, toSlash } from '../lib/paths'
@@ -173,13 +174,15 @@ export const bandItems = (snap: NfSnapshot, quiet: boolean, sync: NfFlowieSync |
     items.push({ level: 'warn', glyph: '?', text: 'the preregistration "frozen" marker was not set by a person' })
   }
   for (const problem of snap.problems) items.push({ level: 'warn', glyph: '!', text: problem })
-  // Meetings (M082): the next one within a day, and a past one left unclosed with open action items.
-  const upcoming = snap.meetings.find(meeting => !meeting.closed && meeting.startsIn >= -15 && meeting.startsIn <= 24 * 60)
+  // Meetings (M082): the next one within a day — the project's, the flowie's or a hive's — with what waits to be
+  // reported there (nothing said when nothing waits), and a past one left unclosed with open action items.
+  const upcoming = snap.meetings.find(isNextMeeting)
   if (upcoming !== undefined) {
+    const report = upcoming.toReport ?? 0
     items.push({
       level: upcoming.startsIn <= 120 ? 'warn' : 'info',
       glyph: '▸',
-      text: `meeting "${upcoming.title}" ${meetingWhen(upcoming.startsIn, upcoming.date, snap.loadedAt)}`,
+      text: `meeting "${upcoming.title}" ${meetingWhen(upcoming.startsIn, upcoming.date, snap.loadedAt)}${report > 0 ? ` · ${report} to report` : ''}`,
       actions: [
         { key: 'nf-meet-prepare', label: 'prepare', hotkey: BAND.prepare, command: 'neuroflow:meeting', args: `--prepare ${upcoming.slug}` },
         { key: 'nf-meet-notes', label: 'notes', hotkey: BAND.notes, command: 'neuroflow:meeting', args: `--notes ${upcoming.slug}` },

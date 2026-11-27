@@ -76,7 +76,7 @@ export const DASHBOARD_TABS: readonly { id: NfDashboardTab; digit: string; label
   { id: 'loop', digit: '6', label: 'loop' },
 ]
 
-export type View = 'band' | 'dashboard' | 'board' | 'wiki' | 'xray' | 'paper' | 'picker'
+export type View = 'band' | 'dashboard' | 'board' | 'wiki' | 'xray' | 'paper' | 'picker' | 'meeting' | 'glia'
 
 const picks = (count: number): Record<string, Meaning> => Object.fromEntries(DIGITS.slice(0, count).map(digit => [digit, 'pick' as Meaning]))
 
@@ -125,6 +125,11 @@ export const VIEW_KEYS: Readonly<Record<View, Readonly<Record<string, Meaning>>>
   paper: { [NAV.reread]: 'reread', [NAV.close]: 'close' },
   // The picker is a dialog around the engine's Select: arrows, Enter, a letter to jump, Esc.
   picker: {},
+  // The live meeting: next and resolved are Enter on their buttons, each only filling the prompt for the person to send.
+  meeting: { [NAV.reread]: 'reread', [NAV.close]: 'close' },
+  // glia: j and k walk the recent jobs, Enter shows one, x hides it again; pause, resume, approve and logs are Enter
+  // on their buttons, each only filling the prompt with the /neuroflow:glia command that does it.
+  glia: { [NAV.down]: 'down', [NAV.up]: 'up', [NAV.reread]: 'reread', [NAV.close]: 'close', [NAV.cancel]: 'cancel' },
 }
 
 // ── opening a view ────────────────────────────────────────────────────────────────────────────
@@ -165,6 +170,8 @@ const ROWS: Readonly<Record<Exclude<View, 'band'>, readonly [number, number]>> =
   xray: [16, 10],
   paper: [14, 9],
   picker: [12, 9],
+  meeting: [14, 10],
+  glia: [18, 10],
 }
 
 /** Under this many terminal rows (24 over SSH, say) a view asks for its compact height. */

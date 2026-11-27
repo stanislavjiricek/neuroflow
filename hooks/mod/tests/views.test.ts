@@ -618,7 +618,8 @@ describe('keyboard first', () => {
     ])
     // Esc gives the keys back and leaves a pane open; only the picker, a dialog, closes on Esc — and has no q.
     expect(seen.opens.map(open => open.closeOnEscape)).toEqual([undefined, undefined, undefined, true])
-    expect(Object.entries(VIEW_KEYS).filter(([, keys]) => keys.q === 'close').map(([view]) => view)).toEqual(['dashboard', 'board', 'wiki', 'xray', 'paper'])
+    // (The live meeting pane is the one view that opens beside the prompt without the keys: tests/meetings.test.ts.)
+    expect(Object.entries(VIEW_KEYS).filter(([, keys]) => keys.q === 'close').map(([view]) => view)).toEqual(['dashboard', 'board', 'wiki', 'xray', 'paper', 'meeting', 'glia'])
     // Docked beside a fullscreen transcript, each view asks for its width too.
     expect(seen.opens.map(open => open.columns)).toEqual([64, 64, 84, 56])
     // 24 rows over SSH: the compact height, so the transcript keeps room.
