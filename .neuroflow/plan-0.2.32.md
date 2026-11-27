@@ -257,6 +257,58 @@ A local app beside Claude Code, never instead of it. The app is the cockpit; Cla
   - **A9 Hardening:** performance budgets as tests on large fixtures; accessibility (axe, keyboard); visual baselines; security tests; three OSes; docs; README headline; design review; then item 7.
 - **Speed:** input to screen within one frame; view changes under 100 ms; no spinners (the spiking ring only where something takes time); prefetch on hover and focus; virtualized lists; optimistic writes with rollback; every shortcut shown.
 
+### 10a. `/app` contract v1 (server and frontend are built against it)
+
+**Layout**
+- `commands/app.md` (utility, light) and `skills/phase-app/SKILL.md`.
+- `skills/phase-app/scripts/`:
+  - `app.py`: the CLI `serve | open | stop | status`;
+  - `app_server.py`: HTTP, auth, the API, SSE;
+  - `app_sync.py`: the sync engine;
+  - `app_data.py`: reads every level through the existing scripts (`projects.py`, `tasks.py`, `news.py`, `recall.py`, `glia.py`, `meeting_close.py`), never a second parser.
+  - All stdlib.
+- `skills/phase-app/web/`: TypeScript + Preact (signals) + Vite sources. A dev-only `package.json`; `node_modules/` gitignored.
+- `skills/phase-app/assets/app/`: the committed build. Not `dist/`, which `.gitignore` excludes. CI rebuilds it and fails on a difference.
+- The colour tokens are served from `docs/stylesheets/nf.css` itself, never copied. Fonts come from Google Fonts with system fallbacks.
+
+**Runtime**
+- `127.0.0.1` only.
+- **Token:** `~/.neuroflow/app/token` (0600), exchanged at `/auth?t=…` for an HttpOnly SameSite=Strict cookie.
+- **Guards:** `Host` must be `127.0.0.1:{port}` or `localhost:{port}`; `Origin` is checked on every write; no CORS.
+- **Process:** PID and port in `~/.neuroflow/app/state.json`. The server is detached and stops 2 h after the last SSE client left. The warm cache is `~/.neuroflow/app/cache/`.
+- **Targets:** `app.py open` returns in under 1 s; the first data is served in under 300 ms.
+
+**Contexts:** the folder `/app` is opened in decides what the app shows.
+
+| Opened in | Shows |
+|---|---|
+| a project | the project, its card's hive(s), the flowie |
+| no project | the flowie and every hive |
+| a glia project | the glia view first |
+| `?screen=1` | the shared screen: never flowie-private data |
+
+**API (JSON).** Every write goes through the same scripts the prose uses. Errors are `{error, finding?}` with HTTP 4xx.
+- `GET /api/context`: `{version, project: {name, card, phase, glia} | null, flowie: bool, hives: [{key, name, repo}], handle, screen}`
+- `GET /api/home`: the projects on this machine, with phase, next deadline, open tasks and glia state
+- `GET /api/project`: phases (19, the legend states), integrity, deadlines, needs-attention, recent decisions and sessions
+- `GET /api/board?level=project|flowie|hive:{key}`: `tasks.py board` output plus columns
+- `POST /api/tasks/move`, `/api/tasks/take`, `/api/tasks/add`, `/api/tasks/edit`: through `tasks.py`; the response carries `needs_push`
+- `POST /api/push {level, confirm: true, files}`: refused without `confirm`, and the files must match what is pending
+- `GET /api/meetings?level=`, `GET /api/meeting?level=&file=`
+- `GET /api/wiki?level=`, `GET /api/wiki/page?level=&path=`
+- `GET /api/search?q=&scope=`: `recall.py`
+- `GET /api/glia`: `glia.py status`
+- `GET /api/reasoning?phase=`
+- `GET /api/commands`: each command's name, description and phase, from the command frontmatter
+- `GET /api/news`: `news.py`
+- `GET /api/settings`, `POST /api/settings`: `flowie/app/settings.json` preferences, and known `user.yaml` keys only
+- `GET /api/sync`: per repository, `{state: synced|syncing|behind|resolving|needs-you|offline|auth, ahead, behind, last}`
+- `GET /api/events`: SSE, `{type: board|meeting|wiki|glia|project|sync|presence|chat|job, level, …}`, incremental
+- `POST /api/claude/ask {context, prompt, thread?}`: a job id; `GET /api/jobs/{id}/stream` (SSE). Runs `claude -p --output-format stream-json`, threads in `flowie/app/threads/`.
+- `POST /api/bridge {command}`: appended to `~/.neuroflow/app/requests.jsonl` for the mod to offer in the live session.
+
+**Security tests:** a missing or wrong token, a foreign Host, a foreign Origin, path traversal in every path parameter, Markdown XSS, oversized bodies, a push without `confirm`.
+
 ### 11. `/news`
 
 - **Changelog entries** start with `**In short:**` and optionally `**Try:**`. A new repo check (V17) enforces it for the newest entry.
