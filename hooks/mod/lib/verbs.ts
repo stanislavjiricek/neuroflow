@@ -1,9 +1,10 @@
-// Neuroscience verbs for Claude Code's spinner — pure functions, no `$` (features/spinner.tsx draws them).
+// Neuroscience verbs for Claude Code's spinner — pure functions, no `$` (features/spinner.tsx hands them to the line).
 //
-// Turns alternate 1:1: one keeps Claude Code's own word, the next shows a neuroscience verb after the neuroflow
-// "spike". Verbs come from shuffle bags, so none repeats within a round; the project's phase draws FAVOURED_SHARE of
-// them from its own groups and the rest from the others. The spike is the ring's dot firing, frame by frame, in a theme
-// colour (neuroflow-develop → Visual style: theme keys only).
+// Turns alternate 1:1: one keeps Claude Code's own word, the next a neuroscience verb behind neuroflow's mark (`◌`).
+// Only the word is rewritten, so Claude Code keeps its star, its animation and its stats (elapsed time, tokens,
+// effort), which no prop of the Spinner site carries. Verbs come from shuffle bags, so none repeats within a round. A
+// phase with groups of its own draws FAVOURED_SHARE of the verbs from them and the rest from the others; without one,
+// each of the four groups gets the same share.
 
 /** The four groups the verbs come in. */
 export type VerbGroup = 'neuron' | 'signal' | 'statistics' | 'memory'
@@ -40,7 +41,7 @@ const FAVOURS: readonly { match: RegExp; groups: readonly VerbGroup[] }[] = [
   { match: /^(ideation|paper|wiki)$/, groups: ['memory', 'neuron'] },
 ]
 
-/** The groups a phase favours, or null: no project, or a phase without groups of its own (all verbs alike). */
+/** The groups a phase favours, or null: a phase without groups of its own, or none at all (every group alike). */
 export const favouredGroups = (phase: string | null | undefined): readonly VerbGroup[] | null =>
   phase === null || phase === undefined ? null : (FAVOURS.find(row => row.match.test(phase))?.groups ?? null)
 
@@ -54,13 +55,22 @@ export const verbPhase = (candidates: readonly (string | null | undefined)[]): s
 /** Numbers in [0, 1): Math.random in the mod, a seeded generator in tests. */
 export type Random = () => number
 
-/** What is left of the current round: the favoured verbs and the others, each a shuffle bag. */
-export type VerbBag = { key: string; favoured: readonly string[]; rest: readonly string[]; last: string | null }
+/** What is left of each pool's current round (each pool a shuffle bag), and the verb drawn last. */
+export type VerbBag = { key: string; pools: Readonly<Record<string, readonly string[]>>; last: string | null }
 
 /** Where the alternation stands: the next slot (even: Claude Code's word, odd: a neuroscience verb) and the bags. */
 export type SpinnerPlan = { slot: number; bag: VerbBag }
 
-export const newPlan = (): SpinnerPlan => ({ slot: 0, bag: { key: '', favoured: [], rest: [], last: null } })
+export const newPlan = (): SpinnerPlan => ({ slot: 0, bag: { key: '', pools: {}, last: null } })
+
+/** The pools a phase draws from, each with its share: favoured and the rest, or the four groups alike. */
+const poolsFor = (groups: readonly VerbGroup[] | null): readonly { name: string; share: number; verbs: readonly string[] }[] =>
+  groups === null
+    ? VERB_GROUPS.map(group => ({ name: group, share: 1 / VERB_GROUPS.length, verbs: NEURO_VERBS[group] }))
+    : [
+        { name: 'favoured', share: FAVOURED_SHARE, verbs: groups.flatMap(group => NEURO_VERBS[group]) },
+        { name: 'rest', share: 1 - FAVOURED_SHARE, verbs: VERB_GROUPS.filter(group => !groups.includes(group)).flatMap(group => NEURO_VERBS[group]) },
+      ]
 
 const shuffle = (items: readonly string[], random: Random): string[] => {
   const out = [...items]
@@ -75,30 +85,26 @@ const shuffle = (items: readonly string[], random: Random): string[] => {
   return out
 }
 
-/** The verbs of the favoured groups and of the others; with no favoured groups, every verb is favoured. */
-const pools = (groups: readonly VerbGroup[] | null): { favoured: readonly string[]; rest: readonly string[] } =>
-  groups === null
-    ? { favoured: ALL_VERBS, rest: [] }
-    : {
-        favoured: groups.flatMap(group => NEURO_VERBS[group]),
-        rest: VERB_GROUPS.filter(group => !groups.includes(group)).flatMap(group => NEURO_VERBS[group]),
-      }
-
 /**
- * Draws one verb for the phase. Each side is a shuffle bag: no verb comes twice before the side's round is over, and a
- * new round never starts with the verb that ended the last one. A phase change starts new bags.
+ * Draws one verb for the phase: a pool by its share, then the pool's next verb. Each pool is a shuffle bag: no verb
+ * comes twice before the pool's round is over, and a new round never starts with the verb drawn last. A phase change
+ * starts new bags.
  */
 export const drawVerb = (bag: VerbBag, phase: string | null, random: Random): { verb: string; bag: VerbBag } => {
   const groups = favouredGroups(phase)
   const key = groups === null ? 'all' : groups.join('+')
-  const current: VerbBag = bag.key === key ? bag : { key, favoured: [], rest: [], last: bag.last }
-  const pool = pools(groups)
-  const side: 'favoured' | 'rest' = pool.rest.length === 0 || random() < FAVOURED_SHARE ? 'favoured' : 'rest'
-  let round = current[side].length > 0 ? [...current[side]] : shuffle(pool[side], random)
-  if (current[side].length === 0 && round.length > 1 && round[0] === current.last) round = [...round.slice(1), ...round.slice(0, 1)]
-  const [verb, ...left] = round
+  const current: VerbBag = bag.key === key ? bag : { key, pools: {}, last: bag.last }
+  const pools = poolsFor(groups)
+  const roll = random()
+  let edge = 0
+  const pool = pools.find(item => roll < (edge += item.share)) ?? pools[pools.length - 1]
+  if (pool === undefined) return { verb: ALL_VERBS[0] ?? 'Firing', bag: current }
+  const left = current.pools[pool.name] ?? []
+  let round = left.length > 0 ? [...left] : shuffle(pool.verbs, random)
+  if (left.length === 0 && round.length > 1 && round[0] === current.last) round = [...round.slice(1), ...round.slice(0, 1)]
+  const [verb, ...rest] = round
   const chosen = verb ?? ALL_VERBS[0] ?? 'Firing'
-  return { verb: chosen, bag: { ...current, [side]: left, last: chosen } }
+  return { verb: chosen, bag: { key, pools: { ...current.pools, [pool.name]: rest }, last: chosen } }
 }
 
 /** The next turn's spinner: null keeps Claude Code's word, a string is the neuroscience verb to show. Strictly 1:1. */
@@ -108,50 +114,8 @@ export const nextTurn = (plan: SpinnerPlan, phase: string | null, random: Random
   return { plan: { slot: plan.slot + 1, bag: drawn.bag }, verb: drawn.verb }
 }
 
-/** The spike's frames: the ring's dot charging, firing and falling back. Each is one cell wide. */
-export const SPIKE_FRAMES: readonly string[] = ['◌', '○', '◎', '◉', '●', '◉', '◎', '○']
+/** neuroflow's mark in the terminal (neuroflow-develop → Visual style), before a neuroscience verb. Static: one cell. */
+export const VERB_MARK = '◌'
 
-/** The spike under reduced motion: one still frame. */
-export const SPIKE_STILL = '◉'
-
-/** How long each frame shows; with reduced motion the line still ticks once a second for its elapsed time. */
-export const SPIKE_FRAME_MS = 120
-export const STILL_TICK_MS = 1000
-
-/** The spike's colour: a theme key, never a hex value. */
-export const SPIKE_COLOR = 'suggestion' as const
-
-/** The glyph for a frame count. */
-export const spikeGlyph = (frame: number, still: boolean): string =>
-  still ? SPIKE_STILL : (SPIKE_FRAMES[((Math.floor(frame) % SPIKE_FRAMES.length) + SPIKE_FRAMES.length) % SPIKE_FRAMES.length] ?? SPIKE_STILL)
-
-/** Elapsed time as the spinner says it: `12s`, `1m 5s`. */
-export const elapsedLabel = (ms: number): string => {
-  const seconds = Math.max(0, Math.floor(ms / 1000))
-  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`
-}
-
-/**
- * Claude Code's "Reduce motion" setting (`prefersReducedMotion`), from the settings files' texts in increasing
- * precedence (user, project, local): the last file that sets it wins. Only that key is read; a file that is missing
- * or not JSON counts as unset.
- */
-export const reducedMotion = (texts: readonly (string | null)[]): boolean => {
-  let value = false
-  for (const text of texts) {
-    if (text === null) continue
-    try {
-      const parsed: unknown = JSON.parse(text)
-      if (parsed !== null && typeof parsed === 'object' && 'prefersReducedMotion' in parsed) {
-        const setting = (parsed as { prefersReducedMotion?: unknown }).prefersReducedMotion
-        if (typeof setting === 'boolean') value = setting
-      }
-    } catch {
-      // not JSON: unset
-    }
-  }
-  return value
-}
-
-/** What the spike's surface module (surfaces/spike.tsx) is handed. */
-export type SpikeProps = { verb: string; suffix: string; still: boolean; elapsedMs: number }
+/** The word Claude Code's spinner draws on a neuroscience turn: `◌ Spiking`. */
+export const markedVerb = (verb: string): string => `${VERB_MARK} ${verb}`

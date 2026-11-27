@@ -6,20 +6,16 @@ import {
   ALL_VERBS,
   FAVOURED_SHARE,
   NEURO_VERBS,
-  SPIKE_COLOR,
-  SPIKE_FRAMES,
-  SPIKE_STILL,
   VERB_GROUPS,
+  VERB_MARK,
   drawVerb,
-  elapsedLabel,
   favouredGroups,
+  markedVerb,
   newPlan,
   nextTurn,
-  reducedMotion,
   verbPhase,
 } from '../lib/verbs'
 import type { Random, SpinnerPlan, VerbBag } from '../lib/verbs'
-import { lines } from './drawn'
 import { fakeFs } from './fakefs'
 import { must } from './strict'
 
@@ -47,7 +43,10 @@ const draws = (count: number, phase: string | null, seed = 7): string[] => {
   return out
 }
 
-const THEME_KEYS = /^(text|subtle|suggestion|warning|error|success)$/
+/** Each chunk of `size` consecutive picks holds `size` different verbs: one round of a shuffle bag. */
+const roundsHoldNoRepeat = (picks: readonly string[], size: number): void => {
+  for (let start = 0; start + size <= picks.length; start += size) expect(new Set(picks.slice(start, start + size)).size).toBe(size)
+}
 
 describe('the verbs', () => {
   test('fifty verbs in four groups, none twice', () => {
@@ -56,7 +55,7 @@ describe('the verbs', () => {
     expect(new Set(ALL_VERBS).size).toBe(50)
   })
 
-  test('each phase favours its groups; the wiki is a command, a phase without groups or no project favours none', () => {
+  test('each phase favours its groups; the wiki is a command; a phase without groups, or none, favours none', () => {
     expect(favouredGroups('data')).toEqual(['signal'])
     expect(favouredGroups('data-preprocess')).toEqual(['signal'])
     expect(favouredGroups('data-analyze')).toEqual(['statistics'])
@@ -82,64 +81,53 @@ describe('the verbs', () => {
     expect(kinds).toEqual(Array.from({ length: 40 }, (_, at) => (at % 2 === 0 ? 'built-in' : 'neuro')))
   })
 
-  test('a shuffle bag: no verb repeats within a round, nor across the seam of two rounds', () => {
-    // No project: one bag of all fifty.
-    const all = draws(150, null)
-    for (let round = 0; round < 3; round += 1) expect(new Set(all.slice(round * 50, round * 50 + 50)).size).toBe(50)
-    // A phase: each side is its own bag; the favoured verbs' rounds hold each verb once.
-    const favoured = new Set(NEURO_VERBS.statistics)
-    const picks = draws(1000, 'data-analyze').filter(verb => favoured.has(verb))
-    for (let start = 0; start + 16 <= picks.length; start += 16) expect(new Set(picks.slice(start, start + 16)).size).toBe(16)
-    for (const sequence of [all, draws(1000, 'data-analyze'), draws(1000, 'ideation', 3)]) {
+  test('shuffle bags: no verb repeats within a round, nor across the seam of two rounds', () => {
+    // No phase: each group is its own bag.
+    const all = draws(2000, null)
+    for (const group of VERB_GROUPS) roundsHoldNoRepeat(all.filter(verb => NEURO_VERBS[group].includes(verb)), NEURO_VERBS[group].length)
+    // A phase: the favoured verbs are one bag, the others another.
+    const analyze = draws(1000, 'data-analyze')
+    roundsHoldNoRepeat(analyze.filter(verb => NEURO_VERBS.statistics.includes(verb)), 16)
+    roundsHoldNoRepeat(analyze.filter(verb => !NEURO_VERBS.statistics.includes(verb)), 34)
+    for (const sequence of [all, analyze, draws(1000, 'ideation', 3)]) {
       for (let at = 1; at < sequence.length; at += 1) expect(sequence[at]).not.toBe(sequence[at - 1])
     }
   })
 
-  test(`over 1,000 draws a phase takes about ${FAVOURED_SHARE * 100}% from its own groups`, () => {
+  test(`over 1,000 draws a phase takes about ${FAVOURED_SHARE * 100}% from its own groups; without one each group 25%`, () => {
     for (const phase of ['data', 'data-preprocess', 'data-analyze', 'brain-build', 'brain-run', 'brain-optimize', 'ideation', 'paper', 'wiki']) {
-      const groups = must(favouredGroups(phase), phase)
-      const own = new Set(groups.flatMap(group => NEURO_VERBS[group]))
+      const own = new Set(must(favouredGroups(phase), phase).flatMap(group => NEURO_VERBS[group]))
       const share = draws(1000, phase, 11).filter(verb => own.has(verb)).length / 1000
       expect(share).toBeGreaterThan(FAVOURED_SHARE - 0.05)
       expect(share).toBeLessThan(FAVOURED_SHARE + 0.05)
     }
-    // No project, or another phase: every verb alike, so every group shows up in its own measure.
     for (const phase of [null, 'experiment']) {
       const sequence = draws(1000, phase, 5)
       for (const group of VERB_GROUPS) {
         const share = sequence.filter(verb => NEURO_VERBS[group].includes(verb)).length / 1000
-        expect(Math.abs(share - NEURO_VERBS[group].length / 50)).toBeLessThan(0.02)
+        expect(share).toBeGreaterThan(0.2)
+        expect(share).toBeLessThan(0.3)
       }
     }
   })
 
-  test('the spike: one cell a frame, a theme colour, a still frame under reduced motion', () => {
-    expect(SPIKE_FRAMES).toEqual(['◌', '○', '◎', '◉', '●', '◉', '◎', '○'])
-    for (const glyph of [...SPIKE_FRAMES, SPIKE_STILL]) expect([...glyph].length).toBe(1)
-    expect(SPIKE_COLOR).toMatch(THEME_KEYS)
-    expect(elapsedLabel(12_400)).toBe('12s')
-    expect(elapsedLabel(65_000)).toBe('1m 5s')
-    expect(elapsedLabel(-5)).toBe('0s')
-  })
-
-  test('reduce motion: the last settings file that sets it wins; other keys and broken files are ignored', () => {
-    expect(reducedMotion([null, null, null])).toBe(false)
-    expect(reducedMotion(['{"prefersReducedMotion": true}', null, null])).toBe(true)
-    expect(reducedMotion(['{"prefersReducedMotion": true}', '{"model": "x"}', '{"prefersReducedMotion": false}'])).toBe(false)
-    expect(reducedMotion(['not json', '{"prefersReducedMotion": "yes"}', null])).toBe(false)
+  test('the mark: neuroflow\'s static ◌, one cell, before the verb', () => {
+    expect(VERB_MARK).toBe('◌')
+    expect([...VERB_MARK].length).toBe(1)
+    expect(markedVerb('Spiking')).toBe('◌ Spiking')
   })
 })
 
 // In a session: Claude Code's spinner as a mounted Spinner site, with the engine's own drawing stubbed beneath the
-// plugins (it records the word it was asked to draw).
+// plugins; the stub records the props it was asked to draw.
 
 const ROOT = '/work/proj'
 const SPIN = { word: 'Sauteing', message: null, suffix: '…', mode: 'requesting' } as const
-type Seen = { words: string[] }
+type Seen = { props: Record<string, unknown>[] }
 
-const project = (phase: string): Record<string, string> => ({
-  [`${ROOT}/.neuroflow/project_config.md`]: `---\nnf_schema: 1\nproject_name: Oddball\nactive_phase: ${phase}\n---\n`,
-  [`${ROOT}/.neuroflow/flow.md`]: '# flow\n',
+const project = (phase: string, root = ROOT): Record<string, string> => ({
+  [`${root}/.neuroflow/project_config.md`]: `---\nnf_schema: 1\nproject_name: Oddball\nactive_phase: ${phase}\n---\n`,
+  [`${root}/.neuroflow/flow.md`]: '# flow\n',
 })
 
 const COMMANDS: Record<string, string> = {
@@ -149,10 +137,11 @@ const COMMANDS: Record<string, string> = {
 }
 
 const setUp = (on: On, files: Record<string, string>, cwd = ROOT): Seen => {
-  const seen: Seen = { words: [] }
+  const seen: Seen = { props: [] }
   fakeFs(on, { ...COMMANDS, ...files }, cwd)
   mock.env(on, { HOME: '/home/me' })
   mock.store(on)
+  mock.clock(on, { now: 0 })
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('ui.status', () => ({ value: undefined }))
   on('ui.toast', () => ({ value: undefined }))
@@ -160,140 +149,102 @@ const setUp = (on: On, files: Record<string, string>, cwd = ROOT): Seen => {
   on('command.run', () => ({ text: '', ref: 1 }))
   on('turn.complete', () => ({ text: 'done' }) as never)
   on('ui.render', ($, e) => {
-    if (e.component === 'Spinner') seen.words.push((e.props as { word: string }).word)
+    if (e.component === 'Spinner') seen.props.push({ ...(e.props as Record<string, unknown>) })
     return { type: 'engine', ref: 7 } as never
   })
   return seen
 }
 
-/** One turn's spinner: mounted, read, let go, and the turn closed. What the person saw, as plain data. */
-const turn = async ($: Engine, surface: 'terminal' | 'desktop' = 'terminal', props: Record<string, unknown> = SPIN) => {
+/** One turn's spinner: mounted, drawn twice (a redraw as the turn's mode changes), let go, and the turn closed. */
+const turn = async ($: Engine, seen: Seen, surface: 'terminal' | 'desktop' = 'terminal', props: Record<string, unknown> = SPIN): Promise<{ words: string[]; tree: unknown }> => {
+  const from = seen.props.length
   const ui = await $.ui.mount({ plugin: 'neuroflow', surface, component: 'Spinner', requestId: 'main', props } as never)
-  const tree = (await ui.drawn()) as unknown as { type: string; props?: Record<string, unknown> }
-  const inner = tree.type === 'Client' ? await ui.drawn({ in: 'nf-spike' } as never) : null
+  await ui.redraw({ ...props, mode: 'tool-use' } as never)
+  const tree: unknown = await ui.drawn()
   await ui.unmount()
   await $.turn.complete({ reason: 'answer', answer: 'ok', durationMs: 1, isAborted: false, turnId: 't' } as never)
-  return { tree, inner, rows: inner === null ? [] : lines(inner) }
+  return { words: seen.props.slice(from).map(item => String(item.word)), tree }
 }
 
-/** Every `color` prop in a drawn tree. */
-const colours = (node: unknown): string[] => {
-  if (node === null || typeof node !== 'object') return []
-  if (Array.isArray(node)) return node.flatMap(colours)
-  const element = node as { props?: { color?: unknown }; children?: unknown }
-  const own = typeof element.props?.color === 'string' ? [element.props.color] : []
-  return [...own, ...colours(element.children)]
+/** The words of several turns, one per turn (both drawings of a turn say the same). */
+const turns = async ($: Engine, seen: Seen, count: number): Promise<string[]> => {
+  const out: string[] = []
+  for (let at = 0; at < count; at += 1) {
+    const { words } = await turn($, seen)
+    expect(new Set(words).size).toBe(1)
+    out.push(must(words[0], 'the word'))
+  }
+  return out
 }
 
 describe('the spinner in a session', () => {
-  test('turns alternate; a neuroscience turn draws the spike before its verb, the other is Claude Code\'s own line', { options: { runtime: 'observe' } }, async ($, on) => {
+  test('turns alternate; a neuroscience turn rewrites only the word, so the engine keeps its star and stats', { options: { runtime: 'observe' } }, async ($, on) => {
     const seen = setUp(on, project('data-analyze'))
-    mock.clock(on, { now: 0 })
     await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
-    const kinds: string[] = []
     for (let at = 0; at < 6; at += 1) {
-      const drawn = await turn($)
-      if (drawn.tree.type === 'Client') {
-        kinds.push('neuro')
-        expect(String(drawn.tree.props?.module)).toMatch(/surfaces\/spike\.tsx$/)
-        expect([...SPIKE_FRAMES, SPIKE_STILL]).toContain(must(drawn.rows[0], 'the spike'))
-        expect(ALL_VERBS).toContain(must(drawn.rows[1], 'the verb').trim().replace(/…$/, ''))
-      } else {
-        kinds.push('built-in')
-        expect(drawn.tree).toMatchObject({ type: 'engine' })
-        expect(drawn.inner).toBe(null)
+      const { words, tree } = await turn($, seen)
+      const word = must(words[0], 'the word')
+      // The engine draws the line every turn: nothing of the mod's own, so no colour of its own either.
+      expect(tree).toMatchObject({ type: 'engine' })
+      if (at % 2 === 0) expect(word).toBe('Sauteing')
+      else {
+        expect(word.startsWith(`${VERB_MARK} `)).toBe(true)
+        expect(ALL_VERBS).toContain(word.slice(2))
       }
     }
-    expect(kinds).toEqual(['built-in', 'neuro', 'built-in', 'neuro', 'built-in', 'neuro'])
-    // Claude Code's own turns reach the engine with its word as it came; a neuroscience turn never asks it to draw.
-    expect(seen.words).toEqual(['Sauteing', 'Sauteing', 'Sauteing'])
+    // Only the word changes: the message, the suffix and the mode reach the engine as they came.
+    for (const props of seen.props) expect(props).toMatchObject({ message: null, suffix: '…' })
+    expect(seen.props.map(props => props.mode)).toEqual(Array.from({ length: 12 }, (_, at) => (at % 2 === 0 ? 'requesting' : 'tool-use')))
   })
 
-  test('the spike animates in the theme\'s suggestion colour; a frame never changes the line\'s width; the time runs on', { options: { runtime: 'observe' } }, async ($, on) => {
-    setUp(on, project('paper'))
-    const clock = mock.clock(on, { now: 0 })
+  test('a neuroscience verb always carries the mark, Claude Code\'s word never does', { options: { runtime: 'observe' } }, async ($, on) => {
+    const seen = setUp(on, project('brain-run'))
     await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
-    await turn($)
-    const ui = await $.ui.mount({ plugin: 'neuroflow', surface: 'terminal', component: 'Spinner', requestId: 'main', props: SPIN })
-    const glyphs: string[] = []
-    const widths = new Set<number>()
-    for (let at = 0; at < SPIKE_FRAMES.length; at += 1) {
-      const inner = await ui.drawn({ in: 'nf-spike' } as never)
-      const rows = lines(inner)
-      glyphs.push(must(rows[0], 'the spike'))
-      widths.add([...rows.join('')].length)
-      for (const colour of colours(inner)) expect(colour).toMatch(THEME_KEYS)
-      expect(colours(inner)[0]).toBe('suggestion')
-      await ui.advance(120)
-    }
-    expect(glyphs).toEqual([...SPIKE_FRAMES])
-    expect(widths.size).toBe(1)
-    expect(colours(await ui.drawn())).toEqual([])
-    expect(lines(await ui.drawn({ in: 'nf-spike' } as never)).join('')).toContain('(0s)')
-    // A redraw (the turn's mode changes) re-bases the time on the clock, keeping the verb.
-    const verb = must(lines(await ui.drawn({ in: 'nf-spike' } as never))[1], 'the verb')
-    await clock.advance(42_000)
-    await ui.redraw({ ...SPIN, mode: 'tool-use' } as never)
-    const after = lines(await ui.drawn({ in: 'nf-spike' } as never))
-    expect(after[1]).toBe(verb)
-    expect(after.join('')).toContain('(42s)')
-    await ui.unmount()
-  })
-
-  test('reduce motion in Claude Code\'s settings: a still ◉', { options: { runtime: 'observe' } }, async ($, on) => {
-    setUp(on, { ...project('data'), '/home/me/.claude/settings.json': '{"prefersReducedMotion": true}' })
-    mock.clock(on, { now: 0 })
-    await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
-    await turn($)
-    const ui = await $.ui.mount({ plugin: 'neuroflow', surface: 'terminal', component: 'Spinner', requestId: 'main', props: SPIN })
-    for (let at = 0; at < 4; at += 1) {
-      expect(lines(await ui.drawn({ in: 'nf-spike' } as never))[0]).toBe('◉')
-      await ui.advance(120)
-    }
-    await ui.unmount()
+    const words = await turns($, seen, 20)
+    for (const word of words) expect(word === 'Sauteing' || (word.startsWith('◌ ') && ALL_VERBS.includes(word.slice(2)))).toBe(true)
+    expect(words.filter(word => word.startsWith('◌ ')).length).toBe(10)
+    expect(words.filter(word => word === 'Sauteing').length).toBe(10)
   })
 
   test('neuro_verbs: off leaves the spinner untouched', { options: { runtime: 'observe', neuro_verbs: 'off' } }, async ($, on) => {
     const seen = setUp(on, project('data'))
-    mock.clock(on, { now: 0 })
     await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
-    for (let at = 0; at < 4; at += 1) expect((await turn($)).tree).toMatchObject({ type: 'engine' })
-    expect(seen.words).toEqual(['Sauteing', 'Sauteing', 'Sauteing', 'Sauteing'])
+    expect(await turns($, seen, 4)).toEqual(['Sauteing', 'Sauteing', 'Sauteing', 'Sauteing'])
   })
 
   test('a quiet command (/idk) leaves it untouched, and so does the quiet that follows it', { options: { runtime: 'observe' } }, async ($, on) => {
-    setUp(on, project('data'))
-    mock.clock(on, { now: 0 })
+    const seen = setUp(on, project('data'))
     await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
     for (let at = 0; at < 4; at += 1) {
       await $.command.run({ command: 'neuroflow:idk', args: '' } as never)
-      expect((await turn($)).tree).toMatchObject({ type: 'engine' })
+      expect(await turns($, seen, 1)).toEqual(['Sauteing'])
     }
     // The next neuroflow command ends the quiet; the alternation starts where it stood.
     await $.command.run({ command: 'neuroflow:data-analyze', args: '' } as never)
-    expect((await turn($)).tree).toMatchObject({ type: 'engine' })
+    expect(await turns($, seen, 1)).toEqual(['Sauteing'])
     await $.command.run({ command: 'neuroflow:data-analyze', args: '' } as never)
-    expect((await turn($)).tree.type).toBe('Client')
+    expect(must((await turns($, seen, 1))[0], 'the word').startsWith('◌ ')).toBe(true)
   })
 
-  test('no project: no crash, verbs from every group', { options: { runtime: 'observe' } }, async ($, on) => {
-    setUp(on, {}, '/work/elsewhere')
-    mock.clock(on, { now: 0 })
-    await $.session.start({ cwd: '/work/elsewhere', surface: 'terminal', isInteractive: true })
-    expect((await turn($)).tree).toMatchObject({ type: 'engine' })
-    const drawn = await turn($)
-    expect(drawn.tree.type).toBe('Client')
-    expect(ALL_VERBS).toContain(must(drawn.rows[1], 'the verb').trim().replace(/…$/, ''))
+  test('only where the mod is active: no project, the home folder and the plugin\'s own repository are left alone', { options: { runtime: 'observe' } }, async ($, on) => {
+    const seen = setUp(on, {
+      ...project('data', '/home/me'),
+      ...project('data', '/work/neuroflow'),
+      '/work/neuroflow/.claude-plugin/plugin.json': '{"name": "neuroflow", "version": "0.2.32"}',
+    }, '/work/elsewhere')
+    for (const cwd of ['/work/elsewhere', '/home/me', '/work/neuroflow']) {
+      await $.session.start({ cwd, surface: 'terminal', isInteractive: true })
+      expect(await turns($, seen, 4)).toEqual(['Sauteing', 'Sauteing', 'Sauteing', 'Sauteing'])
+    }
   })
 
   test('a word a state overrides (message) and the desktop\'s step row are left alone', { options: { runtime: 'observe' } }, async ($, on) => {
-    setUp(on, project('data'))
-    mock.clock(on, { now: 0 })
+    const seen = setUp(on, project('data'))
     await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
-    await turn($)
-    expect((await turn($, 'terminal', { ...SPIN, message: 'Compacting conversation' })).tree).toMatchObject({ type: 'engine' })
-    expect((await turn($, 'desktop', { ...SPIN, word: 'Creating notes.md' })).tree).toMatchObject({ type: 'engine' })
+    await turns($, seen, 1)
+    expect((await turn($, seen, 'terminal', { ...SPIN, message: 'Compacting conversation' })).words).toEqual(['Sauteing', 'Sauteing'])
+    expect((await turn($, seen, 'desktop', { ...SPIN, word: 'Creating notes.md' })).words).toEqual(['Creating notes.md', 'Creating notes.md'])
     // Neither took the neuroscience turn: the next terminal turn still has it.
-    expect((await turn($)).tree.type).toBe('Client')
+    expect(must((await turns($, seen, 1))[0], 'the word').startsWith('◌ ')).toBe(true)
   })
 })

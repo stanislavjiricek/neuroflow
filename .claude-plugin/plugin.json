@@ -70,7 +70,7 @@
     "neuro_verbs": {
       "type": "string",
       "title": "Neuroscience spinner verbs",
-      "description": "on: while Claude works, every other turn the spinner shows a neuroscience verb after the neuroflow spike, weighted by the project's phase. off: the spinner is left alone.",
+      "description": "on: in a neuroflow project, every other turn the spinner's word is a neuroscience verb (`◌ Spiking`), weighted by the project's phase; Claude Code's star and stats stay. off: the spinner is left alone.",
       "options": [
         "on",
         "off"
