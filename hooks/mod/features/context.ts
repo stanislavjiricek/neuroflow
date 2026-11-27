@@ -130,7 +130,7 @@ export const CHECK_MAX = 10
 /** The commands that get no candidates: /tasks itself (step 9 skips it); quiet commands get no digest at all. */
 export const NO_TASK_CHECK: ReadonlySet<string> = new Set(['tasks'])
 export const TASKS_SCRIPT = 'skills/neuroflow-core/scripts/tasks.py'
-/** A habits run past this is skipped silently (the limit news.py and workbench.py runs have). */
+/** A habits run past this is skipped silently (the limit a news.py run has). */
 export const HABITS_TIMEOUT_MS = 20_000
 
 /** One level's habit from `tasks.py habits --json`: where its finished tasks went, and why. */

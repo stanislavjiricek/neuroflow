@@ -294,14 +294,14 @@ describe('the dashboard\'s rows', () => {
     const view = {
       levels: [
         level('project', 'project', [card('rerun-ica', { title: 'Rerun ICA', owner: 'jana', due: '2026-10-01', overdue: true, isMine: true })]),
-        level('flowie', 'flowie', [card('read', { title: 'Read the review', due: '2026-10-20', isMine: true, web: true })], 'Oddball EEG'),
+        level('flowie', 'flowie', [card('read', { title: 'Read the review', due: '2026-10-20', isMine: true })], 'Oddball EEG'),
       ],
     } as never
     expect(cardRows(view).map(row => [row.marks, row.title, row.owner, row.due, row.level])).toEqual([
       ['⚠', 'Rerun ICA', '@jana', 'due 10-01', 'project'],
-      ['◆ ↻', 'Read the review', '', 'due 10-20', 'flowie'],
+      ['◆', 'Read the review', '', 'due 10-20', 'flowie'],
     ])
-    expect(cardLegend(view)).toEqual(['◆ this project (Oddball EEG)', '⚠ overdue', '↻ a workbench change waits'])
+    expect(cardLegend(view)).toEqual(['◆ this project (Oddball EEG)', '⚠ overdue'])
   })
 })
 
