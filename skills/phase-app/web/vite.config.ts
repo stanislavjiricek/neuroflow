@@ -41,7 +41,8 @@ export default defineConfig({
   preview: { host: '127.0.0.1', port: 4173 },
   test: {
     environment: 'jsdom',
-    include: ['src/**/*.test.{ts,tsx}', 'tools/**/*.test.ts'],
+    // *.spec, never *.test: `claude plugin test .` runs every *.test.ts(x) in the plugin as a mod test.
+    include: ['src/**/*.spec.{ts,tsx}', 'tools/**/*.spec.ts'],
     restoreMocks: true,
   },
 })

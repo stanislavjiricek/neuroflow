@@ -1,6 +1,6 @@
 // The ring's geometry: the same numbers as scripts/automation/brand_assets.py (DIAL and ICON), which
 // are the landing page's dial (overrides/home.html). tests/automation/test_brand_assets.py reads this
-// file and fails when a number here leaves the generator's; ring-geometry.test.ts draws the mark
+// file and fails when a number here leaves the generator's; ring-geometry.spec.ts draws the mark
 // with these functions and compares it with docs/assets/brand/neuroflow-mark.svg.
 
 /** Phase dots on the ring; the first sits at the top. */

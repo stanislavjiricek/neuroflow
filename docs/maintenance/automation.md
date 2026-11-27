@@ -98,6 +98,7 @@ Change `--discussion-number 167` in the workflow's `run:` step.
 | V16 | A utility command that works at a personal or team level (it writes under `~/.neuroflow/`, `user.yaml` aside) never stops because the folder has no `.neuroflow/` |
 | V17 | From 0.2.32 on, the changelog entry for the current version opens with an `**In short:**` line, optionally followed by a `**Try:**` line: [`/news`](../commands/news.md) and the what's-new notice show them |
 | V18 | From 0.2.32 on, the release's What's new video covers every bullet of its changelog entry: chapters file, poster and player present (`release_video.py`) |
+| V19 | No `*.test.ts` or `*.test.tsx` outside `hooks/mod/`: `claude plugin test .` runs every such file in the plugin as a mod test; the `/app`'s Vitest and Playwright files are `*.spec.ts(x)` |
 
 ### Auto-fixable issues (will create a PR)
 
@@ -165,7 +166,7 @@ schedule:
 
 **`validate` job:**
 
-1. `python scripts/automation/validate_pr.py --base origin/<base branch>` — all checks V1–V18 from `repo_checks.py`. Findings marked `fail` fail the job; `warn` findings are printed for review. Exit codes: `0` no failures, `1` failures, `2` usage or internal error.
+1. `python scripts/automation/validate_pr.py --base origin/<base branch>` — all checks V1–V19 from `repo_checks.py`. Findings marked `fail` fail the job; `warn` findings are printed for review. Exit codes: `0` no failures, `1` failures, `2` usage or internal error.
 2. `python -m unittest discover -s tests -p "test_*.py" -v` — unit tests for the repo checks, `bump_version.py`, the pre-push hook, a smoke test that feeds simulated tool events into the `hooks/hooks.json` commands, and the skills' portable scripts. Runs even when step 1 failed.
 3. `mkdocs build --strict` — the docs site builds without broken links.
 

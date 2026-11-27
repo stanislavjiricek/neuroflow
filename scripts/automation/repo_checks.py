@@ -41,12 +41,16 @@ Ids are stable: never renumber or reuse one - retire it instead.
        notice show it; parsed by skills/neuroflow-core/scripts/news.py
   V18  What's new video: from 0.2.32 on, the release has its chapters file, poster and player, and a
        chapter covers every bullet of its changelog entry (scripts/automation/release_video.py)
+  V19  mod tests only in the mod: `claude plugin test .` runs every *.test.ts / *.test.tsx in the plugin
+       as a mod test, so one anywhere but hooks/mod/ (the /app's Vitest files, say) breaks it - name
+       those *.spec.ts(x)
 """
 
 from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -1074,6 +1078,28 @@ def v18_release_video(ctx: Context) -> list[Finding]:
 
 
 # ---------------------------------------------------------------------------
+# V19: mod tests only in the mod
+# ---------------------------------------------------------------------------
+
+# Folders no plugin install ships, or that hold other checkouts: installed packages, git, worktrees, the docs build.
+V19_SKIP = {"node_modules", ".git", ".claude", "site", "__pycache__"}
+
+
+def v19_mod_tests(ctx: Context) -> list[Finding]:
+    out = []
+    for folder, dirs, files in os.walk(ctx.root):
+        dirs[:] = sorted(d for d in dirs if d not in V19_SKIP)
+        rel = Path(folder).relative_to(ctx.root)
+        if rel.parts[:2] == ("hooks", "mod"):
+            continue
+        for name in sorted(files):
+            if name.endswith((".test.ts", ".test.tsx")):
+                out.append(Finding("V19", f"{(rel / name).as_posix()}: `claude plugin test .` runs every *.test.ts(x) "
+                                          f"in the plugin as a mod test - outside hooks/mod/ name it *.spec.ts(x)"))
+    return out
+
+
+# ---------------------------------------------------------------------------
 # Registry
 # ---------------------------------------------------------------------------
 
@@ -1096,6 +1122,7 @@ CHECKS: tuple[Check, ...] = (
     Check("V16", "Project-optional commands", v16_project_optional),
     Check("V17", "Changelog In short line", v17_in_short),
     Check("V18", "What's new video covers the release", v18_release_video),
+    Check("V19", "Mod tests only in the mod", v19_mod_tests),
 )
 CHECK_IDS = tuple(c.id for c in CHECKS)
 

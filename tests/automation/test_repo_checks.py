@@ -37,7 +37,7 @@ class BaselineTests(RepoCase):
         self.assertEqual(self.run_checks(), [])
 
     def test_ids_are_stable_and_unique(self):
-        self.assertEqual(rc.CHECK_IDS, tuple(f"V{i}" for i in range(1, 19)))
+        self.assertEqual(rc.CHECK_IDS, tuple(f"V{i}" for i in range(1, 20)))
 
 
 def utility_command(writes: list[str], body: str, phase: str = "utility") -> str:
@@ -430,6 +430,29 @@ class InShortTests(RepoCase):
 
     def test_the_repo_itself_passes(self):
         self.assertEqual(rc.run(rc.ROOT, only={"V17"}), [])
+
+
+class ModTestPlacementTests(RepoCase):
+    """V19: `claude plugin test .` runs every *.test.ts(x) in the plugin, so only the mod's tests end that way."""
+
+    def test_a_test_file_outside_the_mod_fails(self):
+        write(self.root, {"skills/phase-app/web/src/lib/lib.test.ts": "import { test } from 'vitest'\n",
+                          "skills/phase-app/web/src/design/rings.test.tsx": "export {}\n"})
+        found = self.run_checks("V19")
+        self.assertEqual([f.severity for f in found], [rc.FAIL, rc.FAIL])
+        self.assertIn("skills/phase-app/web/src/design/rings.test.tsx", found[0].message)
+        self.assertIn("*.spec.ts(x)", found[0].message)
+
+    def test_mod_tests_specs_and_installed_packages_pass(self):
+        write(self.root, {"hooks/mod/tests/views.test.ts": "export {}\n",
+                          "hooks/mod/features/x.test.tsx": "export {}\n",
+                          "skills/phase-app/web/src/lib/lib.spec.ts": "export {}\n",
+                          "skills/phase-app/web/node_modules/zod/index.test.ts": "export {}\n",
+                          ".claude/worktrees/agent-1/skills/a.test.ts": "export {}\n"})
+        self.assertEqual(self.run_checks("V19"), [])
+
+    def test_the_repo_itself_passes(self):
+        self.assertEqual(rc.run(rc.ROOT, only={"V19"}), [])
 
 
 class HygieneTests(RepoCase):
