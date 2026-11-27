@@ -1275,6 +1275,50 @@ def project_fix(plan: LevelPlan, path: Path, task: dict, known: tuple[set[str], 
     return None
 
 
+def hive_tasks(home: Path) -> dict[str, list[dict]]:
+    """Every hive task cached here, by slug: the hive's `org/repo`, the title and the column (for copies -> pointers)."""
+    out: dict[str, list[dict]] = {}
+    for level in pj.hive_levels(home):
+        if not level.repo:
+            continue
+        for path in sorted((level.root / "tasks").glob("*/*.md")) if (level.root / "tasks").is_dir() else []:
+            fm = pj.frontmatter(pj.read_text(path) or "")
+            title = str(fm.get("title") or "").strip()
+            if title:
+                out.setdefault(path.stem, []).append({"repo": level.repo, "title": title, "column": path.parent.name,
+                                                     "due": str(fm.get("due") or "") or None})
+    return out
+
+
+def copy_to_pointer(plan: LevelPlan, path: Path, task: dict, today: str, hives: dict[str, list[dict]]) -> tuple[str, str] | None:
+    """(pointer text, summary) when a flowie task is a copy of a hive task: the same slug and title (/tasks ->
+    Pointer tasks). The copy's notes stay as the pointer's private notes; what differed from the hive task is named."""
+    values = task["values"]
+    if "ref" in values or not isinstance(values.get("title"), str):
+        return None
+    same = [h for h in hives.get(path.stem, []) if h["title"] == values["title"].strip()]
+    if not same:
+        return None
+    if len(same) > 1:
+        plan.report.append({"path": plan.rel(path), "message": (
+            f"looks like a copy of a task in {len(same)} hives ({', '.join(h['repo'] for h in same)}); "
+            "/tasks --take the one it means, then remove this copy")})
+        return None
+    hive = same[0]
+    created = values.get("created") if isinstance(values.get("created"), str) and values.get("created") else today
+    body = task["body"]
+    text = task["bom"] + f"---\nref: hive:{hive['repo']}#{path.stem}\ncreated: {created}\n---" + ("\n" + body if body else "\n")
+    differ = []
+    if path.parent.name != hive["column"]:
+        differ.append(f"column {path.parent.name} here, {hive['column']} in the hive")
+    due = values.get("due") if isinstance(values.get("due"), str) else None
+    if (due or None) != hive["due"]:
+        differ.append(f"due {due or 'none'} here, {hive['due'] or 'none'} in the hive")
+    summary = (f"a copy of hive task {hive['repo']}#{path.stem} -> a pointer to it (its notes kept)"
+               + (f"; the hive's values win: {'; '.join(differ)}" if differ else ""))
+    return text, summary
+
+
 def with_project(task: dict, card: str) -> dict:
     """The task with its `project:` segment naming the card."""
     segs = [[key, emit_key("project", card) if key == "project" else list(lines)] for key, lines in task["segs"]]
@@ -1386,6 +1430,7 @@ def plan_tasks(plan: LevelPlan, today: str) -> None:
                 f"{retargeted(blocked_by_of(task) or [], followed)} (those tasks moved): edit the entries when you "
                 "fix this file")})
     known = card_names(plan.home)
+    hives = hive_tasks(plan.home) if plan.level == "flowie" else {}
     for entry in entries:
         path, task, column = entry["path"], entry["task"], entry["column"]
         followed = follow(path, task)
@@ -1408,6 +1453,10 @@ def plan_tasks(plan: LevelPlan, today: str) -> None:
             out = [[key, list(lines)] for key, lines in task["segs"]]
             set_updated(out, today)
             plan.move(path, path, task_text(task, out), task["newline"], project_change[0])
+        elif hives:
+            pointer = copy_to_pointer(plan, path, task, today, hives)
+            if pointer is not None:
+                plan.move(path, path, pointer[0], task["newline"], pointer[1])
 
 
 def is_ignored(plan: LevelPlan, name: str) -> bool:

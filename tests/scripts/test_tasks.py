@@ -226,6 +226,118 @@ class MoveTest(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("git"), "needs git")
+class PointerTest(unittest.TestCase):
+    """#266: a hive task on the flowie board is a pointer, never a copy."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.home = Path(self._tmp.name) / "home"
+        self.flowie = self.home / ".neuroflow" / "flowie"
+        init_repo(self.flowie)
+        (self.flowie / "profile.md").write_text("# me\n", encoding="utf-8")
+        commit_all(self.flowie)
+        self.hive = self.home / ".neuroflow" / "hives" / "example-lab-hive"
+        init_repo(self.hive)
+        git(self.hive, "remote", "add", "origin", "https://github.com/example-lab/hive.git")
+        (self.hive / "tasks" / "active").mkdir(parents=True)
+        (self.hive / "tasks" / "active" / "rerun-ica.md").write_text(
+            TASK.replace("owner: jana", "owner: jana\ndue: 2026-12-01\nproject: oddball"), encoding="utf-8")
+        commit_all(self.hive)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def run_json(self, *args: str) -> tuple[int, dict]:
+        code, result = run(*args, "--home", str(self.home), "--json")
+        self.assertIsInstance(result, dict, result)
+        return code, result
+
+    def take(self) -> dict:
+        code, result = self.run_json("take", "--slug", "rerun-ica", "--today", "2026-11-27")
+        self.assertEqual(code, 0, result)
+        return result
+
+    def test_take_writes_a_pointer_in_the_hive_tasks_column_and_commits_it(self) -> None:
+        result = self.take()
+        self.assertEqual((result["ref"], result["path"], result["column"], result["needs_push"]),
+                         ("hive:example-lab/hive#rerun-ica", "tasks/active/rerun-ica.md", "active", True))
+        self.assertEqual((self.flowie / "tasks" / "active" / "rerun-ica.md").read_text(encoding="utf-8"),
+                         "---\nref: hive:example-lab/hive#rerun-ica\ncreated: 2026-11-27\n---\n\n")
+        self.assertEqual(git(self.flowie, "log", "-1", "--format=%s").strip(), "tasks: take rerun-ica from example-lab/hive")
+        code, again = self.run_json("take", "--slug", "rerun-ica")
+        self.assertEqual(code, 1)
+        self.assertIn("already on your board", again["finding"])
+
+    def test_a_flowie_task_of_the_same_name_keeps_its_name(self) -> None:
+        (self.flowie / "tasks" / "inbox").mkdir(parents=True)
+        (self.flowie / "tasks" / "inbox" / "rerun-ica.md").write_text("---\ntitle: Mine\nstatus: inbox\n---\n", encoding="utf-8")
+        self.assertEqual(self.take()["path"], "tasks/active/rerun-ica-2.md")
+
+    def test_moving_a_pointer_moves_the_hive_task_then_the_pointer(self) -> None:
+        self.take()
+        pointer = self.flowie / "tasks" / "active" / "rerun-ica.md"
+        pointer.write_text(pointer.read_text(encoding="utf-8") + "Private: ask about the mastoids.\n", encoding="utf-8")
+        commit_all(self.flowie, "notes")
+        hive_head = git(self.hive, "rev-parse", "HEAD")
+        code, result = self.run_json("move", "--level", "flowie", "--slug", "rerun-ica", "--to", "review", "--today", "2026-11-28")
+        self.assertEqual(code, 0, result)
+        hive_move = result["pointer"]["hive"]
+        self.assertEqual((hive_move["source"], hive_move["to"], hive_move["needs_push"]), ("active", "review", True))
+        self.assertNotEqual(git(self.hive, "rev-parse", "HEAD"), hive_head)
+        moved = (self.hive / "tasks" / "review" / "rerun-ica.md").read_text(encoding="utf-8")
+        self.assertIn("status: review", moved)
+        self.assertIn("updated: 2026-11-28", moved)
+        self.assertNotIn("Private", moved, "private notes never reach the hive")
+        self.assertEqual(result["path_to"], "tasks/review/rerun-ica.md")
+        self.assertEqual((self.flowie / "tasks" / "review" / "rerun-ica.md").read_text(encoding="utf-8"),
+                         "---\nref: hive:example-lab/hive#rerun-ica\ncreated: 2026-11-27\n---\n\nPrivate: ask about the mastoids.\n",
+                         "the pointer itself never changes, it only follows")
+        self.assertTrue(result["needs_push"])
+
+    def test_a_pointer_to_a_hive_not_cloned_here_is_a_finding(self) -> None:
+        self.take()
+        shutil.rmtree(self.hive, onerror=lambda f, p, e: (Path(p).chmod(0o700), f(p)))
+        code, result = self.run_json("move", "--level", "flowie", "--slug", "rerun-ica", "--to", "done")
+        self.assertEqual(code, 1)
+        self.assertIn("not cloned here", result["finding"])
+
+    def test_the_board_reads_pointers_from_their_hive_tasks(self) -> None:
+        self.take()
+        (self.flowie / "tasks" / "active" / "stale.md").write_text("---\nref: hive:example-lab/hive#gone\ncreated: 2026-11-01\n---\n", encoding="utf-8")
+        (self.flowie / "tasks" / "active" / "away.md").write_text("---\nref: hive:other-lab/hive#x\ncreated: 2026-11-01\n---\n", encoding="utf-8")
+        (self.flowie / "tasks" / "inbox").mkdir(parents=True)
+        (self.flowie / "tasks" / "inbox" / "mine.md").write_text("---\ntitle: Mine\nstatus: inbox\ndue: 2026-12-24\n---\n", encoding="utf-8")
+        git(self.hive, "mv", "tasks/active/rerun-ica.md", "tasks/done-later.md")  # a teammate's move, mid-flight
+        git(self.hive, "mv", "tasks/done-later.md", "tasks/active/rerun-ica.md")
+        code, result = self.run_json("board", "--level", "flowie")
+        self.assertEqual(code, 0)
+        cards = {c["slug"]: c for c in result["cards"]}
+        self.assertEqual((cards["rerun-ica"]["column"], cards["rerun-ica"]["title"], cards["rerun-ica"]["due"],
+                          cards["rerun-ica"]["pointer"]["state"]), ("active", "Re-run ICA on sub-07", "2026-12-01", "ok"))
+        self.assertEqual(cards["stale"]["pointer"]["state"], "dangling")
+        self.assertEqual(cards["away"]["pointer"]["state"], "unresolved")
+        self.assertNotIn("pointer", cards["mine"])
+        (self.hive / "tasks" / "done").mkdir()
+        git(self.hive, "mv", "tasks/active/rerun-ica.md", "tasks/done/rerun-ica.md")
+        _, result = self.run_json("board", "--level", "flowie")
+        card = next(c for c in result["cards"] if c["slug"] == "rerun-ica")
+        self.assertEqual((card["column"], card["folder"], card["pointer"]["state"]), ("done", "active", "closed"))
+
+    def test_realign_follows_a_teammates_move(self) -> None:
+        self.take()
+        (self.hive / "tasks" / "meeting").mkdir()
+        git(self.hive, "mv", "tasks/active/rerun-ica.md", "tasks/meeting/rerun-ica.md")
+        commit_all(self.hive, "a teammate moved it")
+        (self.flowie / "tasks" / "active" / "gone.md").write_text("---\nref: hive:example-lab/hive#gone\ncreated: 2026-11-01\n---\n", encoding="utf-8")
+        code, result = self.run_json("realign")
+        self.assertEqual(code, 1, "a dangling pointer is a finding")
+        self.assertEqual(result["moved"], [{"path": "tasks/meeting/rerun-ica.md", "from": "active", "to": "meeting"}])
+        self.assertEqual([p["state"] for p in result["problems"]], ["dangling"])
+        self.assertTrue((self.flowie / "tasks" / "meeting" / "rerun-ica.md").exists())
+        self.assertEqual(git(self.flowie, "log", "-1", "--format=%s").strip(), "tasks: realign pointers with their hive tasks")
+
+
+@unittest.skipUnless(shutil.which("git"), "needs git")
 class HabitTest(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)

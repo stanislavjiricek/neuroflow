@@ -86,6 +86,31 @@ Free-form task notes below the frontmatter.
 - **No machine-local paths** (`C:/Users/…`, `/home/…`) in task files: flowie and hive tasks sync to other machines and people. Refer to projects by name (`project:`), to files by repo-relative path.
 - **Legacy files** (`{id}-{slug}.md` flat in `tasks/`, or `id:` / `assignee:` / `responsible:` / `level:` keys) stay readable: read `assignee` or `responsible` as `owner` and `status` as the column (`archived` = `archive`). The next write to such a task moves it into its column folder under its slug and writes the keys above. If `assignee`, `responsible` and `owner` name different people, ask who owns the task before that write — never drop a person. If its name has to change (a `-2` suffix, or a file name that is not a slug), update the `blocked_by` entries at that level that name it.
 
+## Pointer tasks
+
+A hive task you want on your own flowie board, with private notes, is a **pointer**, never a copy. A copy drifts at once (status, due, title) and two-way syncing would need a push to the team for every private move.
+
+```markdown
+---
+ref: hive:example-lab/hive#rerun-ica
+created: 2026-11-27
+---
+
+Private notes. They stay in the flowie only.
+```
+
+- **Its fields:** a pointer has no `status`, `title`, `due`, `owner` or `project` of its own. Every field is read from the hive task in the local clone (pull it first). It names the hive task by its slug, which is never renamed, so it survives every move.
+- **Its column** is the hive task's column; the hive always wins. The file sits in a column folder like any task. When a teammate moves the hive task, `python <neuroflow-core skill base dir>/scripts/tasks.py realign --json` moves the pointer after it, in one commit (`/flowie --sync` and the flowie board run it). Exit 1 there names pointers that lead nowhere.
+- **Taking one:** `--take {slug} [--hive {org-repo}]` at flowie level runs `tasks.py take --hive {org-repo} --slug {slug} --json`. It writes the pointer in the hive task's column and commits it. `needs_push`: sync the flowie as in Moves. Exit 1: the slug is not in that hive, or it is already on your board.
+- **Moving one:** `--move` and `--done` on a pointer move the hive task, through `tasks.py move` at flowie level, which then moves the pointer after it. The result's `pointer.hive` is the hive's own move: its commit is pushed only after the person's yes (At end). Private notes never reach the hive.
+- **States** (`tasks.py board --level flowie --json` reads them all):
+  - `ok`;
+  - `closed`: the hive task is in `done` or `archive`, so the pointer shows as done;
+  - `unresolved`: the hive is not cloned here; show it in the footer as *1 team task not reachable here*;
+  - `dangling`: the hive task is gone; `projects.py check` reports it as `dangling-ref`, and the person removes or repoints it.
+- **Drawn with** `⬡` and the word *team* in the board's footer.
+- **An older copy** of a hive task (the same slug and title) becomes a pointer through `/neuroflow:migrate`, after the person's yes. Its notes are kept, and the hive's values win.
+
 ## Columns
 
 Default columns, in board order: `inbox` · `ready` · `active` · `review` · `meeting` · `done` · `archive`. `meeting` holds items to raise at the next meeting.
@@ -116,6 +141,7 @@ boards again, `q` closes. Any argument (`--list`, `--add`, `--move`, `--level`, 
 | `--add "title"` | Create a task in `inbox`. Ask for owner, due date or phase only if the person's phrasing implies them. At flowie and hive levels, `project:` is This project's card `id`. Without a linked card, ask which project, listing the registered cards. Never write a repository or folder name |
 | `--move {slug} {column}` | Move the task to another column (see Moves) |
 | `--done {slug}` | Same as `--move {slug} done` |
+| `--take {slug}` | Flowie level: put a hive task on your board as a pointer (`--hive {org-repo}` when several are cached; see Pointer tasks) |
 | `--archive` | Move `done` tasks whose `updated` is older than `archive_after_days` to `archive` |
 | `--apply-web` | Apply the changes queued on your claude.ai workbench (see Web changes) |
 | `--project {id}` | One project across every level: run `python <neuroflow-core skill base dir>/scripts/projects.py view --project {id} --root . --json` (exit `0`; `1` — some repository's board could not be read: name it with the script's reason and show the rest; `2` — show the error). It pulls nothing in the flowie or the hives; it refreshes the machine-local cache of the card's other repositories (`~/.neuroflow/boards/`) from their remotes each time. Render one section per level (the card's place first, then the flowie, each hive, this repository and each other repository, naming where it was read from and, for a cached board, when it was fetched), open tasks only, overdue first; then the card's status and phase in one line, and each of the script's `problems` (two cards, a pointer that leads nowhere) as a line pointing at `/neuroflow:migrate` or `/sentinel`. With `--level`, it filters that level's board to the project instead |

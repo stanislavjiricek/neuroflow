@@ -10,6 +10,14 @@ tasks through this file, so a move means the same everywhere.
             hive's push only after the person's yes). The project level stays in the working tree, uncommitted.
     habits  where finished tasks went at a level, read from git: how many passed through `meeting` before `done`,
             and the column a finished task should go to next (`meeting` or `done`).
+    take    put a hive task on the person's flowie board as a pointer task (`ref: hive:{org}/{repo}#{slug}`): a
+            file with private notes and no status, title, due, owner or project of its own.
+    realign move every pointer into the column its hive task is in now (a teammate moved it), one commit.
+    board   a level's cards with every pointer read from its hive task: state ok, closed (done or archive in
+            the hive), unresolved (the hive is not cloned here) or dangling (the hive task is gone).
+
+A pointer's move is its hive task's move: `move --level flowie` on a pointer moves the hive task (a hive commit,
+pushed only after the person's yes) and then the pointer, so nothing can drift.
 
 Levels: project = <project root>/.neuroflow (found by walking up from --root), flowie = ~/.neuroflow/flowie,
 hive = ~/.neuroflow/hives/<name> (--hive; optional when exactly one hive is cached).
@@ -19,6 +27,9 @@ Usage:
     python tasks.py move --level hive --hive example-lab-hive --slug rerun-ica --to done
     python tasks.py move --level project --root . --slug rerun-ica --to meeting
     python tasks.py habits --level flowie [--json]
+    python tasks.py take --hive example-lab-hive --slug rerun-ica [--json]
+    python tasks.py realign [--json]
+    python tasks.py board --level flowie [--json]
 
 Exit codes: 0 = done (or nothing to do); 1 = a finding (no such task or column, a legacy file, conflict markers,
 a rebase in progress) - nothing was changed; 2 = usage or runtime error.
@@ -97,6 +108,71 @@ def columns_of(tasks_dir: Path) -> list[str]:
         return ids or list(DEFAULT_COLUMNS)
     except (OSError, ValueError, TypeError, AttributeError):
         return list(DEFAULT_COLUMNS)
+
+
+# ── pointer tasks ─────────────────────────────────────────────────────────────────────────────────
+
+REF_RE = re.compile(r"^hive:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([a-z0-9][a-z0-9-]*)$")
+FM_LINE_RE = re.compile(r"^([A-Za-z_][\w-]*)\s*:\s*(.*?)\s*$")
+
+
+def frontmatter(text: str) -> dict[str, str]:
+    """A task file's top-level frontmatter scalars, quotes and trailing comments dropped."""
+    lines = text.lstrip("\ufeff").replace("\r\n", "\n").split("\n")
+    if not lines or lines[0].strip() != "---":
+        return {}
+    out: dict[str, str] = {}
+    for line in lines[1:]:
+        if line.strip() == "---":
+            break
+        m = FM_LINE_RE.match(line)
+        if m and not line.startswith((" ", "\t")):
+            value = re.sub(r"\s+#.*$", "", m.group(2)).strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+                value = value[1:-1]
+            out[m.group(1)] = value
+    return out
+
+
+def pointer_of(text: str) -> tuple[str, str] | None:
+    """(`org/repo`, slug) of a pointer task's `ref:`; None for an ordinary task."""
+    m = REF_RE.match(frontmatter(text).get("ref", ""))
+    return (m.group(1), m.group(2)) if m else None
+
+
+def _projects():
+    spec = importlib.util.spec_from_file_location("nf_projects_for_tasks", Path(__file__).with_name("projects.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def hive_for(home: Path, org_repo: str) -> Path | None:
+    """The clone of the hive a pointer names: by its origin, else a folder named {org}-{repo} or {repo}."""
+    pj = _projects()
+    level = pj.hive_for_ref(pj.hive_levels(home), f"hive:{org_repo}")
+    return level.root if level is not None else None
+
+
+def hive_name_of(root: Path) -> str | None:
+    """`org/repo` of a hive clone, from its origin."""
+    pj = _projects()
+    key = pj.repo_key(pj.origin_url(root) or "")
+    return "/".join(key.split("/")[1:]) if key else None
+
+
+def task_files(tasks_dir: Path) -> list[Path]:
+    """Every {column}/{slug}.md of a board."""
+    if not tasks_dir.is_dir():
+        return []
+    return sorted(p for p in tasks_dir.glob("*/*.md") if p.parent.is_dir() and p.name.lower() not in NOT_TASKS)
+
+
+def read_utf8(path: Path) -> str | None:
+    try:
+        return path.read_bytes().decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
 
 
 # ── git ─────────────────────────────────────────────────────────────────────────────────────────
@@ -181,15 +257,21 @@ class Move:
     committed: str | None = None  # the commit's sha, flowie and hive
     needs_push: bool = False
     notes: list[str] = field(default_factory=list)
+    pointer: dict | None = None  # a pointer's move: its ref and the hive task's own move
 
 
-def move(level: str, root: Path, slug: str, to: str, today: str, commit: bool = True) -> Move:
+def move(level: str, root: Path, slug: str, to: str, today: str, commit: bool = True,
+         home: Path | None = None) -> Move:
     tasks_dir = root / "tasks"
     to = to.strip().lower()
+    path = locate(tasks_dir, slug)
+    if level == "flowie":
+        ref = pointer_of(read_utf8(path) or "")
+        if ref is not None:
+            return move_pointer(root, path, ref, to, today, commit, home or Path.home())
     columns = columns_of(tasks_dir)
     if to not in columns:
         raise Finding(f"no column {to!r} on this board ({', '.join(columns)})")
-    path = locate(tasks_dir, slug)
     source = path.parent.name
     dest = tasks_dir / to / f"{slug}.md"
     result = Move(level, slug, source, to, path.relative_to(root).as_posix(), dest.relative_to(root).as_posix())
@@ -238,6 +320,161 @@ def move(level: str, root: Path, slug: str, to: str, today: str, commit: bool = 
     result.committed = git(top, "rev-parse", "HEAD").stdout.strip()
     result.needs_push = True
     return result
+
+
+def commit_paths(root: Path, message: str, paths: list[Path]) -> str | None:
+    """Commit exactly these paths (staged first; a removed path counts too); the new commit's sha, or None."""
+    top = repo_top(root).resolve()
+    rels = [p.resolve().relative_to(top).as_posix() for p in paths]
+    git(top, "add", "-A", "--", *rels)
+    done = git(top, "commit", "-q", "-m", message, "--", *rels)
+    return git(top, "rev-parse", "HEAD").stdout.strip() if done.returncode == 0 else None
+
+
+def move_pointer(flowie: Path, path: Path, ref: tuple[str, str], to: str, today: str, commit: bool,
+                 home: Path) -> Move:
+    """A pointer's move: its hive task moves (committed in the hive, never pushed), then the pointer follows."""
+    org_repo, hive_slug = ref
+    hive = hive_for(home, org_repo)
+    if hive is None:
+        raise Finding(f"the pointer leads to hive {org_repo}, which is not cloned here - /hive --init, then move it")
+    try:
+        hive_move = move("hive", hive, hive_slug, to, today, commit)
+    except Finding as exc:
+        raise Finding(f"the hive task {hive_slug} in {org_repo}: {exc}") from exc
+    result = Move("flowie", path.stem, path.parent.name, to, path.relative_to(flowie).as_posix(),
+                  path.relative_to(flowie).as_posix(), moved=hive_move.moved, notes=list(hive_move.notes))
+    result.pointer = {"ref": f"hive:{org_repo}#{hive_slug}", "hive": asdict(hive_move)}
+    if to not in columns_of(flowie / "tasks"):
+        result.notes.append(f"your flowie has no column {to}: the pointer stays in {path.parent.name}")
+        return result
+    if path.parent.name == to:
+        return result
+    dest = flowie / "tasks" / to / path.name
+    if dest.exists():
+        result.notes.append(f"tasks/{to}/{path.name} already exists: the pointer stays in {path.parent.name}")
+        return result
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    repo = is_repo(flowie)
+    tracked = repo and git(flowie, "ls-files", "--error-unmatch", "--", str(path)).returncode == 0
+    if tracked:
+        git(flowie, "mv", "--", str(path), str(dest))
+    else:
+        path.rename(dest)
+    result.path_to = dest.relative_to(flowie).as_posix()
+    if repo and commit:
+        result.committed = commit_paths(flowie, f"tasks: move pointer {path.stem} → {to}", [path, dest])
+        result.needs_push = result.committed is not None
+    return result
+
+
+@dataclass
+class Take:
+    ref: str
+    path: str  # the pointer, under the flowie
+    column: str  # the hive task's column
+    committed: str | None = None
+    needs_push: bool = False
+    notes: list[str] = field(default_factory=list)
+
+
+def take(home: Path, hive_name: str | None, slug: str, today: str, commit: bool = True) -> Take:
+    """A pointer to a hive task on the person's flowie board, in the hive task's column."""
+    hive = level_root("hive", home, None, hive_name)
+    task = locate(hive / "tasks", slug)
+    org_repo = hive_name_of(hive)
+    if org_repo is None:
+        raise Finding(f"the hive clone {hive.name} has no origin to name it by - a pointer needs org/repo")
+    flowie = level_root("flowie", home, None, None)
+    ref = f"hive:{org_repo}#{slug}"
+    for existing in task_files(flowie / "tasks"):
+        if frontmatter(read_utf8(existing) or "").get("ref") == ref:
+            raise Finding(f"already on your board: {existing.relative_to(flowie).as_posix()}")
+    taken = {p.stem for p in task_files(flowie / "tasks")}
+    name, n = slug, 2
+    while name in taken:
+        name, n = f"{slug}-{n}", n + 1
+    columns = columns_of(flowie / "tasks")
+    column = task.parent.name
+    folder = column if column in columns else columns[0]
+    path = flowie / "tasks" / folder / f"{name}.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "x", encoding="utf-8", newline="\n") as fh:
+        fh.write(f"---\nref: {ref}\ncreated: {today}\n---\n\n")
+    result = Take(ref, path.relative_to(flowie).as_posix(), column)
+    if folder != column:
+        result.notes.append(f"your flowie has no column {column}: the pointer sits in {folder}")
+    if is_repo(flowie) and commit:
+        result.committed = commit_paths(flowie, f"tasks: take {slug} from {org_repo}", [path])
+        result.needs_push = result.committed is not None
+    return result
+
+
+def resolve(home: Path, text: str, cache: dict) -> dict:
+    """A pointer read from its hive task: state, column and the task's fields."""
+    org_repo, slug = pointer_of(text) or ("", "")
+    if org_repo not in cache:
+        cache[org_repo] = hive_for(home, org_repo)
+    hive = cache[org_repo]
+    out = {"ref": f"hive:{org_repo}#{slug}", "hive": org_repo, "hive_slug": slug}
+    if hive is None:
+        return {**out, "state": "unresolved", "column": None}
+    found = list((hive / "tasks").glob(f"*/{slug}.md")) if (hive / "tasks").is_dir() else []
+    if not found:
+        return {**out, "state": "dangling", "column": None}
+    fm = frontmatter(read_utf8(found[0]) or "")
+    column = found[0].parent.name
+    return {**out, "state": "closed" if column in CLOSED else "ok", "column": column, "title": fm.get("title") or slug,
+            "owner": fm.get("owner") or None, "due": fm.get("due") or None, "project": fm.get("project") or None}
+
+
+def board(level: str, root: Path, home: Path) -> dict:
+    """Every card of a board, pointers read from their hive tasks (their column is the hive task's)."""
+    tasks_dir = root / "tasks"
+    cards, cache = [], {}
+    for path in task_files(tasks_dir):
+        text = read_utf8(path) or ""
+        card = {"slug": path.stem, "folder": path.parent.name, "column": path.parent.name}
+        if level == "flowie" and pointer_of(text) is not None:
+            hive = resolve(home, text, cache)
+            card.update({"pointer": hive, "column": hive.get("column") or path.parent.name,
+                         "title": hive.get("title") or path.stem, "owner": hive.get("owner"), "due": hive.get("due"),
+                         "project": hive.get("project")})
+        else:
+            fm = frontmatter(text)
+            card.update({"title": fm.get("title") or path.stem, "owner": fm.get("owner") or None,
+                         "due": fm.get("due") or None, "project": fm.get("project") or None})
+        cards.append(card)
+    return {"level": level, "columns": columns_of(tasks_dir), "cards": cards}
+
+
+def realign(home: Path, commit: bool = True) -> dict:
+    """Every pointer into its hive task's column (a teammate moved it), in one commit; the rest reported."""
+    flowie = level_root("flowie", home, None, None)
+    columns, cache = columns_of(flowie / "tasks"), {}
+    moved, problems, paths = [], [], []
+    repo = is_repo(flowie)
+    for path in task_files(flowie / "tasks"):
+        text = read_utf8(path) or ""
+        if pointer_of(text) is None:
+            continue
+        hive = resolve(home, text, cache)
+        if hive["state"] in ("unresolved", "dangling"):
+            problems.append({"path": path.relative_to(flowie).as_posix(), "state": hive["state"], "ref": hive["ref"]})
+            continue
+        column = hive["column"]
+        dest = flowie / "tasks" / column / path.name
+        if column == path.parent.name or column not in columns or dest.exists():
+            continue
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if repo and git(flowie, "ls-files", "--error-unmatch", "--", str(path)).returncode == 0:
+            git(flowie, "mv", "--", str(path), str(dest))
+        else:
+            path.rename(dest)
+        moved.append({"path": dest.relative_to(flowie).as_posix(), "from": path.parent.name, "to": column})
+        paths += [path, dest]
+    committed = commit_paths(flowie, "tasks: realign pointers with their hive tasks", paths) if (moved and repo and commit) else None
+    return {"moved": moved, "problems": problems, "committed": committed, "needs_push": committed is not None}
 
 
 # ── habits ──────────────────────────────────────────────────────────────────────────────────────
@@ -293,9 +530,13 @@ def habit(level: str, root: Path, today: date | None = None) -> Habit:
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="tasks.py", description="neuroflow task-board operations (commands/tasks.md).")
     sub = ap.add_subparsers(dest="command", required=True)
-    for name, text in (("move", "move a task to another column"), ("habits", "where finished tasks went")):
+    for name, text in (("move", "move a task to another column"), ("habits", "where finished tasks went"),
+                       ("board", "a level's cards, pointers read from their hive tasks"),
+                       ("take", "a hive task on your flowie board, as a pointer"),
+                       ("realign", "pointers into their hive tasks' columns")):
         p = sub.add_parser(name, help=text)
-        p.add_argument("--level", required=True, choices=("project", "flowie", "hive"))
+        if name in ("move", "habits", "board"):
+            p.add_argument("--level", required=True, choices=("project", "flowie", "hive"))
         p.add_argument("--hive", help="the hive's folder under ~/.neuroflow/hives (when several are cached)")
         p.add_argument("--root", type=Path, help="where to look for the project (default: the current folder)")
         p.add_argument("--home", type=Path, help=argparse.SUPPRESS)  # stands in for the home folder (tests)
@@ -306,6 +547,13 @@ def build_parser() -> argparse.ArgumentParser:
     move_p.add_argument("--today", help="the date to stamp as updated (YYYY-MM-DD, default: today)")
     move_p.add_argument("--no-commit", action="store_true", help="flowie/hive: move without committing")
     sub.choices["habits"].add_argument("--today", help=argparse.SUPPRESS)
+    take_p = sub.choices["take"]
+    take_p.add_argument("--slug", required=True, help="the hive task's slug")
+    take_p.add_argument("--today", help="the date to stamp as created (YYYY-MM-DD, default: today)")
+    take_p.add_argument("--no-commit", action="store_true", help="write the pointer without committing it")
+    sub.choices["realign"].add_argument("--no-commit", action="store_true", help="move without committing")
+    sub.choices["realign"].add_argument("--today", help=argparse.SUPPRESS)
+    sub.choices["board"].add_argument("--today", help=argparse.SUPPRESS)
     return ap
 
 
@@ -326,9 +574,27 @@ def main(argv: list[str] | None = None) -> int:
         print(f"tasks: --today {args.today!r} is not YYYY-MM-DD", file=sys.stderr)
         return 2
     try:
+        if args.command == "take":
+            result = asdict(take(home, args.hive, args.slug, today.isoformat(), commit=not args.no_commit))
+            text = f"{result['ref']} -> {result['path']} (in {result['column']} in the hive)"
+            print(json.dumps(result, indent=2, ensure_ascii=False) if args.json else text)
+            return 0
+        if args.command == "realign":
+            result = realign(home, commit=not args.no_commit)
+            text = (f"{len(result['moved'])} pointer(s) realigned, {len(result['problems'])} problem(s)"
+                    + "".join(f"\n  {p['path']}: {p['state']} ({p['ref']})" for p in result["problems"]))
+            print(json.dumps(result, indent=2, ensure_ascii=False) if args.json else text)
+            return 1 if result["problems"] else 0
         root = level_root(args.level, home, args.root, args.hive)
+        if args.command == "board":
+            result = board(args.level, root, home)
+            text = "\n".join(f"{c['column']:<10} {c['slug']:<32} {c['title']}" + ("  [team]" if c.get("pointer") else "")
+                             for c in result["cards"]) or "(no cards)"
+            print(json.dumps(result, indent=2, ensure_ascii=False) if args.json else text)
+            return 0
         if args.command == "move":
-            result = asdict(move(args.level, root, args.slug, args.to, today.isoformat(), commit=not args.no_commit))
+            result = asdict(move(args.level, root, args.slug, args.to, today.isoformat(), commit=not args.no_commit,
+                                 home=home))
             text = (f"{args.slug}: {result['source']} -> {result['to']}" + (" (committed)" if result["committed"] else "")
                     if result["moved"] else f"{args.slug}: {'; '.join(result['notes'])}")
             if result["moved"] and result["notes"]:

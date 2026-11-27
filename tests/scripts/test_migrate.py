@@ -603,6 +603,36 @@ class FlowieHiveTest(unittest.TestCase):
         self.assertEqual(self.read(tasks / "inbox" / "two.md"), two, "a repository two cards list is never guessed")
 
     @unittest.skipUnless(shutil.which("git"), "needs git")
+    def test_a_copy_of_a_hive_task_becomes_a_pointer_with_its_notes(self) -> None:
+        hive = self.hives / "example-lab-hive"
+        self.write(hive / "tasks" / "review" / "rerun-ica.md",
+                   "---\ntitle: Re-run ICA\nstatus: review\ndue: 2026-12-01\ncreated: 2026-10-01\n---\n\nTeam notes.\n")
+        self.repo(hive)
+        run_git(hive, "remote", "add", "origin", "https://github.com/example-lab/hive.git")
+        tasks = self.flowie / "tasks"
+        self.write(tasks / "active" / "rerun-ica.md",
+                   "---\ntitle: Re-run ICA\nstatus: active\ndue: 2026-11-20\ncreated: 2026-10-02\nupdated: 2026-10-02\n"
+                   "source: hive:tasks/active/rerun-ica.md\n---\n\nMy private notes.\n")
+        own = "---\ntitle: Re-run ICA again\nstatus: inbox\ncreated: 2026-10-02\nupdated: 2026-10-02\n---\n"
+        self.write(tasks / "inbox" / "rerun-ica-again.md", own)
+        self.write(self.flowie / ".gitignore", "integrations.json\n")
+        self.repo(self.flowie)
+        code, result = self.levels("--flowie")
+        self.assertEqual(code, 1)
+        changes = {c["path"]: c["summary"] for c in result["levels"][0]["changes"]}
+        self.assertEqual(list(changes), ["tasks/active/rerun-ica.md"])
+        self.assertIn("a copy of hive task example-lab/hive#rerun-ica -> a pointer", changes["tasks/active/rerun-ica.md"])
+        self.assertIn("column active here, review in the hive", changes["tasks/active/rerun-ica.md"])
+        self.assertIn("due 2026-11-20 here, 2026-12-01 in the hive", changes["tasks/active/rerun-ica.md"])
+        code, result = self.levels("--flowie", "--apply")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(self.read(tasks / "active" / "rerun-ica.md"),
+                         "---\nref: hive:example-lab/hive#rerun-ica\ncreated: 2026-10-02\n---\n\nMy private notes.\n")
+        self.assertEqual(self.read(tasks / "inbox" / "rerun-ica-again.md"), own, "a task of its own is left alone")
+        code, result = self.levels("--flowie")
+        self.assertEqual(result["levels"][0]["changes"], [], "a pointer is never converted again")
+
+    @unittest.skipUnless(shutil.which("git"), "needs git")
     def test_a_tracked_integrations_file_is_reported_not_untracked(self) -> None:
         self.write(self.flowie / "profile.md", "# Research Profile\n")
         self.write(self.flowie / "integrations.json", '{"custom_llm": {"model": "m"}}\n')

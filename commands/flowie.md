@@ -524,6 +524,8 @@ Pull (Git operations pattern). If the pull succeeds, report what changed (use `g
 - If nothing changed, report "No changes to pull."
 - If there are changes, show a brief diff summary.
 
+Then move the pointer tasks after their hive tasks (pull the hives first, as at the start of every command): `python <neuroflow-core skill base dir>/scripts/tasks.py realign --json` (`/tasks` → **Pointer tasks**). It commits the moves itself; the Push step pushes them. Exit 1 lists pointers that lead nowhere: name them.
+
 If the pull stops on a conflict, run `git -C ~/.neuroflow/flowie rebase --abort`, show the conflicting files with both versions side by side (local vs `git -C ~/.neuroflow/flowie show @{u}:{path}`), and agree each one with the person. Then pull again, write the agreed version of each conflicting file, `git add` it and `git rebase --continue` — never pick a side silently, and push nothing before the rebase is finished (phase-flowie → GitHub sync protocol).
 
 ### Unresolved conflict

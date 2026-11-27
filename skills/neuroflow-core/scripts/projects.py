@@ -47,6 +47,7 @@ CARD_FIELDS = ("description", "repos", "current_phase", "visited_phases", "statu
 LIST_FIELDS = ("repos", "visited_phases")
 CLOSED = {"done", "archive", "archived"}
 NO_PROJECT = {"", "-", "—", "none", "personal", "null", "~"}
+TASK_REF = re.compile(r"^hive:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([a-z0-9][a-z0-9-]*)$")  # a pointer task's ref:
 DEFAULT_COLUMNS = ["inbox", "ready", "active", "review", "meeting", "done", "archive"]
 CARD_SECTIONS = {"repos", "phase timeline", "linked repos"}  # a card's fields, written out in a flowie note
 BOARD_MARK = ".neuroflow-board"  # written into every cache folder this script creates: only those are ever replaced
@@ -121,9 +122,10 @@ def frontmatter(text: str) -> dict:
     for line in lines[1:]:
         if line.strip() == "---":
             break
-        match = re.match(r"^([A-Za-z_][\w-]*):\s*(.*?)\s*(?:#.*)?$", line)
+        match = re.match(r"^([A-Za-z_][\w-]*):\s*(.*)$", line)
         if match:
-            key, value = match.group(1), match.group(2)
+            # A comment starts at a # after whitespace (YAML): a pointer's hive:org/repo#slug keeps its slug.
+            key, value = match.group(1), re.sub(r"(?:^|\s+)#.*$", "", match.group(2)).strip()
             out[key] = _scalar(value) if value != "" else []
             continue
         item = re.match(r"^\s+-\s+(.*?)\s*$", line)
@@ -647,6 +649,19 @@ def check(home: Path) -> list[dict]:
             if task["open"] and project and project.lower() not in NO_PROJECT and known and project not in known:
                 findings.append({"kind": "unknown-project", "where": level.label, "file": task["file"],
                                  "message": f"{task['file']}: project {project} is not a registered project"})
+        # A pointer task (/tasks -> Pointer tasks) leads to a hive task; one whose hive task is gone leads nowhere.
+        # A hive that is not cloned on this machine is not a finding: the board shows it as unresolved.
+        if level.kind == "flowie":
+            for task in tasks:
+                text = read_text(level.root / "tasks" / task["file"]) or ""
+                ref = TASK_REF.match(str(frontmatter(text).get("ref") or ""))
+                if not ref:
+                    continue
+                hive = hive_for_ref(levels, f"hive:{ref.group(1)}")
+                if hive is not None and not list((hive.root / "tasks").glob(f"*/{ref.group(2)}.md")):
+                    findings.append({"kind": "dangling-ref", "where": level.label, "file": task["file"],
+                                     "message": f"{task['file']}: the pointer leads to {ref.group(2)} in hive {ref.group(1)}, "
+                                                "which is gone - remove the pointer or point it at the task's new name"})
     return findings
 
 

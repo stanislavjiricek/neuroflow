@@ -70,6 +70,18 @@ class RegistryTests(unittest.TestCase):
         two = next(f for f in json.loads(out)["findings"] if f["kind"] == "two-cards")
         self.assertEqual(two["differ"], ["status"])
 
+    def test_a_pointer_task_whose_hive_task_is_gone_is_found(self) -> None:
+        self.registry(self.flowie, {"id": "Solo", "status": "active"})
+        self.write(self.hive / "tasks" / "active" / "rerun-ica.md", task("Re-run ICA", "Solo"))
+        ptr = "---\nref: hive:example-lab/hive#{slug}\ncreated: 2026-11-27\n---\n\nMy notes.\n"
+        self.write(self.flowie / "tasks" / "active" / "rerun-ica.md", ptr.format(slug="rerun-ica"))
+        self.write(self.flowie / "tasks" / "active" / "old.md", ptr.format(slug="old-name"))
+        self.write(self.flowie / "tasks" / "active" / "elsewhere.md", ptr.replace("example-lab/hive", "other-lab/hive").format(slug="x"))
+        code, out, _ = self.h("check", "--json")
+        found = [f for f in json.loads(out)["findings"] if f["kind"] == "dangling-ref"]
+        self.assertEqual([f["file"] for f in found], ["active/old.md"], "a hive not cloned here is no finding")
+        self.assertEqual(code, 1)
+
     def test_a_clean_registry_has_no_findings(self) -> None:
         self.registry(self.flowie, {"id": "Alpha", "ref": "hive:example-lab/hive"}, {"id": "Solo", "status": "active"})
         self.registry(self.hive, {"id": "Alpha", "description": "alpha", "status": "active"})

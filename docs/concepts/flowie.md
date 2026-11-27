@@ -31,6 +31,7 @@ A personal task board linked to your active projects:
 - Configurable columns (default: Inbox → Ready → Active → Review → Meeting → Done → Archive)
 - Tasks can be linked to projects in the project registry
 - Managed via `/flowie --tasks` with `--add`, `--move`, `--done`, `--archive` subcommands — the same task format as project and hive boards ([`/tasks`](../commands/tasks.md))
+- **Team tasks as pointers:** `/tasks --level flowie --take {slug}` puts a hive task on your board as a pointer (`⬡ team`). It is a small file with your private notes that reads everything else from the team's task, so the two never drift. Moving it moves the team's task, which is pushed only after your yes. Your notes stay private.
 
 ### 3. Project registry (`projects/`)
 
