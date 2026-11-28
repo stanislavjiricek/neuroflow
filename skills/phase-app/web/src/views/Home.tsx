@@ -16,6 +16,7 @@ import { Link } from '../shell/Link'
 import { api } from '../store/data'
 import { checkMachines } from './ai/ai-store'
 import { GliasSection } from './Glias'
+import { HiveScope } from './HiveScope'
 import { MACHINE_STATE, gitWords, machineWords, workWords } from './machines-model'
 import { Due, Loading, PageHead, Section } from './parts'
 
@@ -127,7 +128,7 @@ export function Home({ peek = false }: { peek?: boolean }) {
   useEffect(() => {
     if (ctx?.flowie && !ctx.screen) void api.board('flowie').load()
     for (const h of ctx?.hives ?? []) void api.board(`hive:${h.key}`).load()
-  }, [ctx?.context])
+  }, [ctx?.context, (ctx?.hives ?? []).map(h => h.key).join(' ')])
   const flowie = !ctx?.screen && ctx?.flowie ? levelSummary('flowie', 'flowie', api.board('flowie').data.value) : null
   const hives = (ctx?.hives ?? []).map(h => levelSummary(h.key, h.name, api.board(`hive:${h.key}`).data.value)).filter((h): h is HomeLevel => !!h)
   return (
@@ -143,7 +144,7 @@ export function Home({ peek = false }: { peek?: boolean }) {
             </Section>
             {!ctx?.screen && <Machines />}
             {!ctx?.screen && <GliasSection />}
-            <Section label="flowie and hives">
+            <Section label="flowie and hives" aside={<HiveScope />}>
               <ul class="ap-lrows">
                 {(home.flowie ?? flowie) && !ctx?.screen && <LevelRow level={(home.flowie ?? flowie)!} levelKey="flowie" kind="flowie" />}
                 {(home.hives ?? hives).map(h => <LevelRow key={h.key} level={h} levelKey={`hive:${h.key}`} kind="hive" />)}

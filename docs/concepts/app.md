@@ -45,9 +45,9 @@ checks for changes every few seconds while you look at it, pulls what changed, a
 - **The project** stays in your working tree; committing it is yours, with [`/git`](../commands/git.md).
 - **Your flowie** is committed and synced on its own: it is yours alone.
 - **A hive** waits for your yes before anything leaves — one dialog that names the files. The one exception is
-  **live sync**, which you switch on for a hive whose team switched it on too: then your presence, live-meeting
-  lines, your own task moves and chat leave on their own — or, with **everything live** (your `app_live_all` and the
-  team's `live: all`), every change you make there.
+  **live sync**, which you switch on per hive for yourself: then your presence, live-meeting lines, your own task
+  moves and chat leave on their own — or, with **everything live** (your `app_live_all`), every change you make
+  there.
 - **The Sync button** in the header pulls everything and sends everything that waits, in one press; it names every
   file it sends. **Offline** (`/app --offline`) sends and pulls nothing until you go online.
 

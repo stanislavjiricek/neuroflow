@@ -168,11 +168,10 @@ function ChosenMeeting({ row, file }: { row: MeetingRow; file: string }) {
   )
 }
 
-/** What the live-sync consent means here, in one line (neuroflow-core → Live sync: two yeses). */
-export function consentText(c: { person: boolean; team: boolean; live: boolean }): string {
+/** What the live-sync consent means here, in one line (neuroflow-core → Live sync: the person's yes, per hive). */
+export function consentText(c: { live: boolean }): string {
   if (c.live) return 'Live sync is on here: presence and live-meeting events leave on their own.'
-  const missing = [!c.person && 'your app_live in user.yaml', !c.team && 'the team’s live switch in app/app.json'].filter(Boolean).join(' and ')
-  return `Live sync is off (${missing}): presence stays here, and live events wait for a push you confirm.`
+  return 'Live sync is off (your app_live in user.yaml, or Settings): presence stays here, and live events wait for a push you confirm.'
 }
 
 const PRESENCE_WORD ={ online: 'online', away: 'away', offline: 'offline' } as const

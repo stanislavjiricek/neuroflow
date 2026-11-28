@@ -174,3 +174,7 @@
   .ap-celebration { flex-wrap: wrap; }
   .ap-composer__foot p { display: none; }
 }
+
+/* the hive switch when the team view shows one hive (or none): hidden when it has nothing to say */
+.ap-team__scope { display: flex; justify-content: flex-end; }
+.ap-team__scope:empty { display: none; }

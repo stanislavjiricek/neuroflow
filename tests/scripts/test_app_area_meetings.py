@@ -191,10 +191,16 @@ class MeetingsAreaTest(unittest.TestCase):
         events = [e for e in self.app.hub.since(0) if e.get("type") == "meeting" and e.get("live") == "2026-11-28-lab"]
         self.assertTrue(events, "an SSE meeting event names the live meeting")
 
-    def test_without_the_teams_live_switch_events_wait_for_a_confirmed_push(self) -> None:
-        fx.write(self.world["hive"] / "app" / "app.json", json.dumps({"live": "off"}) + "\n")
+    def test_without_the_persons_live_yes_events_wait_for_a_confirmed_push(self) -> None:
+        user = self.home / ".neuroflow" / "user.yaml"
+        user.write_text(user.read_text(encoding="utf-8").replace("app_live: [example-lab/hive]\n", ""), encoding="utf-8")
         status, note = self.live(kind="note", text="hello")
         self.assertEqual((status, note["sync"], note["needs_push"]), (200, "pending", True))
+
+    def test_the_teams_old_live_switch_is_not_read(self) -> None:
+        fx.write(self.world["hive"] / "app" / "app.json", json.dumps({"live": "off"}) + "\n")
+        status, note = self.live(kind="note", text="hello")
+        self.assertEqual((status, note["sync"]), (200, "live"), "the person's app_live alone sends it")
 
     def test_a_closed_meeting_takes_no_live_events(self) -> None:
         path = self.world["hive"] / "meetings" / LAB
@@ -447,10 +453,9 @@ class MeetingsAreaTest(unittest.TestCase):
         self.assertEqual(self.post("/api/push", {"level": HIVE, "files": pending})[0], 400, "no confirm, no push")
         self.assertEqual(self.post("/api/push", {"level": HIVE, "confirm": True, "files": pending})[0], 200)
         self.assertIn("meetings/config.json", fx.git(self.world["hive_bare"], "ls-tree", "-r", "--name-only", "main"))
-        # everything live: the person's yes and the team's
+        # everything live: the person's own yes
         user = self.home / ".neuroflow" / "user.yaml"
         user.write_text(user.read_text(encoding="utf-8") + "app_live_all: [example-lab/hive]\n", encoding="utf-8")
-        fx.write(self.world["hive"] / "app" / "app.json", json.dumps({"live": "all"}) + "\n")
         status, done = self.date("cancel", "2026-12-07", reason="Lab retreat")
         self.assertEqual((status, done["sync"], done["needs_push"]), (200, "live", False))
         self.app.engine.flush(HIVE, force=True)

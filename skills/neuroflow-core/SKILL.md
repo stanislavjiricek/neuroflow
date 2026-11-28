@@ -89,7 +89,7 @@ target_journal: eLife             # optional
 recommended_phases: [ideation, preregistration, experiment, data, data-analyze, paper]
 raw_roots: [sourcedata/]          # optional: read-only raw-data folders (relative to project root)
 paper_auto: off                   # optional: on | off (/paper --auto)
-hive_repo: owner/repo             # optional: GitHub org/repo of the team hive
+hive_repo: owner/repo             # optional: GitHub org/repo of the team hive, or a list [org/a, org/b] when the project works with several
 ethics: not-applicable            # optional: no approval tracked here (public de-identified data, simulations); silences the ETHICS-GATE, PARTICIPANT-ROUTE and sentinel S4; set only by the person — see /ethics
 wiki_capture: allow               # optional: allow | forbid — forbid stops all wiki capture in this project (e.g. confidential work); absent means allow — see /wiki
 plugin_version: 0.2.22            # the neuroflow version the project was last brought up to date to; only the scaffold and /neuroflow:migrate write it
@@ -137,6 +137,7 @@ glia_limits:                      # optional: this person's glia limits on this 
 app_live: [example-lab/hive]       # optional: the hives whose live sync this person allows (Sharing tiers → Live sync); absent means none
 app_live_all: []                  # optional: the hives where everything this person changes in the app leaves on its own (Live sync → Everything live); absent means none
 app_presence: on                  # optional: on | off — show others in those hives that this person has the app open; absent means off
+app_hives: project               # optional: project | all — inside a project, the app shows the project's own hives (default) or every hive this person joined
 machines:                         # optional: this person's other machines, reached over ssh by the app (commands/app.md → Other machines)
   - label: lab-server             #   the name the app shows (letters, digits, . _ -)
     ssh: my-lab-alias             #   a Host alias from ~/.ssh/config, never user@host or an option
@@ -153,6 +154,7 @@ glias:                            # optional: this person's glias — always-on 
 - The consolidation keys — `wiki_consolidate`, `consolidate_after_days`, `consolidate_after_sessions` — are this person's: when a wiki consolidation is due and how it runs (**Command lifecycle** → Consolidation check). `wiki_consolidate: auto` lets their own flowie wiki consolidate without the review step; a project wiki is shared, so its consolidation is always reviewed, whatever this says.
 - Merge, never replace: when writing a key, keep every other line of the file.
 - `news_seen` and `news_since` belong to the what's-new notice (**Command lifecycle**, step 3). Only `news.py` writes them (`skills/neuroflow-core/scripts/news.py`, run by `/news`, by the notice step and by the neuroflow mod), and it writes no other key.
+- `app_hives` is a view preference, not a consent: inside a project the app shows the hive holding the project's card and every hive its `hive_repo` names, and with `all` every hive the person joined too (never on a shared screen). The app's switch writes it.
 - `app_live`, `app_live_all` and `app_presence` are this person's own consents for the app's live sync (**Sharing tiers** → **Live sync**); the app's Settings writes them, merged like every other key. A hive in `app_live_all` counts as in `app_live` too.
 - `machines` is a list of `{label, ssh}`, inline (`machines: [{label: lab-server, ssh: my-lab-alias}]`) or one `- label: …` block per machine, as above; readers take both forms. The app only reads it: `ssh` must be a plain host alias from `~/.ssh/config` (the key, the user and the jump host live there), and an entry with anything else is ignored and shown with why. The app reaches a machine only with `ssh -o BatchMode=yes -o ConnectTimeout=6 {alias}` and a fixed command — never a password prompt, never a credential, never an open port.
 - `agent_remote` is the consent of the machine whose file it is: with `on`, a task this person gives from another machine (`app.py machine give`, `act`) runs here, next to the data, under this machine's own limits, daily budget and `ai_processing`; without it the machine only answers what it holds (read-only) and refuses every task. It belongs to that machine's `user.yaml`, so a person who syncs `user.yaml` between machines keeps it out of the copy, like `glia_host`.
@@ -344,20 +346,20 @@ The scaffold (and `/neuroflow:migrate`) adds these lines to the project's `.giti
 ```
 
 <!-- nf-rule: EGRESS-CONFIRM -->
-**Egress:** every outbound data movement — uploads, pushes to shared remotes, exports, opening an issue URL — needs the person's explicit confirmation in the turn it happens. Nothing leaves "automatically", with three exceptions. First, the person's own private flowie repository is a sync target they set up explicitly, so the flowie auto-sync hook commits the file Claude wrote there, pulls with rebase and pushes (`/flowie` → Git operations pattern), and the app (`/app`) syncs what the person changes there the same way. Second, the person's own glia repositories, like the flowie: private repositories they set up explicitly for their glias (**glia**), so a glia pushes its results, journal, memory and heartbeat to its own repository, and the person's app (or `/glia --send`) pushes a task file into it without a dialog; a glia never pushes a project or a hive. Third, **live sync** (below): a standing consent the person and their team each give for one hive — narrow by default (presence, live-meeting events, the person's own task moves and edits, chat), or everything the person changes there when both chose **everything live**. Shared targets — a hive beyond live sync, exports, NotebookLM, public repositories — always need the confirmation; in the app, that is its push confirmation or its **Sync** button, each of which names exactly the files that leave, and the press is the yes.
+**Egress:** every outbound data movement — uploads, pushes to shared remotes, exports, opening an issue URL — needs the person's explicit confirmation in the turn it happens. Nothing leaves "automatically", with three exceptions. First, the person's own private flowie repository is a sync target they set up explicitly, so the flowie auto-sync hook commits the file Claude wrote there, pulls with rebase and pushes (`/flowie` → Git operations pattern), and the app (`/app`) syncs what the person changes there the same way. Second, the person's own glia repositories, like the flowie: private repositories they set up explicitly for their glias (**glia**), so a glia pushes its results, journal, memory and heartbeat to its own repository, and the person's app (or `/glia --send`) pushes a task file into it without a dialog; a glia never pushes a project or a hive. Third, **live sync** (below): a standing consent the person gives for one hive, their own choice alone — narrow by default (presence, live-meeting events, the person's own task moves and edits, chat), or everything the person changes there when they chose **everything live**. Shared targets — a hive beyond live sync, exports, NotebookLM, public repositories — always need the confirmation; in the app, that is its push confirmation or its **Sync** button, each of which names exactly the files that leave, and the press is the yes.
 
 #### Live sync
 
 A team app cannot ask before every chat line, so the neuroflow app (`/app`, `neuroflow:phase-app`) has one standing consent, and it is narrow:
 
-- **Two yeses, both needed:** the person's, per hive — the hive's `org/repo` in `app_live` in `~/.neuroflow/user.yaml` (**Personal layer**); and the team's — `"live": "on"` in the hive's `app/app.json`, a commit the team can see. Either one missing: nothing goes out on its own.
+- **The person's yes, per hive:** the hive's `org/repo` in `app_live` in `~/.neuroflow/user.yaml` (**Personal layer**). It is this person's choice alone and covers only what they change: no team setting gates it, and nobody else's changes follow it. Without it, nothing goes out on its own.
 - **What it covers, and nothing else:** presence (`refs/presence/{handle}`, only with `app_presence: on`; one commit replaced each time, no history), live-meeting events (`app/live/{meeting}/{handle}.jsonl`), the person's own task moves and edits (tasks whose `owner` is their handle), and chat (`app/lounge/{room}/{YYYY-MM}/{handle}.jsonl`). The person writes only their own files there.
 - **How it leaves:** the app commits each such change with a `Neuroflow-Live: {category}` trailer and pushes it a couple of seconds later. Only an unbroken run of such commits right above the hive's upstream is pushed: any other commit below them holds them back until the person confirms.
 - **Everything else still asks:** another person's task, a new task, a wiki page, a meeting note, the registry — they wait in the app's pending list until the person confirms the push, which names exactly the files that leave. The project repository never syncs on its own.
-- **Everything live:** when the person also lists the hive in `app_live_all` and the team sets `"live": "all"` (both, as above), every change the person makes in that hive through the app leaves the same way — new tasks, tasks from a meeting, other people's tasks, wiki pages, meeting notes and the meeting's close — committed with `Neuroflow-Live: {category}` (`change` for a write of no live category). `live: all` includes `live: on`. It stays the person's own writes through the app: a commit made outside the app below them still holds them back.
+- **Everything live:** when the person lists the hive in `app_live_all` (which includes `app_live`), every change the person makes in that hive through the app leaves the same way — new tasks, tasks from a meeting, other people's tasks, wiki pages, meeting notes and the meeting's close — committed with `Neuroflow-Live: {category}` (`change` for a write of no live category). It stays the person's own writes through the app: a commit made outside the app below them still holds them back.
 - **The Sync button:** the app's header has one **Sync** button. It names every file waiting to leave in the flowie and the hives (on the button, as its label for screen readers and its tooltip), and one press pulls every repository and sends exactly those files: `POST /api/sync/all` carries the list, and a list that no longer matches what waits sends nothing anywhere. The project is only pulled; committing it stays with `/git`.
 - **Offline:** `/app --offline`, or *Go offline* in the app, stops every check, pull and push — the flowie's and live sync's included — until the person goes online again; what the app writes meanwhile waits and leaves afterwards under the same rules.
-- **Taking it back:** removing the hive from `app_live` (and `app_live_all`), or the team setting `live` to `off`, stops it at the next change; the team setting `on` instead of `all` keeps only the narrow categories.
+- **Taking it back:** removing the hive from `app_live` and `app_live_all` stops it at the next change; keeping it only in `app_live` keeps only the narrow categories. A hive's `app/app.json` `live` key, which 0.2.32 read as a team switch, is no longer read.
 
 #### The app's folders
 
@@ -365,7 +367,7 @@ The app keeps its shared files in an `app/` folder at the flowie's and each hive
 
 | Where | What | Tier |
 |---|---|---|
-| hive `app/app.json` | the team's app settings — `live: off \| on \| all` (Live sync; `all` is everything live) | `team` |
+| hive `app/app.json` | the team's app settings (its `live` key is no longer read: live sync is the person's choice) | `team` |
 | hive `app/lounge/{room}/{YYYY-MM}/{handle}.jsonl` | chat, one append-only file per person and month | `team` |
 | hive `app/live/{meeting}/{handle}.jsonl` | live-meeting events, one append-only file per person | `team` |
 | hive `app/health/{project}.jsonl` | project health updates | `team` |
@@ -376,7 +378,7 @@ The app keeps its shared files in an `app/` folder at the flowie's and each hive
 | flowie `app/inbox.jsonl`, `app/views/`, `app/threads/`, `app/scratchpad.md` | quick capture, saved views, Claude threads, a scratchpad | the person's flowie |
 | `~/.neuroflow/app/` | `token`, `state.json`, `contexts.json`, `cache/` (rebuildable), `requests.jsonl` (the bridge to the live session), `sessions/` (the live Claude Code sessions' heartbeats, `{session, cwd, at, version}`), `ai/` (the agent's queue, run ledger, logs and worktrees; `worker.json`, the lock of the worker that runs tasks another machine gave), `inbox.jsonl` (the agent's questions for the person), `machines.json` (the last probe of each of the person's other machines, with its time), `server.log` | `local` |
 
-The `.jsonl` files merge with `merge=union` (**Merge safety**). Consents never live in these folders: the person's are in `user.yaml`, the team's in `app/app.json`.
+The `.jsonl` files merge with `merge=union` (**Merge safety**). Consents never live in these folders: they are the person's, in `user.yaml`.
 
 ### Recall index
 

@@ -1,0 +1,35 @@
+{
+  "version": "0.2.33",
+  "duration": "2:05",
+  "size_mb": 12.1,
+  "chapters": [
+    {
+      "at": "0:00",
+      "title": "What's new"
+    },
+    {
+      "at": "0:28",
+      "title": "Your hives inside a project",
+      "covers": "Your hives inside a project — the app"
+    },
+    {
+      "at": "0:58",
+      "title": "Live sync is your choice",
+      "covers": "Live sync is your choice — your own"
+    },
+    {
+      "at": "1:17",
+      "title": "Claude acts on the task you asked about",
+      "covers": "Claude acts on the task you asked about"
+    },
+    {
+      "at": "1:39",
+      "title": "The Team view per hive",
+      "covers": "The Team view per hive — each hive"
+    },
+    {
+      "at": "1:51",
+      "title": "Try it: /neuroflow:app"
+    }
+  ]
+}

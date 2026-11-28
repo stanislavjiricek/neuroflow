@@ -494,11 +494,9 @@ def read_live(lv: app_data.Level, path: Path) -> list[dict]:
 
 def consent(app, lv: app_data.Level) -> dict:
     if lv.kind != "hive":
-        return {"person": False, "team": False, "live": False, "everything": False, "presence": False}
+        return {"person": False, "live": False, "everything": False, "presence": False}
     person = app_sync.person_allows(app.home, lv.org_repo)
-    team = app_sync.team_allows(lv.repo)
-    everything = app_sync.person_allows_all(app.home, lv.org_repo) and app_sync.team_mode(lv.repo) == "all"
-    return {"person": person, "team": team, "live": person and team, "everything": everything,
+    return {"person": person, "live": person, "everything": app_sync.person_allows_all(app.home, lv.org_repo),
             "presence": app_sync.person_presence(app.home)}
 
 

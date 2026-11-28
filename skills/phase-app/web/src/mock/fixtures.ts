@@ -11,6 +11,8 @@ import { PHASE_IDS } from '../design/phases'
 
 export interface Fixtures {
   context: WireContext
+  /** hives the person joined that the project does not name: shown only with `app_hives: all` */
+  otherHives: WireContext['hives']
   home: WireHome
   project: WireProject
   reasoning: Record<string, WireDecision[]>
@@ -76,11 +78,14 @@ export function makeFixtures(today: string, commands: CommandInfo[] = SAMPLE_COM
     context: CONTEXT_ID,
     project: { name: 'oddball-eeg', card: 'oddball-eeg', phase: 'data-preprocess', glia: true },
     flowie: true,
-    hives: [{ key: 'hive:example-lab', name: 'Example Lab', repo: 'example-lab/hive' }],
+    hives: [{ key: 'hive:example-lab', name: 'Example Lab', repo: 'example-lab/hive', linked: true }],
+    hive_scope: { mode: 'project', linked: 1, hidden: 1, joined: 2 },
     handle: 'jana',
     screen: false,
     start: 'project',
   }
+
+  const otherHives: WireContext['hives'] = [{ key: 'hive:methods-club', name: 'Methods Club', repo: 'example-lab/methods', linked: false }]
 
   const visited = ['ideation', 'preregistration', 'grant-proposal', 'experiment', 'tool-build', 'tool-validate', 'data']
 
@@ -189,6 +194,11 @@ export function makeFixtures(today: string, commands: CommandInfo[] = SAMPLE_COM
         card({ slug: 'one-to-one', title: '1:1 notes for Alex', column: 'meeting', owner: 'jana', project: null }),
       ],
     },
+    'hive:methods-club': {
+      level: 'hive:methods-club',
+      columns: COLUMNS,
+      cards: [card({ slug: 'journal-club-pick', title: 'Pick the next journal club paper', column: 'ready', owner: 'jana', due: day(3), project: null })],
+    },
     'hive:example-lab': {
       level: 'hive:example-lab',
       columns: COLUMNS,
@@ -288,7 +298,7 @@ export function makeFixtures(today: string, commands: CommandInfo[] = SAMPLE_COM
   const notes = { 'ica-remaining': 'Use the 1 Hz copy for fitting.\n\nLabel components with the lab’s checklist before removing any.' }
 
   return {
-    context, home, project, reasoning, boards, sync, news, settings, inbox, notes, glia,
+    context, otherHives, home, project, reasoning, boards, sync, news, settings, inbox, notes, glia,
     commands: commands.map(c => ({ ...c, argument_hint: null })),
   }
 }

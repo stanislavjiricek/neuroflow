@@ -136,9 +136,9 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(engine.check(KEY), "auth")
         self.assertIn("Authentication failed", engine.snapshot()[0]["error"])
 
-    def test_live_sync_needs_both_consents_and_an_own_task(self) -> None:
+    def test_live_sync_is_the_persons_own_yes_and_covers_an_own_task(self) -> None:
         team = Team(self.base, ["ana", "ben"], live=False)
-        self.assertEqual(team.move("ana", "ana-1", "active")["sync"], "pending", "the team has not switched live on")
+        self.assertEqual(team.move("ana", "ana-1", "active")["sync"], "live", "no team switch needed: the person said yes")
         team2 = Team(self.base / "two", ["ana", "ben"], live=True, consent=False)
         self.assertEqual(team2.move("ana", "ana-1", "active")["sync"], "pending", "the person has not said yes")
         team3 = Team(self.base / "three", ["ana", "ben"])
@@ -156,15 +156,14 @@ class EngineTest(unittest.TestCase):
         team3.engines["ana"].append(KEY, "app/lounge/general/2026-11/ana.jsonl", {"text": "hi"}, "chat")
         self.assertIsNone(team3.engines["ana"].flush(KEY)["pushed"], "a commit nobody confirmed sits below: the chat waits")
 
-    def test_everything_live_needs_both_yeses_and_then_sends_every_change(self) -> None:
-        # someone else's task is no live category: it leaves on its own only when both said yes to everything
-        half = Team(self.base / "half", ["ana", "ben"], live="on", consent="all")
-        self.assertEqual(half.move("ana", "ben-1", "active")["sync"], "pending", "the team said live, not all")
-        self.assertFalse(half.engines["ana"].snapshot()[0]["everything"])
+    def test_everything_live_is_the_persons_own_yes_and_then_sends_every_change(self) -> None:
+        # someone else's task is no live category: it leaves on its own only when the person said yes to everything
         mine = Team(self.base / "mine", ["ana", "ben"], live="all", consent=True)
         self.assertEqual(mine.move("ana", "ben-1", "active")["sync"], "pending", "the person said live, not all")
-        self.assertEqual(mine.move("ana", "ana-1", "active")["sync"], "live", "live: all includes live: on")
-        both = Team(self.base / "both", ["ana", "ben"], live="all", consent="all")
+        self.assertEqual(mine.move("ana", "ana-1", "active")["sync"], "live")
+        self.assertFalse(mine.engines["ana"].snapshot()[0]["everything"])
+        # the team's old app.json switch is not read: off there, the person's app_live_all still holds
+        both = Team(self.base / "both", ["ana", "ben"], live="off", consent="all")
         engine = both.engines["ana"]
         engine.check(KEY)
         self.assertTrue(engine.snapshot()[0]["everything"])
@@ -180,7 +179,7 @@ class EngineTest(unittest.TestCase):
         self.assertIn("Neuroflow-Live: change", body, "a change of no live category is marked as such")
 
     def test_sync_all_sends_exactly_what_waits_everywhere_then_pulls(self) -> None:
-        team = Team(self.base, ["ana", "ben"], live=False)
+        team = Team(self.base, ["ana", "ben"], live=False, consent=False)
         ana, ben = team.engines["ana"], team.engines["ben"]
         self.assertEqual(team.move("ana", "ana-1", "active")["sync"], "pending")
         self.assertEqual(team.move("ben", "ben-1", "review")["sync"], "pending")

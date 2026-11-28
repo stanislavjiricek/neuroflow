@@ -66,7 +66,7 @@ describe('mock meetings: live', () => {
     expect(live.presenter).toBe('alex')
     expect(live.position?.item).toBe('t23')
     expect(live.notes.map(n => n.text)).toEqual(['Room 2.14 is ours until 11:00', 'ICA looks clean'])
-    expect(live.consent).toEqual({ person: false, team: true, live: false, presence: false })
+    expect(live.consent).toEqual({ person: false, live: false, presence: false })
   })
 
   it('validates like the server', () => {

@@ -8,6 +8,7 @@ import { describeError, postJson } from '../../api/client'
 import { Glyph } from '../../design/Glyph'
 import { todayIso } from '../../lib/dates'
 import { href, route } from '../../router'
+import { invalidate } from '../../store/query'
 import { Link } from '../../shell/Link'
 import { api } from '../../store/data'
 import { asksForPush, requestPush } from '../../store/tasks'
@@ -18,6 +19,7 @@ import { CelebrationRing, PulseRing } from './rings'
 import { PULSE_WORD, STATUS, toCelebrate } from './team-model'
 import { relativeDay, shortDate, when } from './time'
 import type { FeedEntry, HealthStatus, Milestone, ProjectHealth, Pulse, Review, SavedView, TeamHealth } from './types'
+import { HiveScope } from '../HiveScope'
 import './team.css'
 
 const SEEN_KEY = 'nf-app-celebrated'
@@ -141,7 +143,7 @@ function MilestoneRow({ m, level, project, screen }: { m: Milestone; level: stri
     postJson<{ celebrate: boolean; sync?: string; needs_push?: boolean }>('/api/team/milestone', { level, project, id: m.id, name: m.name, due: m.due, type: m.type, state: 'reached' })
       .then(result => {
         teamApi.health(level).invalidate()
-        teamApi.review().invalidate()
+        invalidate('/api/team/review')
         afterWrite(level, result, `Reached: ${m.name}`)
       }, error => toast(`Could not save: ${describeError(error)}`, { kind: 'error' }))
   }
@@ -187,7 +189,7 @@ function HealthForms({ level, projects }: { level: string; projects: string[] })
   const [type, setType] = useState<'milestone' | 'paper'>('milestone')
   const refresh = () => {
     teamApi.health(level).invalidate()
-    teamApi.review().invalidate()
+    invalidate('/api/team/review')
   }
   const postUpdate = (e: Event) => {
     e.preventDefault()
@@ -278,23 +280,26 @@ function FeedList({ entries }: { entries: FeedEntry[] }) {
   )
 }
 
-function Views({ views, ctxHives, screen }: { views: SavedView[]; ctxHives: { level: string; name: string }[]; screen: boolean }) {
+/** The flowie's saved views and the selected hive's (`hive`), each labelled with where it is saved. */
+function Views({ views, ctxHives, hive, screen }: { views: SavedView[]; ctxHives: { level: string; name: string }[]; hive: string | null; screen: boolean }) {
   const [name, setName] = useState('')
   const [path, setPath] = useState('/board?level=flowie')
-  const [level, setLevel] = useState(screen ? (ctxHives[0]?.level ?? '') : 'flowie')
+  const [level, setLevel] = useState(screen ? (hive ?? ctxHives[0]?.level ?? '') : 'flowie')
+  const targets = hive ? ctxHives.filter(h => h.level === hive) : ctxHives
+  const refresh = () => invalidate('/api/views')
   const save = (e: Event) => {
     e.preventDefault()
     postJson<{ sync?: string; needs_push?: boolean }>('/api/views', { level, name, path: path.trim() })
       .then(result => {
         setName('')
-        teamApi.views().invalidate()
+        refresh()
         afterWrite(level, result, `Saved the view “${name}”`)
       }, error => toast(`Could not save: ${describeError(error)}`, { kind: 'error' }))
   }
   const remove = (v: SavedView) => {
     postJson<{ sync?: string; needs_push?: boolean }>('/api/views/delete', { level: v.level, slug: v.slug })
       .then(result => {
-        teamApi.views().invalidate()
+        refresh()
         afterWrite(v.level, result, `Removed the view “${v.name}”`)
       }, error => toast(`Could not remove: ${describeError(error)}`, { kind: 'error' }))
   }
@@ -320,7 +325,7 @@ function Views({ views, ctxHives, screen }: { views: SavedView[]; ctxHives: { le
           <label class="ap-field"><span class="ap-label">For</span>
             <select value={level} onChange={e => setLevel((e.currentTarget as HTMLSelectElement).value)}>
               <option value="flowie">Me (flowie)</option>
-              {ctxHives.map(h => <option key={h.level} value={h.level}>The team: {h.name}</option>)}
+              {targets.map(h => <option key={h.level} value={h.level}>The team: {h.name}</option>)}
             </select>
           </label>
           <button type="submit" class="ap-btn is-quiet" disabled={!name.trim() || !path.trim()}>Save the view</button>
@@ -374,22 +379,24 @@ export function Team(_: { peek?: boolean }) {
   const ctx = api.context().data.value
   const level = pickHive(ctx, route.value.query.get('hive'))
   const hives = (ctx?.hives ?? []).map((h, i) => ({ level: hiveLevels(ctx)[i]!, name: h.name }))
+  const hiveName = hives.find(h => h.level === level)?.name ?? 'this hive'
   const screen = !!ctx?.screen
   return (
     <div class="ap-view ap-team">
       <PageHead title="Team" sub="How the team’s projects are doing and what happened, for the team as a whole." />
-      {hives.length > 1 && (
+      {hives.length > 1 ? (
         <nav class="ap-tabs" aria-label="Hives">
           {hives.map(h => <Link key={h.level} to={href('/team', { hive: h.level })} class={`ap-tab${h.level === level ? ' is-current' : ''}`} aria-current={h.level === level ? 'page' : undefined}>{h.name}</Link>)}
+          <HiveScope compact />
         </nav>
-      )}
+      ) : <div class="ap-team__scope"><HiveScope /></div>}
       {level && teamApi.health(level).data.value && <Celebrations health={teamApi.health(level).data.value!} />}
       <div class="ap-team__top">
         <Section label="Lab pulse">
-          <Loading q={teamApi.pulse()} what="the pulse">{pulse => <PulsePanel pulse={pulse} />}</Loading>
+          <Loading q={teamApi.pulse(level)} what="the pulse">{pulse => <PulsePanel pulse={pulse} />}</Loading>
         </Section>
         <Section label="This week">
-          <Loading q={teamApi.review()} what="the weekly review">{review => <ReviewPanel review={review} />}</Loading>
+          <Loading q={teamApi.review(level)} what="the weekly review">{review => <ReviewPanel review={review} />}</Loading>
         </Section>
       </div>
       {level ? (
@@ -399,7 +406,7 @@ export function Team(_: { peek?: boolean }) {
               <>
                 {health.projects.length
                   ? <div class="ap-hcards">{health.projects.map(p => <ProjectCard key={p.project} p={p} level={level} screen={screen} />)}</div>
-                  : <p class="ap-empty">No project has a health update yet.</p>}
+                  : <p class="ap-empty">No project in {health.name || hiveName} has a health update yet.</p>}
                 {!screen && later && <HealthForms level={level} projects={health.projects.map(p => p.project)} />}
               </>
             )}
@@ -408,11 +415,11 @@ export function Team(_: { peek?: boolean }) {
       ) : <p class="ap-empty">No hive here: health updates and milestones are a hive’s. Join one with <span class="ap-mono">/neuroflow:hive --init</span>.</p>}
       {later && <div class="ap-team__bottom">
         <Section label="What happened">
-          <Loading q={teamApi.feed()} what="the feed">{feed => <FeedList entries={feed.entries} />}</Loading>
+          <Loading q={teamApi.feed(level)} what="the feed">{feed => <FeedList entries={feed.entries} />}</Loading>
         </Section>
         <div class="ap-team__side">
           <Section label="Saved views">
-            <Loading q={teamApi.views()} what="the saved views">{v => <Views views={v.views} ctxHives={hives} screen={screen} />}</Loading>
+            <Loading q={teamApi.views(level)} what="the saved views">{v => <Views key={level ?? ''} views={v.views} ctxHives={hives} hive={level} screen={screen} />}</Loading>
           </Section>
           {level && !screen && (
             <Section label="Invite">

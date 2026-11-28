@@ -15,8 +15,8 @@ import { when } from '../../lib/dates'
 import { Dialog } from '../../shell/Dialog'
 import { Kbd } from '../../shell/Link'
 import { answerOf, describeContext, giveBody, giveWords } from './ai-model'
-import { askBackground, askOpen, askSession, giveObject, jobs, projectName, watchJob } from './ai-store'
-import { KIND_WORD, givesSlug, type AskObject } from './ask-object'
+import { askBackground, askOpen, askSession, giveObject, jobs, moveObject, projectName, watchJob } from './ai-store'
+import { KIND_WORD, boardObject, givesSlug, type AskObject } from './ask-object'
 
 function Row({ row }: { row: ThreadRow }) {
   const live = row.job ? jobs.value[row.job] : undefined
@@ -122,6 +122,8 @@ function GiveForm({ context, object }: { context: Record<string, string>; object
   useEffect(() => { void gliasQ.load() }, [])
   const glias = gliasQ.data.value?.glias ?? []
   const itself = !!object && givesSlug(object)
+  const onBoard = boardObject(object)
+  const [moved, setMoved] = useState<string | null>(null)
   const body = giveBody(text, object, context)
   // a glia gets the words as its title, or the task itself; the object goes along
   const toGlia = sendBody(itself ? object!.title : text, itself ? `The project task ${object!.id}: its notes are in the task file.` : '', object)
@@ -134,6 +136,13 @@ function GiveForm({ context, object }: { context: Record<string, string>; object
     setDone(result)
     setSent(null)
     setText('')
+  }
+  const move = async (to: 'done' | 'archive') => {
+    if (!object || busy) return
+    setBusy(true)
+    const ok = await moveObject(object.level!, object.id, to, object.title)
+    setBusy(false)
+    if (ok) setMoved(to)
   }
   const sendGlia = async (name: string) => {
     if (!toGlia || busy) return
@@ -164,17 +173,31 @@ function GiveForm({ context, object }: { context: Record<string, string>; object
               }}
             />
           </label>
-          <p class="ap-quiet ap-ask__note">
-            {object
-              ? `A new project task with your words as its title and this ${KIND_WORD[object.kind]} as its note. `
-              : 'A new project task with your words as its title. '}
-            It goes to your Claude Code session when one is open in the project, otherwise to the background queue.
-          </p>
+          {onBoard ? (
+            <p class="ap-quiet ap-ask__note">
+              Claude changes this task on {object!.level === 'flowie' ? 'your flowie' : 'its hive board'}: it can move or
+              archive it, set its fields, add a note or split it into new tasks there. No project task is made and nothing
+              in a project changes.
+            </p>
+          ) : (
+            <p class="ap-quiet ap-ask__note">
+              {object
+                ? `A new project task with your words as its title and this ${KIND_WORD[object.kind]} as its note. `
+                : 'A new project task with your words as its title. '}
+              It goes to your Claude Code session when one is open in the project, otherwise to the background queue.
+            </p>
+          )}
         </>
       )}
       <div class="ap-ask__foot">
+        {onBoard && (
+          <>
+            <button type="button" class="ap-btn is-quiet" disabled={busy || moved === 'done'} onClick={() => void move('done')}>Mark done</button>
+            <button type="button" class="ap-btn is-quiet" disabled={busy || moved === 'archive'} onClick={() => void move('archive')}>Archive</button>
+          </>
+        )}
         <button type="submit" class="ap-btn" disabled={!body || busy}>
-          {itself ? 'Give this task to Claude' : 'Give the task to Claude'}{!itself && <> <Kbd keys="ctrl+enter" /></>}
+          {itself ? 'Give this task to Claude' : onBoard ? 'Ask Claude to do it' : 'Give the task to Claude'}{!itself && <> <Kbd keys="ctrl+enter" /></>}
         </button>
       </div>
       {glias.length > 0 && (
@@ -185,8 +208,11 @@ function GiveForm({ context, object }: { context: Record<string, string>; object
           ))}
         </div>
       )}
+      {done?.route === 'board' && done.thread && <ThreadRows id={done.thread} pending={done.job ?? null} />}
       <p class="ap-ask__where" role="status">
-        {done && <><Glyph name="next" /> Given to Claude: {giveWords(done, projectName(done.project))}.</>}
+        {moved && <><Glyph name="next" /> Moved to {moved}.</>}
+        {done && done.route !== 'board' && <><Glyph name="next" /> Given to Claude: {giveWords(done, projectName(done.project))}.</>}
+        {done?.route === 'board' && <><Glyph name="next" /> Claude is {giveWords(done, '')}.</>}
         {sent && <><Glyph name="next" /> {sentWords(sent.name, sent)}.</>}
       </p>
     </form>

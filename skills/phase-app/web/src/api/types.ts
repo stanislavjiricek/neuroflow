@@ -21,7 +21,9 @@ export interface Context {
   project: { name: string; card: string | null; phase: string; glia: boolean } | null
   flowie: boolean
   /** `key` without the `hive:` prefix: the level is `hive:{key}` */
-  hives: { key: string; name: string; repo: string }[]
+  hives: { key: string; name: string; repo: string; linked: boolean }[]
+  /** inside a project: which hives it shows (see WireHiveScope); null outside one */
+  hiveScope?: { mode: 'project' | 'all'; linked: number; hidden: number; joined: number } | null
   handle: string
   screen: boolean
   /** the view the server says to open first */

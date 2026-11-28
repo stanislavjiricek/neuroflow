@@ -12,10 +12,11 @@ Per repository (the project, the flowie, each hive clone):
   - a push queue with a 2 s debounce, for what may leave on its own:
       flowie  the person's own private repository (the EGRESS-CONFIRM exception for the flowie): everything the
               app wrote there;
-      hive    only under the live-sync consent (the person's `app_live` in user.yaml AND `live: on` in the hive's
-              app/app.json): presence, live-meeting events, the person's own task moves and edits, and chat —
-              each commit marked with a `Neuroflow-Live: {category}` trailer. Under the everything-live consent
-              (the person's `app_live_all` AND `live: all`) every change the app writes there goes the same way.
+      hive    only under the person's live-sync consent (the hive in `app_live` in user.yaml): presence,
+              live-meeting events, the person's own task moves and edits, and chat — each commit marked with a
+              `Neuroflow-Live: {category}` trailer. Under the everything-live consent (the hive in `app_live_all`)
+              every change the app writes there goes the same way. Both are the person's own choice: no team
+              setting gates them.
               Only an unbroken run of such commits right above the upstream is pushed; anything else waits for a
               confirmed push;
       project never on its own.
@@ -211,23 +212,21 @@ class SyncEngine:
     # ── consent ──
 
     def live_allowed(self, repo: Repo) -> bool:
-        """The live-sync consent: the person's (app_live in user.yaml) and the team's (app/app.json live: on)."""
+        """The live-sync consent: the person's own, per hive (app_live or app_live_all in user.yaml)."""
         if repo.kind != "hive":
             return False
         if self._live_consent is not None:
             return self._live_consent(repo)
-        if self.everything_allowed(repo):
-            return True
-        return person_allows(self.home, repo.org_repo) and team_allows(repo.path)
+        return person_allows(self.home, repo.org_repo)
 
     def everything_allowed(self, repo: Repo) -> bool:
-        """The everything-live consent: the person's (app_live_all in user.yaml) and the team's (app/app.json
-        live: all). Then every change the app writes in that hive leaves on its own, not only the live categories."""
+        """The everything-live consent: the person's own, per hive (app_live_all in user.yaml). Then every change the
+        app writes in that hive leaves on its own, not only the live categories."""
         if repo.kind != "hive":
             return False
         if self._everything_consent is not None:
             return self._everything_consent(repo)
-        return person_allows_all(self.home, repo.org_repo) and team_mode(repo.path) == "all"
+        return person_allows_all(self.home, repo.org_repo)
 
     # ── offline ──
 
@@ -750,16 +749,3 @@ def person_presence(home: Path) -> bool:
     match = re.search(r"^app_presence:\s*['\"]?on['\"]?\s*(?:#.*)?$", user_yaml(home), re.M)
     return bool(match)
 
-
-def team_mode(hive: Path) -> str:
-    """The team's switch in the hive's app/app.json: `off`, `on` (live sync) or `all` (everything live)."""
-    try:
-        data = json.loads((hive / "app" / "app.json").read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
-        return "off"
-    value = str(data.get("live", "")).lower() if isinstance(data, dict) else ""
-    return value if value in ("on", "all") else "off"
-
-
-def team_allows(hive: Path) -> bool:
-    return team_mode(hive) in ("on", "all")

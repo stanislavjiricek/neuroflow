@@ -136,6 +136,31 @@ test('team: a saved view opens, and the invite is a text to copy', async ({ app 
   await expect(app.locator('#ap-main h1')).toHaveText('Board')
 })
 
+test('team: a hive tab switches the pulse, the week, health, the feed and the saved views', async ({ app, request }) => {
+  await request.post('/__mock/hive', { data: { key: 'hive:second-lab', name: 'Second Lab', repo: 'second-lab/hive' } })
+  await open(app, '/team')
+  const tabs = app.getByRole('navigation', { name: 'Hives' })
+  const pulse = app.locator('.ap-pulsepanel__big')
+  await expect(tabs.getByRole('link', { name: 'Example Lab' })).toHaveAttribute('aria-current', 'page')
+  await expect(pulse).not.toHaveText('0')
+  await expect(app.getByRole('link', { name: 'Lab board' })).toBeVisible()
+  await expect(app.locator('.ap-feed__item').first()).toBeVisible()
+
+  await tabs.getByRole('link', { name: 'Second Lab' }).click()
+  await expect(tabs.getByRole('link', { name: 'Second Lab' })).toHaveAttribute('aria-current', 'page')
+  await expect(pulse).toHaveText('0')
+  await expect(app.getByText('Nothing marked done this week.')).toBeVisible()
+  await expect(app.getByText('No project in Second Lab has a health update yet.')).toBeVisible()
+  await expect(app.getByText('Nothing in the last two weeks.')).toBeVisible()
+  await expect(app.getByRole('link', { name: 'My overdue' })).toBeVisible()
+  await expect(app.getByRole('link', { name: 'Lab board' })).toHaveCount(0)
+  await expect(app.locator('.ap-views__row').first()).toContainText('yours')
+
+  await tabs.getByRole('link', { name: 'Example Lab' }).click()
+  await expect(pulse).not.toHaveText('0')
+  await expect(app.getByRole('link', { name: 'Lab board' })).toBeVisible()
+})
+
 // ── notifications ─────────────────────────────────────────────────────────────────────────────
 
 test('granted: Enable in the header turns them on, a mention pops up in the background, the test button sends one', async ({ app }) => {

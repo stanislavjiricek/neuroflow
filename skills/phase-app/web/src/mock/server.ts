@@ -37,7 +37,7 @@ export interface MockOptions {
 
 const MAX_BODY = 1024 * 1024
 /** user.yaml keys the server accepts (app_data.USER_KEYS); the app shows them and never writes them. */
-export const USER_KEYS = ['default_mode', 'task_finish', 'wiki_auto', 'app_presence', 'app_live', 'app_live_all']
+export const USER_KEYS = ['default_mode', 'task_finish', 'wiki_auto', 'app_presence', 'app_live', 'app_live_all', 'app_hives']
 const EDITABLE = ['title', 'owner', 'due', 'tags', 'phase', 'meeting_item', 'meeting_note', 'blocked_by']
 
 function err(status: number, error: string, finding?: string): MockResponse {
@@ -158,8 +158,16 @@ export class MockApi {
     switch (route) {
       case 'GET /api/health':
         return ok({ ok: true, pid: 4242, port: 47820, version: this.fx.context.version, clients: this.listenerCount })
-      case 'GET /api/context':
-        return ok({ ...this.fx.context, screen, context: screen ? `${CONTEXT_ID}-s` : CONTEXT_ID })
+      case 'GET /api/context': {
+        // app_hives: all shows every joined hive inside the project too; never on a shared screen
+        // (saveSettings keeps fx.context.hives to what this window shows, so every mock route agrees)
+        const all = !screen && this.fx.settings.user['app_hives'] === 'all'
+        const hives = screen ? this.fx.context.hives.filter(h => h.linked !== false) : this.fx.context.hives
+        const scope = this.fx.context.hive_scope
+          ? { ...this.fx.context.hive_scope, mode: all ? 'all' as const : 'project' as const, hidden: screen || all ? 0 : this.fx.otherHives.length, joined: screen ? 0 : this.fx.context.hive_scope.joined }
+          : null
+        return ok({ ...this.fx.context, hives, hive_scope: scope, screen, context: screen ? `${CONTEXT_ID}-s` : CONTEXT_ID })
+      }
       case 'GET /api/home':
         return ok(this.fx.home)
       case 'GET /api/project':
@@ -453,6 +461,10 @@ export class MockApi {
     if (user) {
       for (const key of Object.keys(user)) if (!USER_KEYS.includes(key)) return err(400, `unknown user.yaml key ${key}`)
       Object.assign(this.fx.settings.user, user)
+      if ('app_hives' in user) {
+        const own = this.fx.context.hives.filter(h => !this.fx.otherHives.some(o => o.key === h.key))
+        this.fx.context.hives = user['app_hives'] === 'all' ? [...own, ...this.fx.otherHives] : own
+      }
       written.push(...Object.keys(user))
     }
     if (settings) this.fx.settings.settings = { ...this.fx.settings.settings, ...settings }

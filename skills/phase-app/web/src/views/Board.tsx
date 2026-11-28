@@ -21,6 +21,7 @@ import {
   archivesIn, dueForArchive, filterCards, groupKey, groups, moveFocus, neighbourColumn, shownColumns,
   type BoardFilter, type GroupBy,
 } from './board-model'
+import { HiveScope } from './HiveScope'
 import { Due, Loading, PageHead } from './parts'
 
 function CardView({ card, level, ctx, board, today, focused, onFocus }: {
@@ -209,6 +210,7 @@ export function Board({ peek = false }: { peek?: boolean }) {
             {levelName(l, ctx?.hives)} <Kbd keys={String(i + 1)} />
           </Link>
         ))}
+        <HiveScope compact />
       </nav>
       <div class="ap-toolbar" role="group" aria-label="Filters">
         <label class="ap-field">

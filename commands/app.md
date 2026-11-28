@@ -36,7 +36,9 @@ step names. `--remote` comes to you. The mod also brings the app's requests into
 ## Step 0 — no project needed
 
 `/app` works in a project, outside one and before `/neuroflow`: outside a project it shows your flowie and every hive
-you joined. It writes only `~/.neuroflow/app/` on its own; everything else changes only when you change it in the app.
+you joined. In a project it shows the project's own hives (the one holding its card, and each hive its `hive_repo`
+names); *Show all my hives* on Home or the board switches to every hive you joined, in the same window (`app_hives:
+all` in `user.yaml`), and says why a project shows none. It writes only `~/.neuroflow/app/` on its own; everything else changes only when you change it in the app.
 Skip the lifecycle's other steps — `/app` reads no phase and writes no session line unless one of its modes changed
 something you asked for.
 

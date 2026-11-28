@@ -4,7 +4,7 @@
 
 import type { AgentBlock, AgentItem, AgentLimit, AgentState, CentreItem, GiveBody, GiveResult, Outcome, TriageAction } from '../../api/ai'
 import type { GlyphName } from '../../design/Glyph'
-import { givesSlug, objectText, type AskObject } from './ask-object'
+import { givesSlug, objectText, type AskObject, boardObject, cleanObject } from './ask-object'
 
 export const AGENT = 'agent'
 
@@ -129,6 +129,7 @@ export function describeContext(ctx: Record<string, string>): string {
 
 /** Where a given task went, as the panel and the toast say it. */
 export function giveWords(result: GiveResult, projectName: string): string {
+  if (result.route === 'board') return `changing it on ${result.level === 'flowie' ? 'your flowie' : 'its hive board'}`
   if (result.route === 'session') return `to your Claude Code session in ${projectName}`
   if (result.route === 'machine') return `sent to ${result.machine ?? result.item?.machine ?? 'another machine'}`
   return 'queued in the background'
@@ -140,6 +141,8 @@ export function giveBody(instruction: string, object: AskObject | undefined, con
   if (object && givesSlug(object)) return { ...(object.project ? { project: object.project } : {}), slug: object.id, to: 'auto' }
   const title = instruction.replace(/\s+/g, ' ').trim()
   if (!title) return null
+  // a flowie or hive task: the words are the request, the task is changed on its own board
+  if (object && boardObject(object)) return { title, object: cleanObject(object), to: 'auto' }
   if (!object) return { title, notes: `Given from the ${describeContext(context) || 'app'} view of the neuroflow app.`, to: 'auto' }
   return { ...(object.project ? { project: object.project } : {}), title, notes: objectText(object), object, to: 'auto' }
 }
@@ -202,9 +205,10 @@ export function spendText(spent: number, budget: number | null): string {
 }
 
 /** Where a task goes: "to your session in Oddball EEG", "in the background", "on lab-server". */
-export function routeText(route: 'session' | 'background' | 'machine', projectName?: string | null, machine?: string): string {
+export function routeText(route: 'session' | 'background' | 'machine' | 'board', projectName?: string | null, machine?: string): string {
   if (route === 'session') return `to your session${projectName ? ` in ${projectName}` : ''}`
   if (route === 'machine') return `on ${machine ?? 'another machine'}`
+  if (route === 'board') return 'on its own board'
   return 'in the background'
 }
 

@@ -98,6 +98,12 @@ export function objectText(o: AskObject): string {
   return `About the ${KIND_WORD[o.kind]} “${o.title}” (${o.kind} ${o.id}${where ? `, ${where}` : ''}), asked from the neuroflow app.`
 }
 
+/** A task on the flowie or a hive board: Claude changes it there (a board run, POST /api/ai/give), never as a new
+ *  project task. The server checks the same (app_area_ai.py → board_object). */
+export function boardObject(o: AskObject | undefined): boolean {
+  return !!o && o.kind === 'task' && /^(flowie|hive:[A-Za-z0-9][A-Za-z0-9._-]{0,99})$/.test(o.level ?? '') && /^[a-z0-9][a-z0-9-]{0,80}$/.test(o.id)
+}
+
 /** A task object of the project board goes to Claude as itself (its slug); anything else becomes a new task. */
 export function givesSlug(o: AskObject): boolean {
   return o.kind === 'task' && (!o.level || o.level === 'project')

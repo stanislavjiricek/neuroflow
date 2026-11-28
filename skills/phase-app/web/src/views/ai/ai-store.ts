@@ -210,13 +210,15 @@ async function agentAction(action: 'accept' | 'changes' | 'reject' | 'cancel' | 
     // an item of another project on this machine names its project (a card id); the window's own needs none. An item
     // of another machine goes there over ssh (app.py machine act), named by its project on that machine.
     const result = item.machine
-      ? await postJson<{ state: string; merged_into?: string }>(`/api/machines/${encodeURIComponent(item.machine)}/act`, { project: item.project, slug: item.slug, action, ...extra })
-      : await postJson<{ state: string; merged_into?: string }>(`/api/ai/agent/${action}`, { slug: item.slug, ...(item.project ? { project: item.project } : {}), ...extra })
+      ? await postJson<{ state: string; merged_into?: string | null }>(`/api/machines/${encodeURIComponent(item.machine)}/act`, { project: item.project, slug: item.slug, action, ...extra })
+      : await postJson<{ state: string; merged_into?: string | null }>(`/api/ai/agent/${action}`, { slug: item.slug, ...(item.project ? { project: item.project } : {}), ...extra })
     agentChanged()
     invalidate('/api/ai/agent/')
     const on = item.machine ? ` on ${item.machine}` : ''
     const said: Record<string, string> = {
-      accept: `Accepted “${item.title}”: merged into ${result.merged_into ?? 'your branch'}${on}`,
+      accept: result.merged_into === null
+        ? `Accepted “${item.title}”: it changed no file, so nothing was merged${on}`
+        : `Accepted “${item.title}”: merged into ${result.merged_into ?? 'your branch'}${on}`,
       changes: `Asked for changes to “${item.title}”: Claude runs again`,
       reject: `Rejected “${item.title}”: the branch is gone and the task is yours again`,
       cancel: `Took “${item.title}” back from Claude`,
@@ -231,12 +233,39 @@ async function agentAction(action: 'accept' | 'changes' | 'reject' | 'cancel' | 
 }
 
 export const accept = (item: AgentItem) => agentAction('accept', item)
+
+/** "Mark done" or "Archive" on a flowie or hive task in the ask panel: the board's own move, no Claude run. */
+export async function moveObject(level: string, slug: string, to: 'done' | 'archive', title: string): Promise<boolean> {
+  try {
+    await postJson('/api/tasks/move', { level, slug, to })
+    query<Board>(boardUrl(level)).invalidate()
+    api.sync().invalidate()
+    api.home().invalidate()
+    toast(`Moved “${title}” to ${to}`)
+    return true
+  } catch (error) {
+    toast(`Could not move “${title}”: ${describeError(error)}`, { kind: 'error' })
+    return false
+  }
+}
 export const askChanges = (item: AgentItem, comments: string) => agentAction('changes', item, { comments })
 /** "Give a task" about an object: POST /api/ai/give routes it to the live session or the background queue; the toast
  *  says where. */
 export async function giveObject(body: GiveBody): Promise<GiveResult | null> {
   try {
     const result = await postJson<GiveResult>('/api/ai/give', body)
+    if (result.route === 'board' && result.job) {
+      // a board run: the change lands on the task's own board; the thread keeps what Claude did
+      const level = result.level ?? ''
+      threadsChanged(result.thread)
+      watchJob(result.job, result.stream, () => {
+        threadsChanged(result.thread)
+        query<Board>(boardUrl(level)).invalidate()
+        api.home().invalidate()
+      })
+      toast(`Claude is on it: ${giveWords(result, '')}`)
+      return result
+    }
     agentChanged()
     toast(`Given to Claude: ${giveWords(result, projectName(result.project))}`)
     return result

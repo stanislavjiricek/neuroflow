@@ -8,10 +8,20 @@ export interface WireContext {
   project: { name: string; card: string | null; phase: string | null; glia: boolean } | null
   flowie: boolean
   /** key is the level key itself: `hive:{folder}` */
-  hives: { key: string; name: string; repo: string | null }[]
+  hives: { key: string; name: string; repo: string | null; linked?: boolean }[]
+  /** inside a project: `project` shows its own hives (its card's, its hive_repo's), `all` every joined hive;
+   * `hidden` counts the joined hives not shown (0 on a shared screen). null outside a project. */
+  hive_scope?: WireHiveScope | null
   handle: string | null
   screen: boolean
   start: 'glia' | 'project' | 'home'
+}
+
+export interface WireHiveScope {
+  mode: 'project' | 'all'
+  linked: number
+  hidden: number
+  joined: number
 }
 
 export interface WireDeadline {
@@ -130,7 +140,7 @@ export interface WireRepo {
   /** the newest commits (at most 5) on the remote not pulled yet, and here not pushed yet, newest first */
   incoming: WireCommit[]
   outgoing: WireCommit[]
-  /** a hive under the everything-live consent (the person's app_live_all and the team's live: all) */
+  /** a hive under the everything-live consent (the person's app_live_all: their choice alone) */
   everything?: boolean
   /** the app is offline: nothing is checked, pulled or sent until it goes online */
   paused?: boolean

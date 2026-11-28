@@ -30,6 +30,14 @@ Without Claude Code, the same from a terminal:
 python <neuroflow plugin folder>/skills/phase-app/scripts/app.py open
 ```
 
+## Your hives inside a project
+
+Opened in a project, the app shows that project's hives: the one holding its card and each hive its `hive_repo` names
+(`hive_repo: [org/lab, org/methods]` names several). **Show all my hives** on Home or above the board shows every
+hive you joined, in the same window, and stays so until you press **Only this project's hives** (it is `app_hives` in
+your `~/.neuroflow/user.yaml`). A project that names no hive says so and how to link one. A shared screen
+(`--screen`) always shows only the project's hives.
+
 ## Other machines
 
 Run projects on a laptop and on a lab server? List the server in `machines:` and Home shows it beside your own
@@ -81,11 +89,11 @@ and pulls them in.
 - **Your flowie** is your own private repository: what you change there syncs on its own, as it always has.
 - **A hive** is the team's: a change you make there waits until you confirm the push in the app, which lists exactly
   the files that will leave.
-- **Live sync** is the one exception, and you switch it on: for a hive whose team turned it on too, your own task
-  moves and edits, chat, live-meeting events and (if you want) your presence go out on their own, a couple of seconds
-  after you make them. Nothing else does.
-- **Everything live** goes further, when you and the team both want it: add the hive to `app_live_all` in your
-  `~/.neuroflow/user.yaml` and the team sets `"live": "all"` in the hive's `app/app.json`. Then every change you make
+- **Live sync** is the one exception, and you switch it on, per hive, for yourself: your own task moves and edits,
+  chat, live-meeting events and (if you want) your presence go out on their own, a couple of seconds after you make
+  them. Nothing else does. It is your choice alone: no team setting is needed.
+- **Everything live** goes further: add the hive to `app_live_all` in your `~/.neuroflow/user.yaml` (or tick it in
+  the app's Settings). Then every change you make
   there in the app — new tasks, tasks out of a meeting's tension, the wiki, meeting notes and the close — leaves on its
   own within seconds, with no dialog.
 - **The project** stays in your working tree: committing and pushing it is yours, with [`/git`](git.md).
@@ -185,7 +193,7 @@ switches to a month calendar with the agenda ring of the meeting you pick.
   tasks' note; *Add, then another* keeps the form open for the next one, and the line lists every task made from it.
 - **Live, for team meetings:** join, then type lines as in `/meeting --live`: `a:` an action item, `d:` a decision,
   `t:` a tension, `next`. Everyone writes their own file in the hive's `app/live/`; the app shows them merged. With
-  live sync on (your `app_live` and the team's `app/app.json`) the lines leave on their own; otherwise they wait for a
+  live sync on (your `app_live`) the lines leave on their own; otherwise they wait for a
   push you confirm.
 - **Close** (`Shift+C`) shows the dry run of `meeting_close.py` first: the tasks it would write, the reported tasks to
   mark done, the decisions to log. After you close, one push dialog lists everything the meeting wrote to the hive.
