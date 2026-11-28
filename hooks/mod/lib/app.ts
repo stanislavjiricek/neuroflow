@@ -6,6 +6,9 @@
 //    status: "pending"}` for each command the person sends from the app. The file is append-only and a request's state
 //    is its last line: the mod appends `{id, at, status: "taken" | "dismissed", by: "mod"}` when the person takes or
 //    dismisses it on the band, and never edits a line in place.
+//  - ~/.neuroflow/app/sessions/{session}.json is the session's heartbeat `{session, cwd, at, version}`: written on every
+//    look at the bridge, removed by app.py session-end when the session ends. The app reads it as a live session
+//    while it is under SESSION_FRESH_MS old (GET /api/ai/sessions, POST /api/ai/give).
 import type { NfAppRequest } from '../../../types'
 import type { NfIo } from './io'
 import { folderKey, join, toSlash } from './paths'
@@ -149,6 +152,29 @@ export const offeredRequest = (pending: readonly NfAppRequest[], handled: readon
 
 /** The band's item for a request: `app asks: {command}` (the band's mark ◌ goes before it), `(+N)` when more wait. */
 export const requestText = (request: NfAppRequest, more: number): string => `app asks: ${request.command}${more > 0 ? ` (+${more})` : ''}`
+
+// ── the heartbeat: which projects have a live session ───────────────────────────────────────────
+
+/** The app reads a heartbeat as a live session while it is younger than this (app_area_ai.py SESSION_FRESH). */
+export const SESSION_FRESH_MS = 30_000
+/** How long app.py session-end may take at session end. */
+export const SESSION_END_TIMEOUT_MS = 3_000
+
+/** A session id the heartbeat's file may be named after (app_server.py SESSION_ID_RE). */
+export const isSessionId = (id: string): boolean => /^[A-Za-z0-9_-]{1,100}$/.test(id)
+
+/** ~/.neuroflow/app/sessions/{session}.json under the home folder. */
+export const heartbeatPath = (home: string, session: string): string => join(toSlash(home), `.neuroflow/app/sessions/${session}.json`)
+
+/**
+ * The heartbeat's text: `{session, cwd, at, version}`, `at` an ISO time. The app reads the project from `cwd` (the
+ * session's working folder, walking up as every command does) and answers only with the project's card id.
+ */
+export const heartbeatText = (session: string, cwd: string, nowMs: number, version: string | null): string =>
+  `${JSON.stringify({ session, cwd: toSlash(cwd), at: new Date(nowMs).toISOString(), version })}\n`
+
+/** app.py's arguments that remove this session's heartbeat when the session ends. */
+export const sessionEndArgs = (home: string, session: string): string[] => ['session-end', '--session', session, '--home', home, '--json']
 
 /** The status line the mod appends when the person takes or dismisses a request: the request's new last line. */
 export const statusLine = (id: string, status: 'taken' | 'dismissed', nowMs: number): string =>

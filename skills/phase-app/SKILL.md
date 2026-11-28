@@ -20,7 +20,7 @@ All in `scripts/` of this skill, Python 3.10+, standard library only:
 
 | File | What it holds |
 |---|---|
-| `app.py` | The command line: `open`, `serve`, `stop`, `status`, `mark` (`--json`, exit `0` / `1` / `2` — `commands/app.md` says what each means) |
+| `app.py` | The command line: `open`, `serve`, `stop`, `status`, `mark`, `session-end` (`--json`, exit `0` / `1` / `2` — `commands/app.md` says what each means) |
 | `app_server.py` | HTTP on `127.0.0.1`, sign-in, the API, server-sent events, the Claude jobs, the bridge |
 | `app_data.py` | Every read, through neuroflow's scripts — `tasks.py`, `projects.py`, `news.py`, `recall.py`, `glia.py`, `meeting_close.py`, `nf_check.py` — never a second parser; change signatures and the warm cache |
 | `app_sync.py` | The sync engine (below) |
@@ -39,7 +39,8 @@ placeholder page and the API still answers.
 - The server stops on its own **2 hours after the last window closed**. `app.py stop` stops it at once.
 - Its machine-local files are in `~/.neuroflow/app/` (local tier, neuroflow-core → **Sharing tiers**): `token`,
   `state.json` (process and port), `contexts.json` (the folders windows were opened from), `cache/` (the warm cache,
-  rebuildable), `requests.jsonl` (the bridge), `server.log`.
+  rebuildable), `requests.jsonl` (the bridge), `sessions/` (the live sessions' heartbeats), `ai/` (the agent's queue,
+  run ledger, logs and worktrees), `inbox.jsonl` (the agent's questions), `server.log`.
 
 ## Security
 
@@ -90,6 +91,9 @@ JSON; errors are `{error, finding?}` with a 4xx or 5xx status. Levels are `proje
 | `GET /api/events` | server-sent events: `ready` (with the window's `client` id), then `board`, `meeting`, `wiki`, `chat`, `project`, `glia`, `settings`, `sync`, `presence`, `job` — each naming its `level` and what changed |
 | `POST /api/claude/ask` `{context, prompt, thread?}` | a background `claude -p` job, read-only tools; `GET /api/jobs/{id}/stream` streams it; the thread is kept in `flowie/app/threads/`. A `context.object` is checked and named in the prompt (**The AI area** → Claude on any object) |
 | `POST /api/bridge` `{command}` | appends the command to `~/.neuroflow/app/requests.jsonl` for the mod to offer in the live session |
+| `GET /api/ai/sessions` | the live Claude Code sessions on this machine (the mod's heartbeats under 30 s old), one per project: `[{project, root_key, at}]` — the card id, the queue's key of its folder, the time; never a folder |
+| `POST /api/ai/give` `{project?, slug \| title+notes, object?, to?, tools?, limits?, data?}` | gives a task to Claude: `to: auto` (the default) routes it to the project's live session when its heartbeat is fresh, else to the background queue; `session`, `background` choose. A `title` makes a new project task first, through `tasks.py`; `object` (`{kind, id, level?, project?, title}`) goes into its notes. Answers `{route, slug, project, item}` |
+| `GET /api/ai/centre` | the command centre: every queue item on this machine, open or closed today, each `{key, project, project_name, machine?, slug, title, state, outcome?, started?, finished?, usd, turns, limits, log_tail, …}`; and `{spent_today, budget_today, held, parallel, sessions}` |
 | `POST /api/visibility` `{client, visible}` | the window is shown or hidden (the sync engine checks less often) |
 | `POST /api/sync/retry` `{level}` | after the person settled a conflict card, pull again |
 | `POST /api/sync/all` `{confirm: true, files: {level: [files]}}` | the header's Sync button: every repository the window shows, at once. `files` names, per level, exactly what is pending there in `GET /api/sync` (the project never sends, so it is never named); any mismatch is a 409 `pending-mismatch` and nothing leaves anywhere. Then each repository sends what waits (its pending files, the flowie's commits, live commits) and pulls. Answers `{results: [{level, pushed, files, state, error?}], sent, errors}`. 403 on a shared screen, 409 `offline` while offline |
@@ -147,7 +151,7 @@ The mock API (`web/src/mock/`) answers them the same way.
 
 | Route or field | What |
 |---|---|
-| `GET /api/inbox` | `{items}` from the flowie's `app/inbox.jsonl`: one item per `id`, its last line wins, `status: done \| dismissed \| archived` closes it, newest first; `kind` is `assignment`, `mention`, `job` or `conflict` (anything else reads as a mention). Never on a shared screen. The views add the items they derive (assignments from the boards, conflicts from `/api/sync`, finished jobs from the events) and keep done and snoozed in `flowie/app/settings.json` |
+| `GET /api/inbox` | `{items}` from the flowie's `app/inbox.jsonl` and the machine-local `~/.neuroflow/app/inbox.jsonl` (the agent's questions): one item per `id`, its last line wins, `status: done \| dismissed \| archived` closes it, newest first; `kind` is `assignment`, `mention`, `job`, `conflict` or `question` (anything else reads as a mention). Never on a shared screen. The views add the items they derive (assignments from the boards, conflicts from `/api/sync`, finished jobs from the events) and keep done and snoozed in `flowie/app/settings.json` |
 | `GET /api/task?level=&slug=` | `{level, card, notes, history}`: the board card, the notes below the task's frontmatter, and the last 20 commits that touched the task file in any column (`{sha, at, author, subject}`; empty without git). The slug is checked; the file is the board's, never a path parameter |
 | `visited` on each `GET /api/home` project | the phases worked on, in pipeline order: a `.neuroflow/{phase}/` folder (as `/phase` reads it), the card's `visited_phases` (names or `{phase, entered}`), and the phase of a session line |
 | task fields on board cards | `tags` and `blocked_by` (always lists), and when the task file has them `phase`, `meeting_item` (`update` \| `tension`), `meeting_note`, `created`, `updated`; a pointer card shows its hive task's fields and `team_state` |
@@ -329,6 +333,33 @@ script the live session runs (`agent-start`, `agent-done`, `reply`; `--help` lis
   participant data. The app commits the worktree as `neuroflow agent`. Accept merges the branch into the person's
   checked-out branch: the merge commit is built from trees and checked out with a two-way read-tree, so the board's
   staged moves and every other local change stay as they were, and a conflict changes nothing.
+- **Outcomes** (commands/tasks.md → **The agent as an assignee**, Outcomes): the prompt asks for `## Outcome`
+  (`review`, `meeting`, `followup`, `blocked`, `question`) and its sections; `parse_report` reads
+  `{kind, summary, questions, followups, meeting?, reason?}` (anything malformed reads as `review`), and
+  `apply_outcome` writes it through `tasks.py` — `meeting_item` and `meeting_note`; draft follow-up tasks in `inbox`;
+  a blocked task kept `active` with its reason (queue state `blocked`: `changes` runs it again with the person's words,
+  `retry` as it is, `reject` and `cancel` as before); a question as a line `kind: question` of the machine-local
+  `~/.neuroflow/app/inbox.jsonl`, which `GET /api/inbox` merges with the flowie's. `agent-done` takes the same
+  outcome as flags. Nothing of it is committed on the person's branch or pushed.
+- **Projects across the machine:** the queue already holds every project's tasks; a call names another project with
+  `project`, a card id that `~/.neuroflow/local-projects.json` registers — resolved only to that folder (404
+  `unknown-project` otherwise) — on `assign`, the actions, `diff` and `log` (`?project=`). `GET /api/ai/agent?all=1`
+  lists every project's items, each with `key`, `project` and `project_name`; `?project=` one project, with
+  `live_session`. No answer carries a folder path.
+- **Live sessions:** the mod writes `~/.neuroflow/app/sessions/{session}.json` `{session, cwd, at, version}` on every
+  look at the bridge and `app.py session-end` removes it when the session ends (commands/app.md → The bridge). The
+  server reads the folder of `cwd` up to its project; a heartbeat older than 30 s does not count.
+- **Give:** `POST /api/ai/give` is the one way the app's *Give to Claude* sends a task (the board's `Shift+A`, the card
+  menu, the task drawer): it says where the task went, and the dialog and the menu say it before sending. A task the
+  agent has open answers 409 `queued`, as `assign` does.
+- **The daily budget:** `POST /api/ai/agent/settings {parallel?, agent_budget_usd_day?}` keeps both in the
+  machine-local queue file (`null` or `0`: no budget). While the runs of the local day (runs.jsonl) cost the budget or
+  more, the pump starts nothing in the background (`held: budget` in the answers) and a run gets `--max-budget-usd`
+  at most what is left of the day. Session tasks are the person's own and are not held.
+- **The command centre:** the Claude view (`/ai`) reads `GET /api/ai/centre`: *Needs you* (review, a question,
+  blocked), *Running* (the last steps, turns and cost against the run's limits), *Queue* and *Done today*, each item
+  with its project's badge (and its machine's, for an item of another machine), the live sessions, the day's spending and the
+  controls for `parallel` and the budget. A row of another project acts with its `project`.
 - **Never:** a run on the person's branch, a push, a commit by the model, a write to the flowie or a hive, an agent
   run that starts on its own from a task that arrived by pull. Every AI route answers 403 on a shared screen, and every
   GET only reads.

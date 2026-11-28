@@ -190,10 +190,19 @@ shows on the projector within seconds of their push. The same script does this f
 - **Fix this:** a finding on the project page or a sync conflict goes to your live session in one click.
 - **Triage and health drafts:** Claude suggests what to do with each inbox item, and drafts a short health update
   for the project. You decide what to apply or share.
-- **Give a task to Claude:** from the board (`Shift+A` on a card), the task drawer, or quick capture with `@agent`.
-  Claude works on its own branch, never on yours, never pushes, and stays within the limits you set and what your
-  project's `ai_processing` allows. When it is done, the task waits in review with a summary, the diff and its open
-  questions: accept (merged into your branch), ask for changes, or reject. See [`/tasks`](tasks.md#claude-as-the-assignee).
+- **Give a task to Claude:** from the board (`Shift+A` on a card, or the card's menu: right click, the context-menu
+  key or `Shift+F10`), the task drawer, or quick capture with `@agent`. Before you send it, the app says where it
+  goes: to your live Claude Code session in that project when one is open (the neuroflow mod tells the app), else in
+  the background. Claude works on its own branch, never on yours, never pushes, and stays within the limits you set
+  and what your project's `ai_processing` allows. When it is done, the task waits in review with a summary, the diff
+  and its open questions: accept (merged into your branch), ask for changes, or reject. A run can also end for the
+  next meeting, with draft follow-up tasks in your inbox column, blocked (it says why, and runs again when you answer),
+  or with a question for you in the app's inbox; none of these leaves your computer on its own. See
+  [`/tasks`](tasks.md#claude-as-the-assignee).
+- **The command centre:** the Claude view shows every task Claude has on this computer, across your projects: what
+  needs you (a review, a question, a blocked run), what runs now (its last steps, turns and cost against its limits),
+  the queue and what was done today, each with its project. Set how many run at a time and a budget per day for the
+  background runs: once the day's budget is spent, nothing new starts until tomorrow or until you raise it.
 - **Claude on anything:** every object the app shows (a card, an inbox item, an agenda item, a wiki page or a dot
   of the wiki graph, a figure, a glia run or rule, a decision, a roster row, a notification, a finding on the project
   page) has a *Claude* button that appears when you rest the pointer on it or move the keyboard focus to it, and `a`

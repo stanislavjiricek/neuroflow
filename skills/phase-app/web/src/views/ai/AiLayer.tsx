@@ -1,7 +1,7 @@
 // What the AI area adds to every view: the Ask bubble (A), the ask panel, the assign dialog, the
-// board's Shift+A, which gives the focused project card to Claude, and Claude on any object: `a` on a
-// focused object (`data-ask`) or its "Claude" button opens the panel about that object. Hidden on a
-// shared screen.
+// board's Shift+A, which gives the focused project card to Claude, the card menu (right click, the context-menu
+// key or Shift+F10 on a project card), which says where the task goes, and Claude on any object: `a` on a
+// focused object (`data-ask`) or its "Claude" button opens the panel about that object. Hidden on a shared screen.
 
 import { useEffect } from 'preact/hooks'
 import './ai.css'
@@ -16,7 +16,8 @@ import { AskHere } from './AskHere'
 import { AskPanel } from './AskPanel'
 import { readAsk, type AskObject } from './ask-object'
 import { AssignDialog } from './AssignDialog'
-import { askOpen, assignOpen } from './ai-store'
+import { GiveMenu } from './GiveMenu'
+import { askOpen, assignOpen, giveMenuOpen } from './ai-store'
 
 /** Opens the ask panel about what is on the screen now, or about one object on it. */
 export function openAsk(draft?: string, object?: AskObject): void {
@@ -33,10 +34,23 @@ export function focusedObject(): AskObject | undefined {
   return readAsk(document.activeElement)?.obj
 }
 
-function focusedProjectCard(): string | null {
+function projectCard(el: Element | null): HTMLElement | null {
   if (route.value.name !== 'board' || (route.value.query.get('level') ?? 'project') !== 'project') return null
-  const slug = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>('[data-card]')?.dataset['card']
-  return slug && !slug.startsWith('new-') ? slug : null
+  const card = el?.closest<HTMLElement>('[data-card]') ?? null
+  const slug = card?.dataset['card']
+  return slug && !slug.startsWith('new-') ? card : null
+}
+
+function focusedProjectCard(): string | null {
+  return projectCard(document.activeElement)?.dataset['card'] ?? null
+}
+
+/** The card menu: right click, the context-menu key or Shift F10 on a project card. */
+function openCardMenu(e: Event, el: Element | null): void {
+  const card = projectCard(el)
+  if (!card || dialogOpen.value || api.context().data.value?.screen) return
+  e.preventDefault()
+  giveMenuOpen.value = { slug: card.dataset['card']!, title: card.querySelector('.ap-card__title')?.textContent ?? card.dataset['card']! }
 }
 
 export function AiLayer() {
@@ -52,6 +66,18 @@ export function AiLayer() {
         run: () => { assignOpen.value = { slug: focusedProjectCard()! } },
       },
     ])
+  }, [])
+  useEffect(() => {
+    const onMenu = (e: MouseEvent) => openCardMenu(e, e.target as Element | null)
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) openCardMenu(e, document.activeElement)
+    }
+    document.addEventListener('contextmenu', onMenu)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('contextmenu', onMenu)
+      document.removeEventListener('keydown', onKey)
+    }
   }, [])
   useEffect(() => {
     document.documentElement.classList.toggle('ap-has-askbubble', !hidden)
@@ -70,6 +96,7 @@ export function AiLayer() {
       <AskHere onAsk={object => openAsk(undefined, object)} />
       <AskPanel />
       <AssignDialog />
+      <GiveMenu />
     </>
   )
 }

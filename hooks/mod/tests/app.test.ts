@@ -4,7 +4,7 @@
 import type { On } from 'claude-code'
 import { describe, expect, mock, test } from 'claude-code/testing'
 
-import { BRIDGE_POLL_MS, REQUEST_MAX_AGE_MS, appAnswer, appArgs, appMode, foldRequests, markRequest, offeredRequest, pendingRequests, requestText, statusLine } from '../lib/app'
+import { BRIDGE_POLL_MS, REQUEST_MAX_AGE_MS, SESSION_FRESH_MS, appAnswer, appArgs, appMode, foldRequests, heartbeatPath, heartbeatText, isSessionId, markRequest, offeredRequest, pendingRequests, requestText, sessionEndArgs, statusLine } from '../lib/app'
 import type { ScriptRun } from '../lib/scripts'
 import { buttons, keyProblems, lines } from './drawn'
 import { fakeFs } from './fakefs'
@@ -15,6 +15,8 @@ import { must, typed } from './strict'
 const HOME = '/home/me'
 const ROOT = '/work/proj'
 const REQUESTS = `${HOME}/.neuroflow/app/requests.jsonl`
+const SESSION = 'b3c1f0e2-1d2c-4a5b-9e8f-7a6b5c4d3e2f'
+const HEARTBEAT = `${HOME}/.neuroflow/app/sessions/${SESSION}.json`
 const NOW = new Date(2026, 10, 27, 10, 0).getTime()
 const iso = (ms: number): string => new Date(ms).toISOString()
 const MIN = 60_000
@@ -121,6 +123,8 @@ const setUp = (on: On, requests: string | null, answer: { exitCode: number; stdo
   mock.store(on, store)
   const seen: Seen = { fs, clock: mock.clock(on, { now: NOW }), toasts: [], filled: [], prose: [], scripts: [] }
   on('session.start', ($, e) => ({ cwd: e.cwd }))
+  on('session.id', () => ({ value: SESSION }))
+  on('session.end', ($, e) => ({ sessionId: e.sessionId }))
   on('ui.status', () => ({ value: undefined }))
   on('ui.focus', () => ({}))
   on('ui.toast', ($, e) => {
@@ -139,6 +143,11 @@ const setUp = (on: On, requests: string | null, answer: { exitCode: number; stdo
     const argv = [...(e as unknown as { argv: string[] }).argv]
     seen.scripts.push(argv)
     const isApp = argv.some(part => /phase-app[\\/]scripts[\\/]app\.py$/.test(part))
+    if (isApp && argv.includes('session-end')) {
+      // app.py session-end: the heartbeat goes, as the real script removes it.
+      delete fs.files[HEARTBEAT]
+      return { value: { exitCode: 0, stdout: '{"removed": true}', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
     if (isApp && argv.includes('mark')) {
       // app.py mark: the status line appended under the server's lock, as the real script does.
       const id = must(argv[argv.indexOf('--id') + 1])
@@ -255,5 +264,42 @@ describe('the bridge on the band', () => {
     await seen.clock.advance(BRIDGE_POLL_MS)
     expect(JSON.stringify((await band($)).tree)).not.toContain('app asks')
     expect(seen.fs.writes).toEqual([])
+  })
+})
+
+describe('the heartbeat: which projects have a live session', () => {
+  test('its file, text and app.py call: the session id, folder, time and version; an id with a path in it is never used', () => {
+    expect(heartbeatPath('C:\\Users\\me', 's-1')).toBe('C:/Users/me/.neuroflow/app/sessions/s-1.json')
+    expect(JSON.parse(heartbeatText('s-1', 'C:\\work\\proj', NOW, '0.2.32'))).toEqual({ session: 's-1', cwd: 'C:/work/proj', at: iso(NOW), version: '0.2.32' })
+    expect(heartbeatText('s-1', ROOT, NOW, null).endsWith('}\n')).toBe(true)
+    expect([SESSION, 's_1', '', '../x', 'a/b', 'x'.repeat(101)].map(isSessionId)).toEqual([true, true, false, false, false, false])
+    expect(sessionEndArgs(HOME, 's-1')).toEqual(['session-end', '--session', 's-1', '--home', HOME, '--json'])
+    expect(SESSION_FRESH_MS).toBe(30_000)
+  })
+
+  test('written as the session starts and on every tick, also while a turn runs, and removed at session end', { options: { runtime: 'observe', band: 'quiet' } }, async ($, on) => {
+    const seen = setUp(on, null)
+    await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+    const first = JSON.parse(must(seen.fs.files[HEARTBEAT], 'the heartbeat')) as { session: string; cwd: string; at: string; version: unknown }
+    expect({ session: first.session, cwd: first.cwd, at: first.at }).toEqual({ session: SESSION, cwd: ROOT, at: iso(NOW) })
+    await seen.clock.advance(BRIDGE_POLL_MS)
+    expect(JSON.parse(must(seen.fs.files[HEARTBEAT])).at).toBe(iso(NOW + BRIDGE_POLL_MS))
+    await $.turn.start({ text: 'hello', turnId: 't1' } as never)
+    await seen.clock.advance(BRIDGE_POLL_MS)
+    expect(JSON.parse(must(seen.fs.files[HEARTBEAT])).at).toBe(iso(NOW + 2 * BRIDGE_POLL_MS))
+    expect(seen.fs.writes.every(path => path === HEARTBEAT)).toBe(true)
+    await $.session.end({ reason: 'prompt_input_exit', sessionId: SESSION, resume: { id: SESSION } } as never)
+    expect(seen.fs.files[HEARTBEAT]).toBeUndefined()
+    const end = must(seen.scripts.find(argv => argv.includes('session-end')), 'the app.py session-end call')
+    expect(end.slice(end.indexOf('session-end'))).toEqual(sessionEndArgs(HOME, SESSION))
+  })
+
+  test('none with the band off, so no session is offered tasks it cannot show', { options: { runtime: 'observe', band: 'off' } }, async ($, on) => {
+    const seen = setUp(on, null)
+    await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+    await seen.clock.advance(BRIDGE_POLL_MS)
+    await $.session.end({ reason: 'other', sessionId: SESSION, resume: { id: SESSION } } as never)
+    expect(seen.fs.files[HEARTBEAT]).toBeUndefined()
+    expect(seen.scripts.some(argv => argv.includes('session-end'))).toBe(false)
   })
 })

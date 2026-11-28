@@ -10,12 +10,20 @@ As an area (app_areas.py) it adds these routes:
     POST /api/ai/triage {items}               suggestions for the inbox, from a background claude -p run
     GET  /api/ai/triage                       the latest suggestions
     POST /api/ai/health-draft {}              a drafted project health update (a background run, kept as a thread)
-    GET  /api/ai/agent                        the agent's queue for this project
-    POST /api/ai/agent/assign {slug | title, mode?, tools?, limits?, data?, notes?}
-    POST /api/ai/agent/{accept|changes|reject|cancel|retry} {slug, comments?}
-    POST /api/ai/agent/settings {parallel}
-    GET  /api/ai/agent/diff?slug=             the run's diff against where it started
-    GET  /api/ai/agent/log?slug=              the last run's stream lines
+    GET  /api/ai/agent[?project=|?all=1]      the agent's queue for this project, one registered project, or all
+    POST /api/ai/agent/assign {project?, slug | title, mode?, tools?, limits?, data?, notes?}
+    POST /api/ai/agent/{accept|changes|reject|cancel|retry} {project?, slug, comments?}
+    POST /api/ai/agent/settings {parallel?, agent_budget_usd_day?}
+    GET  /api/ai/agent/diff?slug=[&project=]  the run's diff against where it started
+    GET  /api/ai/agent/log?slug=[&project=]   the last run's stream lines
+    GET  /api/ai/sessions                     the live Claude Code sessions (the mod's heartbeats), per project
+    POST /api/ai/give {project?, slug | title+notes, object?, to?}   route a task: the live session or the background
+    GET  /api/ai/centre                       the command centre: every queue item on this machine, the day's spend
+
+`project` is always a card id that ~/.neuroflow/local-projects.json registers on this machine, never a folder; no
+answer carries a folder path. A run ends in an outcome (review, meeting, followup, blocked, question: parse_report,
+apply_outcome), written through tasks.py and never pushed; a question becomes a line of the machine-local inbox
+(~/.neuroflow/app/inbox.jsonl).
 
 A background answer streams on the server's own /api/jobs/{id}/stream (its Job objects, in app.jobs). Every question
 for the live session goes through the bridge (requests.jsonl, app_server.append_request) as a slash command the
@@ -32,7 +40,9 @@ appended to its notes; accept merges the branch into the person's current branch
 As a script, for the live session (the prose of /tasks --agent and /app --ask):
 
     python app_area_ai.py agent-start --root DIR --slug SLUG [--json]
-    python app_area_ai.py agent-done --root DIR --slug SLUG --summary TEXT [--question TEXT ...] [--json]
+    python app_area_ai.py agent-done --root DIR --slug SLUG --summary TEXT [--question TEXT ...]
+        [--outcome review|meeting|followup|blocked|question] [--followup "TITLE — NOTE" ...]
+        [--meeting-item update|tension|question --meeting-note TEXT] [--reason TEXT] [--json]
     python app_area_ai.py reply --thread ID (--text TEXT | --text-file FILE) [--json]
 
 Exit codes: 0 done; 1 a finding (no such task, not the agent's, not a git repository, ai_processing refuses the data,
@@ -72,7 +82,17 @@ MAX_PARALLEL = 3
 TICK_SECONDS = 20.0
 AGENT_NAME = "neuroflow agent"
 AGENT_EMAIL = "neuroflow-agent@example.org"  # a reserved documentation domain: never a real mailbox
-OPEN_STATES = ("queued", "running", "waiting", "sent", "review")
+OPEN_STATES = ("queued", "running", "waiting", "sent", "review", "blocked")
+OUTCOMES = ("review", "meeting", "followup", "blocked", "question")
+MEETING_ITEMS = ("update", "tension", "question")
+MAX_FOLLOWUPS = 10
+ROUTES_TO = ("auto", "session", "background")
+OBJECT_KINDS = ("task", "stop", "page", "figure", "run", "decision", "person", "item", "finding")
+PROJECT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$")
+SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
+SESSION_FRESH = 30.0  # seconds: a live session's heartbeat is fresh while it is younger than this
+MAX_BUDGET = 10000.0
+LOG_TAIL = 6
 TRIAGE_ACTIONS = ("now", "snooze", "done", "board", "agent")
 READ_ONLY = ["Read", "Glob", "Grep"]
 NO_TOOLS_DENIED = ["Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch"]
@@ -191,7 +211,10 @@ def load_queue(home: Path) -> dict:
     data = app_data.read_json(ai_dir(home) / "queue.json", {}) or {}
     items = data.get("items") if isinstance(data.get("items"), list) else []
     parallel = data.get("parallel") if isinstance(data.get("parallel"), int) else 1
-    return {"parallel": max(1, min(MAX_PARALLEL, parallel)), "items": [i for i in items if isinstance(i, dict)]}
+    budget = data.get("agent_budget_usd_day")
+    budget = float(budget) if isinstance(budget, (int, float)) and not isinstance(budget, bool) and budget > 0 else None
+    return {"parallel": max(1, min(MAX_PARALLEL, parallel)), "agent_budget_usd_day": budget,
+            "items": [i for i in items if isinstance(i, dict)]}
 
 
 def save_queue(home: Path, queue: dict) -> None:
@@ -220,8 +243,61 @@ def update_item(home: Path, key: str, **fields) -> dict | None:
 
 def public_item(item: dict) -> dict:
     keep = ("slug", "title", "state", "mode", "run", "job", "branch", "created", "updated", "summary", "questions",
-            "files", "error", "until", "reason", "request", "status", "from_column")
+            "files", "error", "until", "reason", "request", "status", "from_column", "outcome", "followups", "meeting",
+            "started", "finished")
     return {k: item.get(k) for k in keep if k in item}
+
+
+# ── projects across this machine: a card id → a folder local-projects.json registers ──────────
+
+def registered(home: Path) -> dict[str, Path]:
+    """This machine's project folders by card id (~/.neuroflow/local-projects.json, through projects.py)."""
+    pj = script("projects")
+    out: dict[str, Path] = {}
+    for entry in pj.local_projects(home):
+        pid, path = pj.entry_id(entry), str(entry.get("path") or "")
+        if pid and path and pid not in out:
+            out[pid] = Path(path).expanduser()
+    return out
+
+
+def project_of(home: Path, root: Path, known: dict[str, Path] | None = None) -> str | None:
+    """The card id local-projects.json registers `root` under, or None."""
+    for pid, path in (known if known is not None else registered(home)).items():
+        if app_data.same_folder(path, root):
+            return pid
+    return None
+
+
+def target_root(app, ctx, value) -> Path:
+    """The project a call names: `project` (a card id) resolves only to a folder registered on this machine; without
+    one, the window's project. The answer never carries the folder."""
+    if value is None or value == "":
+        return project_root(ctx)
+    if not isinstance(value, str) or not PROJECT_RE.match(value):
+        raise DataError(400, "project must be a project's card id")
+    path = registered(app.home).get(value)
+    if path is None or not (path / ".neuroflow" / "project_config.md").is_file():
+        raise DataError(404, f"no project {value} on this machine (local-projects.json)", "unknown-project")
+    if ctx.root is not None and app_data.same_folder(ctx.root, path):
+        return ctx.root
+    return path.resolve()
+
+
+def query_project(query) -> str | None:
+    value = (query.get("project") or [None])[0]
+    return value or None
+
+
+def item_view(home: Path, item: dict, known: dict[str, Path], names: dict[str, str]) -> dict:
+    """A queue item as an answer shows it: its project's card id and name, never its folder."""
+    view = public_item(item)
+    root = Path(str(item.get("root") or ""))
+    if str(item.get("root") or "") not in names:
+        names[str(item.get("root") or "")] = project_name(root) if item.get("root") and root.is_dir() else ""
+    view.update(key=item.get("key"), project=project_of(home, root, known) if item.get("root") else None,
+                project_name=names[str(item.get("root") or "")] or None)
+    return view
 
 
 # ── the task, through tasks.py ──────────────────────────────────────────────────────────────────
@@ -393,11 +469,23 @@ def agent_prompt(root: Path, wt: Path, slug: str, text: str, block: dict, run: i
         "file layout, as the neuroflow-core skill describes them.",
         "- Be honest about what you could not do.",
         "",
-        "End your answer with exactly these two sections:",
+        "End your answer with exactly these sections, in this order:",
+        "## Outcome",
+        "(one word: review — the work is ready for the person to review; meeting — it needs the team's next meeting; "
+        "followup — done, and it found new tasks; blocked — you could not go on; question — you need the person's "
+        "answer before it can be finished)",
         "## Summary",
         "(what you did, in a few lines)",
         "## Open questions",
         "- (one line per question the person must answer; `- none` when there is none)",
+        "## Follow-up tasks",
+        "- (one line per new task: its title, then ` — ` and a short note if it needs one; `- none` when there is none)",
+        "## For the meeting",
+        "(with the outcome meeting only: one line `update: …`, `tension: …` or `question: …`; else `none`)",
+        "## Blocked because",
+        "(with the outcome blocked only: one line, why you could not go on; else `none`)",
+        "You never create tasks, meeting items or messages yourself: the app writes them from these sections, and "
+        "nothing it writes leaves this machine.",
     ]
     notes = notes_of(text).strip()
     if notes:
@@ -408,18 +496,77 @@ def agent_prompt(root: Path, wt: Path, slug: str, text: str, block: dict, run: i
     return "\n".join(lines)
 
 
-def parse_report(text: str) -> tuple[str, list[str]]:
-    """(summary, open questions) from the run's final text."""
+SECTION_RE = re.compile(r"(?im)^#{1,6}[ \t]*(outcome|summary|open questions|follow[- ]?up tasks|for the meeting|"
+                        r"blocked because)[ \t]*:?[ \t]*$")
+NONE_WORDS = ("none", "no questions", "nothing", "n/a", "-")
+
+
+def _section_name(raw: str) -> str:
+    name = raw.lower()
+    return "follow-up tasks" if name.startswith("follow") else name
+
+
+def _bullets(text: str, limit: int) -> list[str]:
+    out = []
+    for line in text.splitlines():
+        m = re.match(r"^\s*[-*]\s+(.*\S)\s*$", line)
+        if m and m.group(1).strip("().`*").lower() not in NONE_WORDS:
+            out.append(m.group(1)[:limit])
+    return out
+
+
+def _first_line(text: str) -> str:
+    for line in text.splitlines():
+        line = line.strip().lstrip("-* ").strip()
+        if not line or (line.startswith("(") and line.endswith(")")):
+            continue
+        return "" if line.strip("().`*").lower() in NONE_WORDS else line
+    return ""
+
+
+def _followup(line: str) -> dict:
+    """`Title — a note` (or `Title -- a note`) as {title, notes?}."""
+    parts = re.split(r"\s+(?:—|--)\s+", line, maxsplit=1)
+    out = {"title": " ".join(parts[0].split()).strip("`*")[:200]}
+    if len(parts) == 2 and parts[1].strip():
+        out["notes"] = parts[1].strip()[:2000]
+    return out
+
+
+def parse_report(text: str) -> dict:
+    """The run's outcome from its final text (commands/tasks.md → The agent as an assignee, Outcomes):
+    `{kind, summary, questions, followups, meeting?, reason?}`. A missing or unknown `## Outcome` word, a `meeting`
+    without its line, a `followup` without a task and a `question` without a question all read as `review`."""
     text = (text or "").replace("\r\n", "\n")
-    parts = re.split(r"(?im)^#{1,6}\s*open questions\s*$", text, maxsplit=1)
-    summary = re.sub(r"\n{3,}", "\n\n", re.sub(r"(?im)^#{1,6}\s*summary\s*$", "", parts[0])).strip()
-    questions = []
-    if len(parts) == 2:
-        for line in parts[1].splitlines():
-            m = re.match(r"^\s*[-*]\s+(.*\S)\s*$", line)
-            if m and m.group(1).strip("().").lower() not in ("none", "no questions", "nothing"):
-                questions.append(m.group(1)[:500])
-    return summary[:6000], questions[:20]
+    marks = list(SECTION_RE.finditer(text))
+    sections: dict[str, str] = {}
+    for i, m in enumerate(marks):
+        end = marks[i + 1].start() if i + 1 < len(marks) else len(text)
+        sections.setdefault(_section_name(m.group(1)), text[m.end():end].strip())
+    head = (text[:marks[0].start()] if marks else text).strip()
+    summary = "\n\n".join(p for p in (head, sections.get("summary", "")) if p)
+    summary = re.sub(r"\n{3,}", "\n\n", summary).strip()[:6000]
+    questions = _bullets(sections.get("open questions", ""), 500)[:20]
+    followups = [f for f in (_followup(line) for line in _bullets(sections.get("follow-up tasks", ""), 2200)) if f["title"]]
+    word = re.sub(r"[^a-z]", "", (_first_line(sections.get("outcome", "")).split() or [""])[0].lower())
+    kind = {"followup": "followup", "followups": "followup", "followuptasks": "followup"}.get(word, word)
+    out: dict = {"kind": kind if kind in OUTCOMES else "review", "summary": summary, "questions": questions,
+                 "followups": followups[:MAX_FOLLOWUPS]}
+    if out["kind"] == "meeting":
+        line = _first_line(sections.get("for the meeting", ""))
+        m = re.match(r"^(update|tension|question)\s*[:—-]\s*(.+)$", line, re.I)
+        item, note = (m.group(1).lower(), m.group(2).strip()) if m else ("update", line)
+        if note:
+            out["meeting"] = {"item": item, "note": " ".join(note.split())[:300]}
+        else:
+            out["kind"] = "review"
+    if out["kind"] == "followup" and not followups:
+        out["kind"] = "review"
+    if out["kind"] == "question" and not questions:
+        out["kind"] = "review"
+    if out["kind"] == "blocked":
+        out["reason"] = " ".join(_first_line(sections.get("blocked because", "")).split())[:500] or "no reason given"
+    return out
 
 
 def result_of(lines: list[dict]) -> dict:
@@ -449,6 +596,161 @@ def limits_of(block: dict, key: str) -> list:
 def ledgers(home: Path, root: Path) -> tuple[list[dict], list[dict]]:
     machine = read_jsonl(ai_dir(home) / "runs.jsonl")
     return [e for e in machine if e.get("project") == root_id(root)], machine
+
+
+# ── the outcome of a run, written through tasks.py ──────────────────────────────────────────────
+
+def local_inbox(home: Path) -> Path:
+    """The machine-local inbox lines (~/.neuroflow/app/inbox.jsonl): what the agent asks never leaves this machine."""
+    return home / ".neuroflow" / "app" / "inbox.jsonl"
+
+
+def add_question(home: Path, root: Path, slug: str, title: str, run: int, questions: list[str]) -> str:
+    """One inbox line `kind: question` for a run that needs the person's answer (GET /api/inbox shows it)."""
+    qid = f"question:{root_id(root)}:{slug}:{run}"
+    append_jsonl(local_inbox(home), {
+        "id": qid, "at": utc_iso(), "kind": "question", "title": f"Claude asks about “{title}”"[:300],
+        "detail": " · ".join(questions)[:1000], "level": "project", "ref": slug, "from": "agent",
+        "project": project_of(home, root)})
+    return qid
+
+
+def apply_outcome(home: Path, root: Path, slug: str, title: str, run: int, outcome: dict) -> dict:
+    """Writes a run's outcome (commands/tasks.md → Outcomes), every task write through tasks.py and nothing committed
+    or pushed: review → `review`; meeting → `meeting_item` and `meeting_note`, then `review`; followup → draft tasks
+    in `inbox`, then `review`; blocked → the reason in the notes, the task stays `active`; question → an inbox line,
+    then `review`. Call it holding the project's lock. Returns the queue item's new fields."""
+    tk = script("tasks")
+    kind = outcome.get("kind") if outcome.get("kind") in OUTCOMES else "review"
+    summary, questions = outcome.get("summary") or "", list(outcome.get("questions") or [])
+    section = [f"## Agent run {run} — {today_iso()}", "", f"Outcome: {kind}", "", summary or "(no summary)"]
+    if questions:
+        section += ["", "Open questions:", *[f"- {q}" for q in questions]]
+    created: list[dict] = []
+    if kind == "followup":
+        for follow in (outcome.get("followups") or [])[:MAX_FOLLOWUPS]:
+            note = ((follow.get("notes") or "").strip() + "\n\n" if follow.get("notes") else "") + \
+                f"From the agent's run on {slug} (run {run}): a draft, yours to keep or drop."
+            change = task_call(tk.add, "project", tasks_root(root), {"title": follow["title"]}, today_iso(), "inbox",
+                               note, commit=False)
+            created.append({"slug": change.slug, "title": follow["title"]})
+        section += ["", "Follow-up tasks (drafts in inbox):", *[f"- {c['title']} ({c['slug']})" for c in created]]
+    elif outcome.get("followups"):
+        section += ["", "Suggested follow-up tasks:", *[f"- {f['title']}" for f in outcome["followups"]]]
+    meeting = outcome.get("meeting") if kind == "meeting" else None
+    if meeting:
+        section += ["", f"For the meeting ({meeting['item']}): {meeting['note']}"]
+    reason = (outcome.get("reason") or "no reason given") if kind == "blocked" else None
+    if reason:
+        section += ["", f"Blocked because: {reason}"]
+    move_task(root, slug, "active" if kind == "blocked" else "review")
+    if meeting:  # a question for the meeting is a tension there (tasks.py: meeting_item is update or tension)
+        task_call(tk.edit, "project", tasks_root(root), slug,
+                  {"meeting_item": "update" if meeting["item"] == "update" else "tension", "meeting_note": meeting["note"]},
+                  today_iso(), None, commit=False)
+    append_notes(root, slug, "\n".join(section))
+    inbox = add_question(home, root, slug, title, run, questions) if kind == "question" else None
+    return {"state": "blocked" if kind == "blocked" else "review", "outcome": kind, "followups": created,
+            "meeting": meeting, "reason": reason, "inbox": inbox, "finished": utc_iso()}
+
+
+# ── the machine's daily budget ──────────────────────────────────────────────────────────────────
+
+def local_day(ts: float) -> str:
+    return datetime.fromtimestamp(ts).astimezone().date().isoformat()
+
+
+def spent_today(home: Path, now: float) -> float:
+    """USD the agent's runs on this machine cost today (local day), from runs.jsonl."""
+    day = local_day(now)
+    total = 0.0
+    for row in read_jsonl(ai_dir(home) / "runs.jsonl"):
+        ts = row.get("ts")
+        if isinstance(ts, (int, float)) and local_day(float(ts)) == day:
+            try:
+                total += float(row.get("usd") or 0.0)
+            except (TypeError, ValueError):
+                continue
+    return round(total, 4)
+
+
+def budget_left(home: Path, queue: dict, now: float) -> float | None:
+    """What is left of `agent_budget_usd_day` today; None without a budget."""
+    budget = queue.get("agent_budget_usd_day")
+    return None if not budget else round(budget - spent_today(home, now), 4)
+
+
+# ── live sessions: the mod's heartbeat files ────────────────────────────────────────────────────
+
+def sessions_dir(home: Path) -> Path:
+    return home / ".neuroflow" / "app" / "sessions"
+
+
+def stamp_of(value) -> float | None:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value) / 1000.0 if value > 1e11 else float(value)
+    if isinstance(value, str) and value:
+        try:
+            return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            return None
+    return None
+
+
+def live_sessions(home: Path, now: float, known: dict[str, Path] | None = None) -> list[dict]:
+    """The fresh heartbeats (`at` under SESSION_FRESH old), one per project, newest first:
+    `[{project, root_key, at}]` — the card id, the queue's key of the folder, the time; never a folder."""
+    folder = sessions_dir(home)
+    if not folder.is_dir():
+        return []
+    known = registered(home) if known is None else known
+    found: dict[str, dict] = {}
+    for path in folder.glob("*.json"):
+        if not SESSION_ID_RE.match(path.stem):
+            continue
+        data = app_data.read_json(path, {}) or {}
+        at = stamp_of(data.get("at")) if isinstance(data, dict) else None
+        cwd = data.get("cwd") if isinstance(data, dict) else None
+        if at is None or not isinstance(cwd, str) or not cwd or abs(now - at) >= SESSION_FRESH:
+            continue
+        root = app_data.find_project(Path(cwd), home)
+        if root is None or not (root / ".neuroflow" / "project_config.md").is_file():
+            continue
+        key = root_id(root)
+        if key not in found or found[key]["ts"] < at:
+            found[key] = {"project": project_of(home, root, known), "root_key": key, "at": utc_iso(at), "ts": at}
+    rows = sorted(found.values(), key=lambda r: r["ts"], reverse=True)
+    return [{k: r[k] for k in ("project", "root_key", "at")} for r in rows]
+
+
+def session_fresh(home: Path, root: Path, now: float) -> bool:
+    return any(s["root_key"] == root_id(root) for s in live_sessions(home, now, {}))
+
+
+# ── a run's last steps, for the command centre ──────────────────────────────────────────────────
+
+def step_of(row: dict) -> str:
+    """One short line for a stream-json row: the tools a step used, its text, or an error ('' for none)."""
+    if row.get("type") == "error":
+        return f"error: {row.get('error') or ''}"[:200]
+    if row.get("type") != "assistant":
+        return ""
+    content = (row.get("message") or {}).get("content") if isinstance(row.get("message"), dict) else None
+    parts = []
+    for part in content if isinstance(content, list) else []:
+        if not isinstance(part, dict):
+            continue
+        if part.get("type") == "tool_use":
+            given = part.get("input") if isinstance(part.get("input"), dict) else {}
+            arg = given.get("file_path") or given.get("pattern") or given.get("command") or ""
+            parts.append(f"{part.get('name') or 'tool'}{' ' + str(arg)[:80] if arg else ''}")
+        elif part.get("type") == "text" and str(part.get("text") or "").strip():
+            parts.append(" ".join(str(part["text"]).split())[:160])
+    return " · ".join(parts)[:200]
+
+
+def log_tail(rows: list[dict], n: int = LOG_TAIL) -> list[str]:
+    return [s for s in (step_of(r) for r in rows[-200:]) if s][-n:]
 
 
 # ── the agent, in the app: a queue served by one runner per App ─────────────────────────────────
@@ -496,20 +798,23 @@ class Agents:
         self.timer.start()
 
     def pump(self) -> None:
-        """Start what may run now: queued background tasks in assignment order, up to `parallel` at a time."""
+        """Start what may run now: queued background tasks in assignment order, up to `parallel` at a time, and none
+        while the machine's daily budget (`agent_budget_usd_day`) is spent."""
         starts = []
         with self.lock, _queue_lock:
             queue = load_queue(self.home)
             now = self.app.clock()
             busy = len(self.running)
+            left = budget_left(self.home, queue, now)
             for item in sorted(queue["items"], key=lambda i: str(i.get("created") or "")):
                 if item.get("state") == "waiting" and isinstance(item.get("until"), (int, float)) and item["until"] <= now:
                     item.update(state="queued", until=None, reason=None)
-                if busy >= queue["parallel"]:
+                if busy >= queue["parallel"] or (left is not None and left <= 0):
                     continue
                 if item.get("state") == "queued" and item.get("mode") == "background" and item["key"] not in self.running:
                     jid = "j-" + secrets.token_hex(6)
-                    item.update(state="running", job=jid, error=None, reason=None, updated=utc_iso())
+                    item.update(state="running", job=jid, error=None, reason=None, updated=utc_iso(), started=utc_iso(),
+                                finished=None)
                     self.running[item["key"]] = jid
                     starts.append(dict(item))
                     busy += 1
@@ -592,7 +897,12 @@ class Agents:
         run = int(item.get("run") or 1)
         prompt = agent_prompt(root, wt, slug, text, block, run, item.get("comments"), item.get("summary"))
         claude = self.app.claude or shutil.which("claude") or "claude"
-        argv = glia.claude_argv(claude, prompt, block["tools"], verdict.caps.get("turns"), verdict.caps.get("usd"), False)
+        usd = verdict.caps.get("usd")
+        left = budget_left(self.home, load_queue(self.home), self.app.clock())
+        if left is not None:  # the run may spend at most what is left of the machine's day
+            usd = max(0.01, min(usd, left) if usd else left)
+        update_item(self.home, key, limits=block["limits"])
+        argv = glia.claude_argv(claude, prompt, block["tools"], verdict.caps.get("turns"), usd, False)
         at = argv.index("--output-format")
         argv[at + 1:at + 2] = ["stream-json", "--verbose"]
         denied = raw_denials(root, block["data"])
@@ -637,19 +947,19 @@ class Agents:
             self.refresh(root)
             return
         sha = commit_worktree(wt, f"agent: {item.get('title') or slug} ({slug}, run {run})")
-        summary, questions = parse_report(result["text"])
-        if status != "done":
+        outcome = parse_report(result["text"])
+        if status != "done":  # an unfinished run is only ever reviewed (or blocked, when it said so)
             why = result["error"] or ("stopped at its limit" if status == "limit" else f"exit code {code}")
-            summary = (summary + "\n\n" if summary else "") + f"The run did not finish: {why}."
+            outcome["summary"] = (outcome["summary"] + "\n\n" if outcome["summary"] else "") + f"The run did not finish: {why}."
+            if outcome["kind"] != "blocked":
+                outcome.update(kind="review", followups=[])
+                outcome.pop("meeting", None)
         files = diff_files(root, base, branch)
-        section = [f"## Agent run {run} — {today_iso()}", "", summary or "(no summary)"]
-        if questions:
-            section += ["", "Open questions:", *[f"- {q}" for q in questions]]
         with self.locked(root):
-            move_task(root, slug, "review")
-            append_notes(root, slug, "\n".join(section))
-        update_item(self.home, key, state="review", summary=summary, questions=questions, files=files, status=status,
-                    commit=sha, error=None if status == "done" else summary.rsplit("\n", 1)[-1])
+            fields = apply_outcome(self.home, root, slug, item.get("title") or slug, run, outcome)
+        summary = outcome["summary"]
+        update_item(self.home, key, summary=summary, questions=outcome["questions"], files=files, status=status,
+                    commit=sha, error=None if status == "done" else summary.rsplit("\n", 1)[-1], **fields)
         self.refresh(root)
 
 
@@ -666,10 +976,12 @@ def project_root(ctx) -> Path:
     return ctx.root
 
 
-def bridge(app, ctx, command: str) -> str:
+def bridge(app, ctx, command: str, root: Path | None = None) -> str:
+    """A pending request in requests.jsonl for the live session of `root` (default: the window's project)."""
     rid = "r-" + secrets.token_hex(6)
+    root = root or ctx.root
     server_module().append_request(app.home, {"id": rid, "at": utc_iso(), "command": command, "context": ctx.id,
-                                              "project": str(ctx.root) if ctx.root else None, "status": "pending"})
+                                              "project": str(root) if root else None, "status": "pending"})
     return rid
 
 
@@ -922,28 +1234,55 @@ def post_health_draft(app, ctx, query, body) -> dict:
 
 # ── routes: the agent ───────────────────────────────────────────────────────────────────────────
 
+def live_keys(app) -> set[str]:
+    runner = _agents.get(id(app))
+    return set(runner.running) if runner is not None and runner.app is app else set()
+
+
+def shown_state(item: dict, live: set[str]) -> dict:
+    """A run the last server left behind reads as waiting (read only: a GET writes nothing)."""
+    if item.get("state") == "running" and item.get("mode") == "background" and item.get("key") not in live:
+        return {"state": "waiting", "reason": "the app stopped during the run: retry it"}
+    return {}
+
+
+def budget_view(app, queue: dict) -> dict:
+    left = budget_left(app.home, queue, app.clock())
+    return {"spent_today": spent_today(app.home, app.clock()), "budget_today": queue["agent_budget_usd_day"],
+            "held": "budget" if left is not None and left <= 0 else None}
+
+
 def get_agent(app, ctx, query, body) -> dict:
+    """The queue: this window's project, `?project=` one registered project, `?all=1` every project on this machine."""
     private(ctx)
     queue = load_queue(app.home)
-    if ctx.root is None:
-        return {"project": False, "parallel": queue["parallel"], "items": []}
-    runner = _agents.get(id(app))
-    live = set(runner.running) if runner is not None and runner.app is app else set()
-    rid = root_id(ctx.root)
+    every = (query.get("all") or ["0"])[0] in ("1", "true")
+    root = None if every else (target_root(app, ctx, query_project(query)) if query_project(query) else ctx.root)
+    base = {"parallel": queue["parallel"], "all": every, **budget_view(app, queue)}
+    if root is None and not every:
+        return {"project": False, **base, "items": []}
+    live, known, names = live_keys(app), registered(app.home), {}
+    rid = root_id(root) if root is not None else None
     items = []
     for item in queue["items"]:
-        if not str(item.get("key", "")).startswith(rid + ":"):
+        if rid is not None and not str(item.get("key", "")).startswith(rid + ":"):
             continue
-        view = public_item(item)
-        if item.get("state") == "running" and item.get("mode") == "background" and item["key"] not in live:
-            view.update(state="waiting", reason="the app stopped during the run: retry it")  # read only: GET writes nothing
+        view = item_view(app.home, item, known, names)
+        view.update(shown_state(item, live))
         items.append(view)
-    return {"project": True, "parallel": queue["parallel"], "items": items}
+    out = {"project": root is not None or ctx.root is not None, **base, "items": items}
+    if root is not None:
+        out["live_session"] = session_fresh(app.home, root, app.clock())
+    return out
 
 
 def assign(app, ctx, query, body) -> dict:
     private(ctx)
-    root = project_root(ctx)
+    return assign_to(app, ctx, target_root(app, ctx, body.get("project")), body)
+
+
+def assign_to(app, ctx, root: Path, body: dict) -> dict:
+    """Gives a task to the agent in `root`: through tasks.py, then into the machine's queue (or the bridge)."""
     tk = script("tasks")
     given = {k: body[k] for k in ("mode", "tools", "limits", "data") if k in body}
     block = task_call(tk.agent_block, given)
@@ -987,19 +1326,20 @@ def assign(app, ctx, query, body) -> dict:
             queue["items"].remove(item)
         item = {"key": key, "root": str(root), "slug": slug, "title": title, "mode": block["mode"], "run": 1,
                 "state": "queued", "from_column": from_column, "branch": f"agent/{slug}", "created": utc_iso(),
-                "updated": utc_iso()}
+                "updated": utc_iso(), "limits": block["limits"]}
         if block["mode"] == "session":
-            item.update(state="sent", request=bridge(app, ctx, f"/neuroflow:tasks --agent {slug}"))
+            item.update(state="sent", request=bridge(app, ctx, f"/neuroflow:tasks --agent {slug}", root))
         queue["items"].append(item)
         save_queue(app.home, queue)
     runner.pump()
     app.hub.publish({"type": "job", "job": None, "state": "queued", "agent": slug, "agent_state": item["state"]})
-    return {"slug": slug, "state": item["state"], "mode": block["mode"], "request": item.get("request"),
+    return {"slug": slug, "key": key, "state": item["state"], "mode": block["mode"], "request": item.get("request"),
             "sync": "local", "needs_push": False}
 
 
 def agent_item(app, ctx, body) -> tuple[Path, dict]:
-    root = project_root(ctx)
+    """The queue item a call names: `slug` in the window's project, or in `project` (a registered card id)."""
+    root = target_root(app, ctx, body.get("project"))
     slug = checked_slug(body.get("slug"))
     item = find_item(load_queue(app.home), item_key(root, slug))
     if item is None:
@@ -1073,7 +1413,7 @@ def accept(app, ctx, query, body) -> dict:
 def changes(app, ctx, query, body) -> dict:
     private(ctx)
     root, item = agent_item(app, ctx, body)
-    if item.get("state") != "review":
+    if item.get("state") not in ("review", "blocked"):
         raise DataError(409, f"{item['slug']} is not waiting for review", "state")
     comments = one_line(body.get("comments"), "comments", MAX_COMMENTS)
     runner = agents(app)
@@ -1081,10 +1421,10 @@ def changes(app, ctx, query, body) -> dict:
         append_notes(root, item["slug"], f"## Changes asked — {today_iso()}\n\n{comments}")
     run = int(item.get("run") or 1) + 1
     if item.get("mode") == "session":
-        update_item(app.home, item["key"], state="sent", run=run, comments=comments,
-                    request=bridge(app, ctx, f"/neuroflow:tasks --agent {item['slug']}"))
+        update_item(app.home, item["key"], state="sent", run=run, comments=comments, reason=None,
+                    request=bridge(app, ctx, f"/neuroflow:tasks --agent {item['slug']}", root))
     else:
-        update_item(app.home, item["key"], state="queued", run=run, comments=comments)
+        update_item(app.home, item["key"], state="queued", run=run, comments=comments, reason=None)
     runner.refresh(root)
     runner.pump()
     return {"slug": item["slug"], "state": "queued" if item.get("mode") != "session" else "sent", "run": run}
@@ -1093,7 +1433,7 @@ def changes(app, ctx, query, body) -> dict:
 def reject(app, ctx, query, body) -> dict:
     private(ctx)
     root, item = agent_item(app, ctx, body)
-    if item.get("state") not in ("review", "waiting"):
+    if item.get("state") not in ("review", "waiting", "blocked"):
         raise DataError(409, f"{item['slug']} is not waiting for review", "state")
     runner = agents(app)
     with runner.locked(root):
@@ -1107,7 +1447,7 @@ def reject(app, ctx, query, body) -> dict:
 def cancel(app, ctx, query, body) -> dict:
     private(ctx)
     root, item = agent_item(app, ctx, body)
-    if item.get("state") not in ("queued", "running", "waiting", "sent"):
+    if item.get("state") not in ("queued", "running", "waiting", "sent", "blocked"):
         raise DataError(409, f"{item['slug']} is not waiting or running", "state")
     runner = agents(app)
     update_item(app.home, item["key"], state="cancelled")
@@ -1124,33 +1464,53 @@ def cancel(app, ctx, query, body) -> dict:
 
 
 def retry(app, ctx, query, body) -> dict:
+    """A waiting task waits again; a blocked one runs again (a new run, after the person removed the block)."""
     private(ctx)
     root, item = agent_item(app, ctx, body)
     runner = agents(app)  # a run a stopped server left behind shows as waiting from here on
     item = find_item(load_queue(app.home), item["key"]) or item
-    if item.get("state") not in ("waiting", "queued"):
+    if item.get("state") not in ("waiting", "queued", "blocked"):
         raise DataError(409, f"{item['slug']} is not waiting", "state")
-    update_item(app.home, item["key"], state="queued", until=None, reason=None)
+    if item.get("state") == "blocked":
+        run = int(item.get("run") or 1) + 1
+        if item.get("mode") == "session":
+            update_item(app.home, item["key"], state="sent", run=run, reason=None,
+                        request=bridge(app, ctx, f"/neuroflow:tasks --agent {item['slug']}", root))
+            return {"slug": item["slug"], "state": "sent", "run": run}
+        update_item(app.home, item["key"], state="queued", run=run, until=None, reason=None)
+    else:
+        update_item(app.home, item["key"], state="queued", until=None, reason=None)
     runner.pump()
     return {"slug": item["slug"], "state": "queued"}
 
 
 def settings(app, ctx, query, body) -> dict:
+    """The machine's agent settings: `parallel` (1-3 runs at a time) and `agent_budget_usd_day` (USD a day for every
+    background run on this machine; null or 0: none)."""
     private(ctx)
+    if "parallel" not in body and "agent_budget_usd_day" not in body:
+        raise DataError(400, "send parallel or agent_budget_usd_day")
     parallel = body.get("parallel")
-    if isinstance(parallel, bool) or not isinstance(parallel, int) or not 1 <= parallel <= MAX_PARALLEL:
+    if "parallel" in body and (isinstance(parallel, bool) or not isinstance(parallel, int) or not 1 <= parallel <= MAX_PARALLEL):
         raise DataError(400, f"parallel is 1-{MAX_PARALLEL}")
+    budget = body.get("agent_budget_usd_day")
+    if "agent_budget_usd_day" in body and budget is not None and (
+            isinstance(budget, bool) or not isinstance(budget, (int, float)) or not 0 <= budget <= MAX_BUDGET):
+        raise DataError(400, f"agent_budget_usd_day is 0-{MAX_BUDGET:g} USD, or null for none")
     with _queue_lock:
         queue = load_queue(app.home)
-        queue["parallel"] = parallel
+        if "parallel" in body:
+            queue["parallel"] = parallel
+        if "agent_budget_usd_day" in body:
+            queue["agent_budget_usd_day"] = round(float(budget), 2) if budget else None
         save_queue(app.home, queue)
     agents(app).pump()
-    return {"parallel": parallel}
+    return {"parallel": queue["parallel"], "agent_budget_usd_day": queue["agent_budget_usd_day"]}
 
 
 def get_diff(app, ctx, query, body) -> dict:
     private(ctx)
-    root, item = agent_item(app, ctx, {"slug": (query.get("slug") or [""])[0]})
+    root, item = agent_item(app, ctx, {"slug": (query.get("slug") or [""])[0], "project": query_project(query)})
     base, branch = str(item.get("base") or ""), f"agent/{item['slug']}"
     if not base or git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}").returncode != 0:
         return {"slug": item["slug"], "branch": branch, "files": [], "patch": "", "truncated": False}
@@ -1161,10 +1521,122 @@ def get_diff(app, ctx, query, body) -> dict:
 
 def get_log(app, ctx, query, body) -> dict:
     private(ctx)
-    root, item = agent_item(app, ctx, {"slug": (query.get("slug") or [""])[0]})
+    root, item = agent_item(app, ctx, {"slug": (query.get("slug") or [""])[0], "project": query_project(query)})
     job = app.jobs.get(item.get("job") or "")
     rows = list(job.lines) if job is not None else read_jsonl(ai_dir(app.home) / "logs" / f"{root_id(root)}-{item['slug']}.jsonl")
     return {"slug": item["slug"], "job": item.get("job"), "running": job is not None and not job.done, "lines": rows[-500:]}
+
+
+# ── routes: the command centre ──────────────────────────────────────────────────────────────────
+
+def get_sessions(app, ctx, query, body) -> list:
+    """The live Claude Code sessions on this machine (the mod's heartbeats under 30 s old), one per project:
+    `[{project, root_key, at}]`, never a folder."""
+    private(ctx)
+    return live_sessions(app.home, app.clock())
+
+
+def checked_object(value) -> dict | None:
+    """The object a task or a question is about (`{kind, id, level?, project?, title}`, the app's `data-ask`), checked:
+    a known kind, short one-line strings. None when there is none."""
+    if value is None:
+        return None
+    if not isinstance(value, dict) or set(value) - {"kind", "id", "level", "project", "title"}:
+        raise DataError(400, "object is {kind, id, level?, project?, title}")
+    if value.get("kind") not in OBJECT_KINDS:
+        raise DataError(400, f"object kind is one of {', '.join(OBJECT_KINDS)}")
+    out = {"kind": value["kind"]}
+    for name, limit, need in (("id", 200, True), ("title", 200, True), ("level", 120, False), ("project", 120, False)):
+        given = value.get(name)
+        if given is None and not need:
+            continue
+        if not isinstance(given, str) or not given.strip() or len(given) > limit or any(ord(ch) < 32 for ch in given):
+            raise DataError(400, f"object {name} must be one line of 1-{limit} characters")
+        out[name] = given.strip()
+    return out
+
+
+def object_note(obj: dict) -> str:
+    """The note line a given task gets for the object it is about (F3's object_line words a prompt instead)."""
+    where = " · ".join(p for p in (obj.get("level"), obj.get("project")) if p)
+    return f"About: {obj['kind']} “{obj['title']}” ({obj['id']}{', ' + where if where else ''})"
+
+
+def give(app, ctx, query, body) -> dict:
+    """Routes a task to Claude: `to: auto` (the default) gives it to the project's live Claude Code session when its
+    heartbeat is fresh (through the bridge), else to the background queue; `session` or `background` choose. A
+    `title` (with `notes`) makes a new project task first, through tasks.py; `object` adds what it is about to the
+    notes; `tools`, `limits` and `data` (optional) set the agent block as assign does, else a task keeps the block it
+    has. Answers `{route, slug, project, item}`."""
+    private(ctx)
+    root = target_root(app, ctx, body.get("project"))
+    to = body.get("to") or "auto"
+    if to not in ROUTES_TO:
+        raise DataError(400, f"to is one of {', '.join(ROUTES_TO)}")
+    obj = checked_object(body.get("object"))
+    if body.get("slug") is None and body.get("title") is None:
+        raise DataError(400, "send a task's slug, or a title for a new task")
+    route = to if to != "auto" else ("session" if session_fresh(app.home, root, app.clock()) else "background")
+    tk = script("tasks")
+    given: dict = {"mode": route}
+    notes = body.get("notes") if isinstance(body.get("notes"), str) else ""
+    if body.get("slug") is not None:
+        slug = checked_slug(body.get("slug"))
+        _, text = read_task(root, slug)
+        if tk.frontmatter(text).get("owner") == tk.AGENT:  # keep what the person chose before; only the route changes
+            current = tk.agent_of(text) or {}
+            given.update({k: current[k] for k in ("tools", "limits", "data") if k in current})
+        given["slug"] = slug
+    else:
+        given["title"] = body.get("title")
+    given.update({k: body[k] for k in ("tools", "limits", "data") if k in body})  # what the give dialog chose
+    if obj:
+        notes = (notes.strip() + "\n\n" if notes.strip() else "") + object_note(obj)
+    if notes.strip():
+        given["notes"] = notes[:MAX_PROMPT]
+    result = assign_to(app, ctx, root, given)
+    known = registered(app.home)
+    item = find_item(load_queue(app.home), result["key"])
+    return {"route": route, "slug": result["slug"], "project": project_of(app.home, root, known),
+            "item": item_view(app.home, item, known, {}) if item else None}
+
+
+def centre_item(app, item: dict, live: set[str], known: dict[str, Path], names: dict[str, str],
+                runs: list[dict]) -> dict:
+    view = item_view(app.home, item, known, names)
+    view.update(shown_state(item, live))
+    job = app.jobs.get(item.get("job") or "") if view.get("state") == "running" else None
+    if job is not None:
+        rows = list(job.lines)
+        view.update(turns=sum(1 for r in rows if r.get("type") == "assistant"),
+                    usd=round(sum(float(r.get("total_cost_usd") or 0.0) for r in rows if r.get("type") == "result"), 4),
+                    log_tail=log_tail(rows))
+    else:
+        last = next((r for r in reversed(runs) if r.get("rule") == item.get("key")
+                     and str(r.get("at") or "") >= str(item.get("created") or "")), None)
+        view.update(turns=int((last or {}).get("turns") or 0), usd=float((last or {}).get("usd") or 0.0), log_tail=[])
+    view["limits"] = item.get("limits") if isinstance(item.get("limits"), list) else []
+    return view
+
+
+def get_centre(app, ctx, query, body) -> dict:
+    """The command centre: every queue item on this machine, open ones and those closed today, with its project's card
+    id and name, its last run's turns and cost, its limits and a running run's last steps; the day's spending against
+    the budget, how many run at a time, and the live sessions. Never a folder."""
+    private(ctx)
+    queue = load_queue(app.home)
+    live, known, names = live_keys(app), registered(app.home), {}
+    runs = read_jsonl(ai_dir(app.home) / "runs.jsonl")
+    today = local_day(app.clock())
+    items = []
+    for item in queue["items"]:
+        if item.get("state") not in OPEN_STATES:
+            stamp = stamp_of(item.get("updated"))
+            if stamp is None or local_day(stamp) != today:
+                continue
+        items.append(centre_item(app, item, live, known, names, runs))
+    return {"items": items, **budget_view(app, queue), "parallel": queue["parallel"],
+            "sessions": live_sessions(app.home, app.clock(), known)}
 
 
 ROUTES = {
@@ -1185,6 +1657,9 @@ ROUTES = {
     ("POST", "/api/ai/agent/settings"): settings,
     ("GET", "/api/ai/agent/diff"): get_diff,
     ("GET", "/api/ai/agent/log"): get_log,
+    ("GET", "/api/ai/sessions"): get_sessions,
+    ("POST", "/api/ai/give"): give,
+    ("GET", "/api/ai/centre"): get_centre,
 }
 
 
@@ -1228,7 +1703,8 @@ def cmd_agent_start(args, home: Path) -> dict:
             found = {"key": key, "root": str(root), "slug": slug, "created": utc_iso(), "run": 1}
             queue["items"].append(found)
         found.update(title=tk.frontmatter(text).get("title") or slug, mode="session", state="running", run=run,
-                     from_column=from_column, branch=branch, updated=utc_iso())
+                     from_column=from_column, branch=branch, updated=utc_iso(), started=utc_iso(), finished=None,
+                     limits=block["limits"], reason=None)
         if base:
             found["base"] = base
         save_queue(home, queue)
@@ -1248,19 +1724,49 @@ def cmd_agent_done(args, home: Path) -> dict:
     wt = worktree_dir(home, root, slug)
     if not (wt / ".git").exists():
         raise Finding(f"the worktree of {slug} is gone: start it again with agent-start")
-    summary = (args.summary or "").strip()[:6000]
-    questions = [q.strip()[:500] for q in args.question or [] if q.strip()][:20]
+    outcome = cli_outcome(args)
     run = int(item.get("run") or 1)
     sha = commit_worktree(wt, f"agent: {item.get('title') or slug} ({slug}, run {run})")
     files = diff_files(root, str(item.get("base") or ""), f"agent/{slug}")
-    section = [f"## Agent run {run} — {today_iso()}", "", summary or "(no summary)"]
-    if questions:
-        section += ["", "Open questions:", *[f"- {q}" for q in questions]]
-    move_task(root, slug, "review")
-    append_notes(root, slug, "\n".join(section))
-    update_item(home, key, state="review", summary=summary, questions=questions, files=files, status="done", commit=sha)
-    return {"slug": slug, "state": "review", "commit": sha, "files": files,
-            "line": f"agent: {slug} is ready for review — {len(files)} file(s) changed on agent/{slug}"}
+    fields = apply_outcome(home, root, slug, item.get("title") or slug, run, outcome)
+    update_item(home, key, summary=outcome["summary"], questions=outcome["questions"], files=files, status="done",
+                commit=sha, **fields)
+    said = {"review": "is ready for review", "meeting": "is ready for review and goes to the next meeting",
+            "followup": f"is ready for review, with {len(fields['followups'])} draft follow-up task(s) in inbox",
+            "blocked": f"is blocked ({fields['reason']}) and stays active",
+            "question": "is ready for review, with a question in your inbox"}[outcome["kind"]]
+    return {"slug": slug, "state": fields["state"], "outcome": outcome["kind"], "commit": sha, "files": files,
+            "followups": fields["followups"], "line": f"agent: {slug} {said} — {len(files)} file(s) changed on agent/{slug}"}
+
+
+def cli_outcome(args) -> dict:
+    """The outcome `agent-done`'s flags describe, checked like the report a background run writes; a Finding (exit 1,
+    nothing changed) for a kind its flags do not support."""
+    kind = args.outcome or "review"
+    out: dict = {"kind": kind, "summary": (args.summary or "").strip()[:6000],
+                 "questions": [q.strip()[:500] for q in args.question or [] if q.strip()][:20],
+                 "followups": [f for f in (_followup(t.strip()) for t in args.followup or [] if t.strip()) if f["title"]]}
+    if len(out["followups"]) > MAX_FOLLOWUPS:
+        raise Finding(f"at most {MAX_FOLLOWUPS} follow-up tasks")
+    if kind == "followup" and not out["followups"]:
+        raise Finding("--outcome followup needs at least one --followup \"title — note\"")
+    if kind == "question" and not out["questions"]:
+        raise Finding("--outcome question needs at least one --question")
+    if kind == "meeting":
+        note = " ".join((args.meeting_note or "").split())
+        if not note:
+            raise Finding("--outcome meeting needs --meeting-note (and --meeting-item update, tension or question)")
+        out["meeting"] = {"item": args.meeting_item or "update", "note": note[:300]}
+    elif args.meeting_item or args.meeting_note:
+        raise Finding("--meeting-item and --meeting-note go with --outcome meeting")
+    if kind == "blocked":
+        reason = " ".join((args.reason or "").split())
+        if not reason:
+            raise Finding("--outcome blocked needs --reason")
+        out["reason"] = reason[:500]
+    elif args.reason:
+        raise Finding("--reason goes with --outcome blocked")
+    return out
 
 
 def cmd_reply(args, home: Path) -> dict:
@@ -1298,6 +1804,13 @@ def build_parser() -> argparse.ArgumentParser:
         sub.choices[name].add_argument("--slug", required=True, help="the task's slug")
     sub.choices["agent-done"].add_argument("--summary", required=True, help="what was done")
     sub.choices["agent-done"].add_argument("--question", action="append", help="one open question (repeat)")
+    sub.choices["agent-done"].add_argument("--outcome", choices=OUTCOMES, help="how the run ends (default: review)")
+    sub.choices["agent-done"].add_argument("--followup", action="append",
+                                           help='one follow-up task, "title" or "title — note" (repeat; --outcome followup)')
+    sub.choices["agent-done"].add_argument("--meeting-item", choices=MEETING_ITEMS,
+                                           help="how the next meeting takes it (--outcome meeting; default update)")
+    sub.choices["agent-done"].add_argument("--meeting-note", help="one line for the meeting (--outcome meeting)")
+    sub.choices["agent-done"].add_argument("--reason", help="why the run could not go on (--outcome blocked)")
     sub.choices["reply"].add_argument("--thread", required=True, help="the thread id (t-…)")
     sub.choices["reply"].add_argument("--text", help="the answer")
     sub.choices["reply"].add_argument("--text-file", help="a file holding the answer")

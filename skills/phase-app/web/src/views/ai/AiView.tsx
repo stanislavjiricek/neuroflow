@@ -1,41 +1,115 @@
-// The AI view: Claude's work on this project's tasks (the queue, what waits for review), and every
-// thread — questions answered in the background or in Claude Code, "fix this" handoffs and drafted
-// health updates. ?thread= opens one beside the list.
+// The Claude view is the command centre: every task Claude has on this machine, across its projects — what needs
+// the person (a review, a question, a blocked run), what runs now (its last steps, turns and cost against its
+// limits), the queue and what was done today — with a badge for each project and machine, the day's spending
+// against the budget, and the live Claude Code sessions. Below it, every thread: questions answered in the
+// background or in Claude Code, "fix this" handoffs and drafted health updates. ?thread= opens one beside the list.
 
-import { useEffect } from 'preact/hooks'
-import { aiApi, type AgentItem, type ThreadSummary } from '../../api/ai'
+import { useEffect, useState } from 'preact/hooks'
+import { aiApi, type CentreItem, type ThreadSummary } from '../../api/ai'
 import { Glyph } from '../../design/Glyph'
 import { when } from '../../lib/dates'
 import { href, navigate, route } from '../../router'
 import { api } from '../../store/data'
 import { openTask } from '../../store/tasks'
 import { PageHead, Section } from '../parts'
-import { queueOrder } from './ai-model'
-import { AgentState } from './AgentPanel'
+import { STATE, centreGroups, spendText, stateWords, usageText } from './ai-model'
+import { Review } from './AgentPanel'
 import { openAsk } from './AiLayer'
-import { askOpen, draftHealth, setParallel } from './ai-store'
+import { askOpen, cancelAgent, draftHealth, retryAgent, setBudget, setParallel } from './ai-store'
 import { ThreadRows } from './AskPanel'
 
 const KIND_WORD: Record<string, string> = { ask: 'question', fix: 'fix this', health: 'health draft' }
 
-function QueueRow({ item }: { item: AgentItem }) {
+const domId = (key: string) => `ap-cc-${key.replace(/[^A-Za-z0-9-]/g, '-')}`
+
+function CentreBody({ item, mine }: { item: CentreItem; mine: boolean }) {
+  const remote = !!item.machine
+  const openIt = mine && (
+    <button type="button" class="ap-btn is-quiet is-small" onClick={() => {
+      navigate(href('/board', { level: 'project' }))
+      openTask.value = { level: 'project', slug: item.slug }
+    }}>Open the task</button>
+  )
+  if ((item.state === 'review' || item.state === 'blocked') && !remote) return <>{<Review item={item} />}{openIt}</>
+  if (item.state === 'running') {
+    return (
+      <div class="ap-agent__progress" aria-live="polite">
+        {item.log_tail.length
+          ? <ul class="ap-agent__steps">{item.log_tail.map((s, i) => <li key={i} class="ap-mono">{s}</li>)}</ul>
+          : <p class="ap-quiet">Claude is starting on its branch.</p>}
+        {!remote && <div class="ap-agent__acts"><button type="button" class="ap-btn is-quiet is-small" onClick={() => void cancelAgent(item)}>Take it back</button>{openIt}</div>}
+      </div>
+    )
+  }
+  if (['queued', 'sent', 'waiting'].includes(item.state)) {
+    return (
+      <div class="ap-agent__progress">
+        {item.state === 'sent' && <p class="ap-quiet">Waiting in Claude Code: start /neuroflow:tasks --agent {item.slug} there.</p>}
+        {item.state === 'queued' && <p class="ap-quiet">Waiting for its turn in the background.</p>}
+        {!remote && (
+          <div class="ap-agent__acts">
+            {item.state === 'waiting' && <button type="button" class="ap-btn is-small" onClick={() => void retryAgent(item)}>Retry</button>}
+            <button type="button" class="ap-btn is-quiet is-small" onClick={() => void cancelAgent(item)}>Take it back</button>
+            {openIt}
+          </div>
+        )}
+      </div>
+    )
+  }
   return (
-    <li class="ap-queue__row">
-      <button type="button" class="ap-queue__main" onClick={() => {
-        navigate(href('/board', { level: 'project' }))
-        openTask.value = { level: 'project', slug: item.slug }
-      }}>
+    <div class="ap-agent__progress">
+      {item.summary && <p class="ap-quiet">{item.summary.split(/\n{2,}/)[0]}</p>}
+      {openIt}
+    </div>
+  )
+}
+
+function CentreRow({ item, mine }: { item: CentreItem; mine: boolean }) {
+  const [open, setOpen] = useState(false)
+  const id = domId(item.key)
+  const s = STATE[item.state]
+  return (
+    <li class={`ap-cc__row is-${item.state}`} data-agent={item.slug}>
+      <button type="button" class="ap-queue__main" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
         <span class="ap-queue__title">{item.title}</span>
         <span class="ap-queue__meta">
-          <AgentState item={item} />
+          <span class={`ap-agent__state is-${item.state}`}><Glyph name={s.glyph} /> {stateWords(item)}</span>
+          {item.project_name && <span class="ap-cc__badge" title="The project"><Glyph name="card" /> {item.project_name}</span>}
+          {item.machine && <span class="ap-cc__badge" title="The machine it runs on">on {item.machine}</span>}
           <span class="ap-quiet">{item.mode === 'session' ? 'in Claude Code' : 'in the background'}</span>
           {item.run && item.run > 1 ? <span class="ap-quiet">run {item.run}</span> : null}
-          {item.updated && <span class="ap-quiet">{when(item.updated)}</span>}
+          {(item.state === 'running' || item.turns > 0 || item.usd > 0) && <span class="ap-quiet ap-mono">{usageText(item)}</span>}
+          {(item.finished ?? item.updated) && <span class="ap-quiet">{when((item.finished ?? item.updated)!)}</span>}
         </span>
         {item.state === 'waiting' && item.reason && <span class="ap-error">{item.reason}</span>}
-        {item.state === 'review' && (item.questions?.length ?? 0) > 0 && <span class="ap-quiet">{item.questions!.length} open {item.questions!.length === 1 ? 'question' : 'questions'}</span>}
+        {item.state === 'blocked' && item.reason && <span class="ap-error">{item.reason}</span>}
       </button>
+      {open && <div class="ap-cc__body" id={id}><CentreBody item={item} mine={mine} /></div>}
     </li>
+  )
+}
+
+function Group({ label, items, empty, mine }: { label: string; items: CentreItem[]; empty: string; mine: (i: CentreItem) => boolean }) {
+  return (
+    <Section label={label} aside={<span class="ap-num">{items.length}</span>}>
+      {items.length
+        ? <ul class="ap-queue">{items.map(i => <CentreRow key={i.key} item={i} mine={mine(i)} />)}</ul>
+        : <p class="ap-quiet">{empty}</p>}
+    </Section>
+  )
+}
+
+function Budget({ budget }: { budget: number | null }) {
+  const [value, setValue] = useState(budget ? String(budget) : '')
+  useEffect(() => setValue(budget ? String(budget) : ''), [budget])
+  return (
+    <form class="ap-inline" onSubmit={e => { e.preventDefault(); void setBudget(Number(value) || null) }}>
+      <label class="ap-inline">
+        <span class="ap-quiet">Budget a day, USD</span>
+        <input class="ap-cc__budget" type="number" min={0} step="0.5" value={value} placeholder="none" onInput={e => setValue((e.currentTarget as HTMLInputElement).value)} />
+      </label>
+      <button type="submit" class="ap-btn is-quiet is-small">Set</button>
+    </form>
   )
 }
 
@@ -61,11 +135,11 @@ function ThreadLink({ t, current }: { t: ThreadSummary; current: boolean }) {
 export function AiView(_: { peek?: boolean }) {
   const ctx = api.context().data.value
   const threads = aiApi.threads()
-  const agent = aiApi.agent()
+  const centre = aiApi.centre()
   useEffect(() => {
     if (ctx && !ctx.screen) {
       void threads.load()
-      void agent.load()
+      void centre.load()
     }
   }, [ctx?.screen])
   if (ctx?.screen) {
@@ -73,28 +147,41 @@ export function AiView(_: { peek?: boolean }) {
   }
   const selected = route.value.query.get('thread')
   const list = threads.data.value?.threads ?? []
-  const queue = agent.data.value
-  const items = queueOrder(queue?.items ?? [])
+  const data = centre.data.value
+  const groups = centreGroups(data?.items ?? [])
+  const open = groups.needs.length + groups.running.length + groups.queue.length
+  const card = ctx?.project?.card ?? null
+  const mine = (i: CentreItem) => !i.machine && !!ctx?.project && (i.project === null ? false : i.project === card)
+  const live = (data?.sessions ?? []).map(s => data?.items.find(i => i.project !== null && i.project === s.project)?.project_name
+    ?? (s.project !== null && s.project === card ? ctx?.project?.name : null) ?? s.project ?? 'a project not registered here')
   return (
     <div class="ap-view ap-ai">
-      <PageHead title="Claude" sub={queue?.project ? `${items.length} ${items.length === 1 ? 'task' : 'tasks'} with Claude · ${list.length} ${list.length === 1 ? 'thread' : 'threads'}` : `${list.length} ${list.length === 1 ? 'thread' : 'threads'}`}>
+      <PageHead title="Claude" sub={`${open} ${open === 1 ? 'task' : 'tasks'} with Claude · ${spendText(data?.spent_today ?? 0, data?.budget_today ?? null)} · ${list.length} ${list.length === 1 ? 'thread' : 'threads'}`}>
         <button type="button" class="ap-btn" onClick={() => openAsk()}>Ask Claude <kbd class="ap-kbd" aria-hidden="true">A</kbd></button>
-        {queue?.project && <button type="button" class="ap-btn is-quiet" onClick={() => void draftHealth()}>Draft a health update</button>}
+        {ctx?.project && <button type="button" class="ap-btn is-quiet" onClick={() => void draftHealth()}>Draft a health update</button>}
       </PageHead>
-      {queue?.project && (
-        <Section label="Tasks with Claude" aside={
+      <div class="ap-cc__bar">
+        <p class="ap-quiet ap-cc__sessions">
+          <Glyph name={live.length ? 'current' : 'none'} /> {live.length ? `Live in Claude Code: ${[...new Set(live)].join(', ')}` : 'No live Claude Code session: a task you give goes to the background'}
+        </p>
+        <div class="ap-cc__controls">
           <label class="ap-inline">
             <span class="ap-quiet">At a time</span>
-            <select value={String(queue.parallel)} onChange={e => void setParallel(Number((e.currentTarget as HTMLSelectElement).value))}>
+            <select value={String(data?.parallel ?? 1)} onChange={e => void setParallel(Number((e.currentTarget as HTMLSelectElement).value))}>
               {[1, 2, 3].map(n => <option key={n} value={n}>{n}</option>)}
             </select>
           </label>
-        }>
-          {items.length
-            ? <ul class="ap-queue">{items.map(i => <QueueRow key={i.slug} item={i} />)}</ul>
-            : <p class="ap-quiet">No task is with Claude. Give one from the board (Shift A on a card), the task drawer, or quick capture with @agent.</p>}
-        </Section>
-      )}
+          <Budget budget={data?.budget_today ?? null} />
+        </div>
+      </div>
+      {data?.held === 'budget' && <p class="ap-error"><Glyph name="warn" /> Today's budget is spent: nothing new starts in the background until tomorrow, or until you raise it.</p>}
+      {centre.error.value && !data && <p class="ap-error">{centre.error.value}</p>}
+      <div class="ap-cc">
+        <Group label="Needs you" items={groups.needs} mine={mine} empty="Nothing waits for you: no review, no question, nothing blocked." />
+        <Group label="Running" items={groups.running} mine={mine} empty="Nothing runs now." />
+        <Group label="Queue" items={groups.queue} mine={mine} empty="No task waits. Give one from the board (Shift A or the card's menu), the task drawer, or quick capture with @agent." />
+        {groups.done.length > 0 && <Group label="Done today" items={groups.done} mine={mine} empty="" />}
+      </div>
       <div class="ap-ai__threads">
         <Section label="Threads" aside={<span class="ap-num">{list.length}</span>}>
           {threads.data.value === undefined && !threads.error.value
@@ -113,4 +200,3 @@ export function AiView(_: { peek?: boolean }) {
     </div>
   )
 }
-

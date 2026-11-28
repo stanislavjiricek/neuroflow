@@ -2,7 +2,7 @@
 // form makes, the text of a streamed `claude -p` line, the context an ask carries, and how a triage
 // suggestion reads.
 
-import type { AgentBlock, AgentItem, AgentState, GiveBody, GiveResult, TriageAction } from '../../api/ai'
+import type { AgentBlock, AgentItem, AgentLimit, AgentState, CentreItem, GiveBody, GiveResult, Outcome, TriageAction } from '../../api/ai'
 import type { GlyphName } from '../../design/Glyph'
 import { givesSlug, objectText, type AskObject } from './ask-object'
 
@@ -15,16 +15,17 @@ export const STATE: Record<AgentState, { glyph: GlyphName; word: string }> = {
   running: { glyph: 'current', word: 'working' },
   waiting: { glyph: 'warn', word: 'waiting' },
   review: { glyph: 'soon', word: 'ready for review' },
+  blocked: { glyph: 'warn', word: 'blocked' },
   accepted: { glyph: 'visited', word: 'accepted' },
   rejected: { glyph: 'none', word: 'rejected' },
   cancelled: { glyph: 'none', word: 'cancelled' },
 }
 
-export const OPEN: AgentState[] = ['queued', 'sent', 'running', 'waiting', 'review']
+export const OPEN: AgentState[] = ['queued', 'sent', 'running', 'waiting', 'review', 'blocked']
 
 /** The queue as the person reads it: what needs them first (review, waiting), then running, then the rest. */
 export function queueOrder(items: AgentItem[]): AgentItem[] {
-  const rank: Record<string, number> = { review: 0, waiting: 1, running: 2, sent: 3, queued: 4 }
+  const rank: Record<string, number> = { review: 0, blocked: 0, waiting: 1, running: 2, sent: 3, queued: 4 }
   return items
     .filter(i => OPEN.includes(i.state))
     .map((item, at) => ({ item, at }))
@@ -141,6 +142,75 @@ export function giveBody(instruction: string, object: AskObject | undefined, con
   if (!title) return null
   if (!object) return { title, notes: `Given from the ${describeContext(context) || 'app'} view of the neuroflow app.`, to: 'auto' }
   return { ...(object.project ? { project: object.project } : {}), title, notes: objectText(object), object, to: 'auto' }
+}
+
+// ── the command centre ────────────────────────────────────────────────────────────────────────
+
+/** How a run ended, as a word (never colour alone). */
+export const OUTCOME_WORD: Record<Outcome, string> = {
+  review: 'ready for review',
+  meeting: 'for the meeting',
+  followup: 'with follow-up tasks',
+  blocked: 'blocked',
+  question: 'asks you',
+}
+
+export interface CentreGroups {
+  /** review (a question among them) or blocked: the person decides */
+  needs: CentreItem[]
+  running: CentreItem[]
+  /** queued, sent to Claude Code, waiting for a limit */
+  queue: CentreItem[]
+  /** accepted, rejected or cancelled today */
+  done: CentreItem[]
+}
+
+const stamp = (value: string | null | undefined) => String(value ?? '')
+
+/** The command centre's sections, each in the order the person reads it: what asks or is stuck first. */
+export function centreGroups(items: CentreItem[]): CentreGroups {
+  const by = (states: AgentState[]) => items.filter(i => states.includes(i.state))
+  const urgent = (i: CentreItem) => Number(i.state === 'blocked' || i.outcome === 'question')
+  const needs = by(['review', 'blocked']).sort((a, b) => urgent(b) - urgent(a) || stamp(a.finished ?? a.updated).localeCompare(stamp(b.finished ?? b.updated)))
+  const queue = by(['waiting', 'sent', 'queued']).sort((a, b) => Number(b.state === 'waiting') - Number(a.state === 'waiting') || stamp(a.created).localeCompare(stamp(b.created)))
+  const done = by(['accepted', 'rejected', 'cancelled']).sort((a, b) => stamp(b.updated).localeCompare(stamp(a.updated)))
+  return { needs, running: by(['running']), queue, done }
+}
+
+/** What an item's state says, with its outcome when it has one: "ready for review · asks you". */
+export function stateWords(item: Pick<AgentItem, 'state' | 'outcome' | 'followups'>): string {
+  if (item.state === 'review' && item.outcome && item.outcome !== 'review') {
+    const n = item.followups?.length ?? 0
+    return `${STATE.review.word} · ${item.outcome === 'followup' && n ? `${n} follow-up ${n === 1 ? 'task' : 'tasks'}` : OUTCOME_WORD[item.outcome]}`
+  }
+  return STATE[item.state].word
+}
+
+const money = (usd: number) => `$${usd.toFixed(2)}`
+
+/** What a run used against its per-run limits: "3 / 40 turns · $0.12 / $2.00". */
+export function usageText(item: Pick<CentreItem, 'turns' | 'usd' | 'limits'>): string {
+  const max = (metric: string) => item.limits.find((l: AgentLimit) => l.metric === metric && l.per === 'run')?.max
+  const turns = max('turns')
+  const usd = max('usd')
+  return `${item.turns}${turns ? ` / ${turns}` : ''} ${(turns ?? item.turns) === 1 ? 'turn' : 'turns'} · ${money(item.usd)}${usd ? ` / ${money(usd)}` : ''}`
+}
+
+/** The day's spending: "$0.24 today of $5.00", or "$0.24 today" without a budget. */
+export function spendText(spent: number, budget: number | null): string {
+  return `${money(spent)} today${budget ? ` of ${money(budget)}` : ''}`
+}
+
+/** Where a task goes: "to your session in Oddball EEG", "in the background", "on lab-server". */
+export function routeText(route: 'session' | 'background' | 'machine', projectName?: string | null, machine?: string): string {
+  if (route === 'session') return `to your session${projectName ? ` in ${projectName}` : ''}`
+  if (route === 'machine') return `on ${machine ?? 'another machine'}`
+  return 'in the background'
+}
+
+/** Where `auto` sends a task now: the project's live Claude Code session when there is one, else the background. */
+export function autoRoute(liveSession: boolean | undefined): 'session' | 'background' {
+  return liveSession ? 'session' : 'background'
 }
 
 export const TRIAGE_WORD: Record<TriageAction, string> = {

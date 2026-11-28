@@ -9,6 +9,8 @@
     status   whether a server runs, its port, process and version, and how many windows are open.
     mark     record that a request the app sent to the live session was taken or dismissed: one line appended to
              requests.jsonl under its lock (the neuroflow mod and the prose use this; nothing rewrites a line).
+    session-end  remove a live session's heartbeat (~/.neuroflow/app/sessions/{session}.json): the neuroflow mod
+             writes it on every look at the bridge and runs this when the session ends.
 
 The server listens on 127.0.0.1 only and stops on its own 2 hours after the last window closed. Its files are
 machine-local (~/.neuroflow/app/: token, state.json, contexts.json, cache/, requests.jsonl, server.log).
@@ -19,9 +21,11 @@ Usage:
     python app.py stop [--json]
     python app.py status [--json]
     python app.py mark --id r-… --status taken|dismissed [--by mod] [--json]
+    python app.py session-end --session ID [--json]
 
 Exit codes: open/serve/stop 0 done, 1 (stop) nothing was running, 2 usage or runtime error;
-status 0 a server runs, 1 none runs, 2 error; mark 0 written, 1 no such request (already compacted away), 2 error.
+status 0 a server runs, 1 none runs, 2 error; mark 0 written, 1 no such request (already compacted away), 2 error;
+session-end 0 removed, 1 there was none, 2 error.
 Standard library only; Python 3.10+.
 """
 
@@ -303,12 +307,34 @@ def cmd_mark(args, home: Path) -> int:
     return 0
 
 
+def cmd_session_end(args, home: Path) -> int:
+    if not app_server.SESSION_ID_RE.match(args.session or ""):
+        print("app: --session must be a session id (letters, digits, - and _)", file=sys.stderr)
+        return 2
+    folder = app_server.app_dir(home) / "sessions"
+    path = folder / f"{args.session}.json"
+    for other in folder.glob("*.json") if folder.is_dir() else []:  # heartbeats a crash left behind, a day old
+        try:
+            if other != path and time.time() - other.stat().st_mtime > 86400:
+                other.unlink()
+        except OSError:
+            pass
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        emit(args, {"removed": False, "session": args.session}, f"no heartbeat for {args.session}")
+        return 1
+    emit(args, {"removed": True, "session": args.session}, f"{args.session}: heartbeat removed")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="app.py", description="the neuroflow app: a local cockpit beside Claude Code")
     sub = ap.add_subparsers(dest="command", required=True)
     for name, text in (("open", "open the app for this folder (starts the server when needed)"),
                        ("serve", "run the server in the foreground"), ("stop", "stop the running server"),
-                       ("status", "whether a server runs"), ("mark", "mark a request to the live session taken or dismissed")):
+                       ("status", "whether a server runs"), ("mark", "mark a request to the live session taken or dismissed"),
+                       ("session-end", "remove a live session's heartbeat")):
         p = sub.add_parser(name, help=text)
         p.add_argument("--home", help=argparse.SUPPRESS)  # stands in for the home folder (tests)
         p.add_argument("--json", action="store_true", help="print the result as JSON")
@@ -325,6 +351,7 @@ def build_parser() -> argparse.ArgumentParser:
     mark.add_argument("--id", required=True, help="the request's id (r-…)")
     mark.add_argument("--status", required=True, choices=("taken", "dismissed"))
     mark.add_argument("--by", default="prose", choices=("mod", "prose"), help="who took or dismissed it")
+    sub.choices["session-end"].add_argument("--session", required=True, help="the Claude Code session's id")
     return ap
 
 
@@ -341,7 +368,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         return {"open": cmd_open, "status": cmd_status, "stop": cmd_stop, "serve": cmd_serve,
-                "mark": cmd_mark}[args.command](args, home)
+                "mark": cmd_mark, "session-end": cmd_session_end}[args.command](args, home)
     except OSError as exc:
         print(f"app: {exc}", file=sys.stderr)
         return 2

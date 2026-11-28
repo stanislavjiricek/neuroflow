@@ -21,7 +21,7 @@ import { Due, PageHead, Section } from './parts'
 import { TriageBar } from './ai/parts'
 import { askAttr } from './ai/ask-object'
 
-const KIND_WORD: Record<InboxKind, string> = { assignment: 'assigned', mention: 'mention', job: 'job', conflict: 'conflict' }
+const KIND_WORD: Record<InboxKind, string> = { assignment: 'assigned', mention: 'mention', job: 'job', conflict: 'conflict', question: 'Claude asks' }
 
 function state() {
   return appSettings.value.inbox ?? { done: [], snoozed: {} }
@@ -43,6 +43,7 @@ export function snooze(item: InboxItem): void {
 
 function openItem(item: InboxItem): void {
   if (item.kind === 'conflict') navigate(href('/health'))
+  else if (item.kind === 'question') navigate(href('/ai'))
   else if (item.kind === 'assignment' && item.level && item.ref) {
     navigate(href('/board', { level: item.level }))
     openTask.value = { level: item.level, slug: item.ref }

@@ -3,11 +3,12 @@
 // the mock answers the AI routes as app_area_ai.py does (refusals included).
 
 import { describe, expect, it } from 'vitest'
-import type { AgentItem, AgentQueue, Thread, Triage } from '../../api/ai'
+import type { AgentItem, AgentQueue, Centre, CentreItem, GiveResult, LiveSession, Thread, Triage } from '../../api/ai'
 import type { Board } from '../../api/types'
 import { MockApi } from '../../mock/server'
 import {
-  AGENT, DEFAULT_FORM, STATE, answerOf, askContext, blockFrom, describeContext, formFrom, queueOrder, stepOfLine, textOfLine,
+  AGENT, DEFAULT_FORM, OUTCOME_WORD, STATE, answerOf, askContext, autoRoute, blockFrom, centreGroups, describeContext, formFrom, queueOrder,
+  routeText, spendText, stateWords, stepOfLine, textOfLine, usageText,
 } from './ai-model'
 
 const json = <T>(r: { status: number; json: unknown }) => r.json as T
@@ -115,5 +116,90 @@ describe('mock API: the AI area', () => {
     post(m, '/api/ai/triage', { items: [{ id: 'conflict:hive', kind: 'conflict', title: 'Hive needs you' }, { id: 'job-1', kind: 'job', title: 'A run finished' }] })
     expect(json<Triage>(m.handle('GET', '/api/ai/triage')).suggestions.map(s => [s.id, s.action])).toEqual([['conflict:hive', 'now'], ['job-1', 'done']])
     expect(post(m, '/api/ai/triage', { items: [] }).status).toBe(400)
+  })
+})
+
+describe('the command centre', () => {
+  const item = (slug: string, state: AgentItem['state'], extra: Partial<CentreItem> = {}): CentreItem => ({
+    key: `k:${slug}`, slug, title: slug, state, mode: 'background', project: 'p', project_name: 'P', usd: 0, turns: 0, limits: [], log_tail: [], ...extra,
+  })
+
+  it('groups what needs the person first: a question or a blocked run before a plain review', () => {
+    const groups = centreGroups([
+      item('a', 'review', { finished: '2026-11-27T08:00:00Z' }), item('b', 'blocked'), item('c', 'running'), item('d', 'queued', { created: '2' }),
+      item('e', 'waiting', { created: '3' }), item('f', 'sent', { created: '1' }), item('g', 'accepted', { updated: '1' }), item('h', 'rejected', { updated: '2' }),
+      item('i', 'review', { outcome: 'question', finished: '2026-11-27T09:00:00Z' }),
+    ])
+    expect(groups.needs.map(i => i.slug)).toEqual(['b', 'i', 'a'])
+    expect(groups.running.map(i => i.slug)).toEqual(['c'])
+    expect(groups.queue.map(i => i.slug)).toEqual(['e', 'f', 'd'])
+    expect(groups.done.map(i => i.slug)).toEqual(['h', 'g'])
+  })
+
+  it('says each outcome in words, the usage against the limits and where a task goes', () => {
+    expect(stateWords({ state: 'review', outcome: 'question' })).toBe('ready for review · asks you')
+    expect(stateWords({ state: 'review', outcome: 'followup', followups: [{ slug: 'x', title: 'X' }, { slug: 'y', title: 'Y' }] })).toBe('ready for review · 2 follow-up tasks')
+    expect(stateWords({ state: 'review', outcome: 'review' })).toBe('ready for review')
+    expect(stateWords({ state: 'blocked', outcome: 'blocked' })).toBe('blocked')
+    for (const word of Object.values(OUTCOME_WORD)) expect(word).toMatch(/\w/)
+    expect(usageText({ turns: 3, usd: 0.12, limits: [{ metric: 'turns', max: 40, per: 'run' }, { metric: 'usd', max: 2, per: 'run' }] })).toBe('3 / 40 turns · $0.12 / $2.00')
+    expect(usageText({ turns: 1, usd: 0, limits: [] })).toBe('1 turn · $0.00')
+    expect(spendText(0.24, 5)).toBe('$0.24 today of $5.00')
+    expect(spendText(0, null)).toBe('$0.00 today')
+    expect(routeText('session', 'Oddball EEG')).toBe('to your session in Oddball EEG')
+    expect(routeText('background')).toBe('in the background')
+    expect(routeText('machine', null, 'lab-server')).toBe('on lab-server')
+    expect([autoRoute(true), autoRoute(false), autoRoute(undefined)]).toEqual(['session', 'background', 'background'])
+    expect(STATE.blocked.glyph).toBe('warn')
+    expect(queueOrder([item('q', 'queued'), item('b', 'blocked')]).map(i => i.slug)).toEqual(['b', 'q'])
+  })
+})
+
+describe('mock API: the command centre', () => {
+  it('lists every project on this machine with usage, limits, sessions and the day spent; no folder anywhere', () => {
+    const m = mock()
+    const centre = json<Centre>(m.handle('GET', '/api/ai/centre'))
+    expect(centre.items.map(i => [i.slug, i.project, i.state])).toEqual([
+      ['score-questionnaires', 'second-study', 'review'], ['epoch-sleep-data', 'second-study', 'blocked'], ['rename-channels', 'second-study', 'accepted'],
+    ])
+    expect(centre.sessions).toEqual([{ project: 'second-study', root_key: 'b7e2a9c40d11', at: '2026-11-27T09:59:00Z' }])
+    expect([centre.spent_today, centre.budget_today, centre.held, centre.parallel]).toEqual([0.68, null, null, 1])
+    expect(JSON.stringify(centre)).not.toMatch(/[A-Za-z]:\\|\/home\/|\/Users\//)
+    expect(json<AgentQueue>(m.handle('GET', '/api/ai/agent')).items).toEqual([])
+    expect(json<AgentQueue>(m.handle('GET', '/api/ai/agent?all=1')).items).toHaveLength(3)
+    expect(json<AgentQueue>(m.handle('GET', '/api/ai/agent?project=second-study')).live_session).toBe(true)
+    expect(json<{ finding: string }>(m.handle('GET', '/api/ai/agent?project=nope')).finding).toBe('unknown-project')
+    expect(json<LiveSession[]>(m.handle('GET', '/api/ai/sessions'))).toHaveLength(1)
+    expect(m.handle('GET', '/api/ai/centre?screen=1').status).toBe(403)
+  })
+
+  it('gives a task where it fits: the background without a live session, the session with one', () => {
+    const m = mock()
+    const given = json<GiveResult>(post(m, '/api/ai/give', { slug: 'erp-plan' }))
+    expect([given.route, given.slug, given.project, given.item?.state]).toEqual(['background', 'erp-plan', 'oddball-eeg', 'review'])
+    m.ai.sessions.push({ project: 'oddball-eeg', root_key: 'a1f0c3e5b2d4', at: '2026-11-27T09:59:30Z' })
+    const titled = json<GiveResult>(post(m, '/api/ai/give', { title: 'Check the y axis', object: { kind: 'figure', id: 'fig-1', title: 'Grand average' } }))
+    expect([titled.route, titled.item?.state]).toEqual(['session', 'sent'])
+    expect(m.ai.requests.at(-1)!.command).toBe(`/neuroflow:tasks --agent ${titled.slug}`)
+    expect(post(m, '/api/ai/give', { title: 'x', to: 'machine' }).status).toBe(400)
+    expect(post(m, '/api/ai/give', { title: 'x', object: { kind: 'spaceship', id: 'x', title: 'y' } }).status).toBe(400)
+    expect(post(m, '/api/ai/give', {}).status).toBe(400)
+    expect(post(m, '/api/ai/give', { slug: 'erp-plan', project: 'nope' }).status).toBe(404)
+  })
+
+  it('holds the background once the day is spent, and acts on another project by its card id', () => {
+    const m = mock()
+    expect(json<{ agent_budget_usd_day: number }>(post(m, '/api/ai/agent/settings', { agent_budget_usd_day: 0.5 })).agent_budget_usd_day).toBe(0.5)
+    post(m, '/api/ai/give', { slug: 'erp-plan', to: 'background' })
+    expect(json<Centre>(m.handle('GET', '/api/ai/centre')).held).toBe('budget')
+    expect(json<AgentQueue>(m.handle('GET', '/api/ai/agent')).items[0]!.state).toBe('queued')
+    post(m, '/api/ai/agent/settings', { agent_budget_usd_day: null })
+    expect(json<AgentQueue>(m.handle('GET', '/api/ai/agent')).items[0]!.state).toBe('review')
+    expect(post(m, '/api/ai/agent/settings', { agent_budget_usd_day: -1 }).status).toBe(400)
+    expect(post(m, '/api/ai/agent/retry', { slug: 'epoch-sleep-data' }).status).toBe(404)
+    expect(json<{ state: string }>(post(m, '/api/ai/agent/retry', { slug: 'epoch-sleep-data', project: 'second-study' })).state).toBe('queued')
+    const again = json<Centre>(m.handle('GET', '/api/ai/centre')).items.find(i => i.slug === 'epoch-sleep-data')!
+    expect([again.state, again.run, again.outcome]).toEqual(['review', 2, 'review'])
+    expect(json<{ state: string }>(post(m, '/api/ai/agent/reject', { slug: 'score-questionnaires', project: 'second-study' })).state).toBe('rejected')
   })
 })

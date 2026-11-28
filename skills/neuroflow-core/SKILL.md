@@ -20,7 +20,7 @@ Defines the shared structure and lifecycle that every neuroflow command and agen
 ├── local-projects.json              ← machine-local project registry (flowie project name → local folder), written by /flowie --link, never synced
 ├── boards/                          ← machine-local cache of other repositories' task boards (shallow, sparse clones holding only .neuroflow/tasks/), written by projects.py view/refresh, never synced
 ├── glia/                            ← this machine's glia service (glia): the launcher, the list of projects, the machine budget ledger — never synced
-├── app/                             ← this machine's neuroflow app (/app): token, state.json, contexts.json, cache/, requests.jsonl, server.log — never synced (The app's folders)
+├── app/                             ← this machine's neuroflow app (/app): token, state.json, contexts.json, cache/, requests.jsonl, sessions/, ai/, inbox.jsonl, server.log — never synced (The app's folders)
 ├── flowie-sync.log                  ← one line per failed flowie auto-sync, plus one per sync the neuroflow mod attempts (its `synced` lines are no failure), machine-local, cleared by /flowie --sync
 ├── index/                           ← the recall index (recall.sqlite): derived from your memory, machine-local, rebuildable, never synced (Recall index)
 ├── flowie/                          ← ONE global clone of github.com/{handle}/flowie
@@ -363,7 +363,7 @@ The app keeps its shared files in an `app/` folder at the flowie's and each hive
 | `~/.neuroflow/private/participants/{project}.json` | the app's participant code → identity key: outside every repository, never on a shared screen, never to a model unless `ai_processing` allows it | `local` |
 | flowie `app/settings.json` | the person's app preferences (notifications, layout) | the person's flowie |
 | flowie `app/inbox.jsonl`, `app/views/`, `app/threads/`, `app/scratchpad.md` | quick capture, saved views, Claude threads, a scratchpad | the person's flowie |
-| `~/.neuroflow/app/` | `token`, `state.json`, `contexts.json`, `cache/` (rebuildable), `requests.jsonl` (the bridge to the live session), `server.log` | `local` |
+| `~/.neuroflow/app/` | `token`, `state.json`, `contexts.json`, `cache/` (rebuildable), `requests.jsonl` (the bridge to the live session), `sessions/` (the live Claude Code sessions' heartbeats, `{session, cwd, at, version}`), `ai/` (the agent's queue, run ledger, logs and worktrees), `inbox.jsonl` (the agent's questions for the person), `server.log` | `local` |
 
 The `.jsonl` files merge with `merge=union` (**Merge safety**). Consents never live in these folders: the person's are in `user.yaml`, the team's in `app/app.json`.
 

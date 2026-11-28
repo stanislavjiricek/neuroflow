@@ -10,7 +10,7 @@ import { api, boardUrl } from '../../store/data'
 import { invalidate, query } from '../../store/query'
 import { toast } from '../../store/toasts'
 import type { Board } from '../../api/types'
-import { blockFrom, giveWords, type AssignForm } from './ai-model'
+import { blockFrom, giveWords, routeText, type AssignForm } from './ai-model'
 import type { AskObject } from './ask-object'
 
 // ── the ask panel ─────────────────────────────────────────────────────────────────────────────
@@ -141,8 +141,49 @@ export const assignOpen = signal<{ slug?: string; title?: string; notes?: string
 
 function agentChanged(): void {
   aiApi.agent().invalidate()
+  aiApi.centre().invalidate()
   query<Board>(boardUrl('project')).invalidate()
   api.home().invalidate(false)
+}
+
+/** The card menu's give (right click, the context-menu key or Shift F10 on a project card). */
+export const giveMenuOpen = signal<{ slug: string; title: string } | null>(null)
+
+/**
+ * Gives a task to Claude through POST /api/ai/give: `auto` goes to the project's live Claude Code session when there is
+ * one, else to the background; `session` and `background` choose. A form adds the block (tools, limits, data).
+ */
+export async function give(
+  target: { slug?: string; title?: string; notes?: string; project?: string | null },
+  to: 'auto' | 'session' | 'background',
+  form?: AssignForm,
+): Promise<GiveResult | null> {
+  try {
+    const block = form ? blockFrom(form) : null
+    const body: Record<string, unknown> = { ...target, to }
+    if (!body['project']) delete body['project']
+    if (!body['notes']) delete body['notes']
+    if (block) Object.assign(body, { tools: block.tools, limits: block.limits, data: block.data })
+    const result = await postJson<GiveResult>('/api/ai/give', body)
+    agentChanged()
+    const name = result.item?.project_name ?? api.context().data.value?.project?.name ?? null
+    toast(`Given to Claude: ${routeText(result.route, name)}${result.route === 'session' ? ` — start /neuroflow:tasks --agent ${result.slug} there` : ''}`)
+    return result
+  } catch (error) {
+    toast(`Could not give it to Claude: ${describeError(error)}`, { kind: 'error' })
+    return null
+  }
+}
+
+/** The machine's budget for the agent's background runs, USD a day (null: none). */
+export async function setBudget(usd: number | null): Promise<void> {
+  try {
+    await postJson('/api/ai/agent/settings', { agent_budget_usd_day: usd && usd > 0 ? usd : null })
+    aiApi.centre().invalidate()
+    aiApi.agent().invalidate()
+  } catch (error) {
+    toast(`Could not change the budget: ${describeError(error)}`, { kind: 'error' })
+  }
 }
 
 export async function assign(target: { slug?: string; title?: string; notes?: string; due?: string | null; tags?: string[] }, form: AssignForm): Promise<AssignResult | null> {
@@ -162,9 +203,10 @@ export async function assign(target: { slug?: string; title?: string; notes?: st
   }
 }
 
-async function agentAction(action: 'accept' | 'changes' | 'reject' | 'cancel' | 'retry', item: Pick<AgentItem, 'slug' | 'title'>, extra: Record<string, unknown> = {}): Promise<boolean> {
+async function agentAction(action: 'accept' | 'changes' | 'reject' | 'cancel' | 'retry', item: Pick<AgentItem, 'slug' | 'title' | 'project'>, extra: Record<string, unknown> = {}): Promise<boolean> {
   try {
-    const result = await postJson<{ state: string; merged_into?: string }>(`/api/ai/agent/${action}`, { slug: item.slug, ...extra })
+    // an item of another project on this machine names its project (a card id); the window's own needs none
+    const result = await postJson<{ state: string; merged_into?: string }>(`/api/ai/agent/${action}`, { slug: item.slug, ...(item.project ? { project: item.project } : {}), ...extra })
     agentChanged()
     invalidate('/api/ai/agent/')
     const said: Record<string, string> = {
@@ -184,8 +226,9 @@ async function agentAction(action: 'accept' | 'changes' | 'reject' | 'cancel' | 
 
 export const accept = (item: AgentItem) => agentAction('accept', item)
 export const askChanges = (item: AgentItem, comments: string) => agentAction('changes', item, { comments })
-/** "Give a task": POST /api/ai/give routes it to the live session or the background queue; the toast says where. */
-export async function give(body: GiveBody): Promise<GiveResult | null> {
+/** "Give a task" about an object: POST /api/ai/give routes it to the live session or the background queue; the toast
+ *  says where. */
+export async function giveObject(body: GiveBody): Promise<GiveResult | null> {
   try {
     const result = await postJson<GiveResult>('/api/ai/give', body)
     agentChanged()
@@ -198,7 +241,8 @@ export async function give(body: GiveBody): Promise<GiveResult | null> {
 }
 
 /** A project's name from its card id (Home lists them); the id itself when Home has not loaded. */
-export function projectName(card: string): string {
+export function projectName(card: string | null): string {
+  if (!card) return api.context().data.value?.project?.name ?? 'this project'
   return api.home().data.value?.projects.find(p => p.card === card)?.name ?? card
 }
 
@@ -210,6 +254,7 @@ export async function setParallel(parallel: number): Promise<void> {
   try {
     await postJson('/api/ai/agent/settings', { parallel })
     aiApi.agent().invalidate()
+    aiApi.centre().invalidate()
   } catch (error) {
     toast(`Could not change it: ${describeError(error)}`, { kind: 'error' })
   }

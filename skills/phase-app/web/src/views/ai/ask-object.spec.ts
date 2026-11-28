@@ -103,10 +103,11 @@ describe('the button and Give a task', () => {
   })
 
   it('says where the task went', () => {
-    const r = (route: GiveResult['route'], item?: GiveResult['item']): GiveResult => ({ route, slug: 's', project: 'oddball-eeg', ...(item ? { item } : {}) })
+    const r = (route: GiveResult['route'], machine?: string): GiveResult => ({ route, slug: 's', project: 'oddball-eeg',
+      item: machine ? { slug: 's', title: 'T', state: 'queued', mode: 'background', machine } as GiveResult['item'] : null })
     expect(giveWords(r('session'), 'oddball-eeg')).toBe('to your Claude Code session in oddball-eeg')
     expect(giveWords(r('background'), 'oddball-eeg')).toBe('queued in the background')
-    expect(giveWords(r('machine', { machine: 'lab-workstation' }), 'oddball-eeg')).toBe('sent to lab-workstation')
+    expect(giveWords(r('machine', 'lab-workstation'), 'oddball-eeg')).toBe('sent to lab-workstation')
   })
 })
 

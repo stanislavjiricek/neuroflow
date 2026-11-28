@@ -11,7 +11,7 @@ import { when } from '../../lib/dates'
 import { Dialog } from '../../shell/Dialog'
 import { Kbd } from '../../shell/Link'
 import { answerOf, describeContext, giveBody, giveWords } from './ai-model'
-import { askBackground, askOpen, askSession, give, jobs, projectName, watchJob } from './ai-store'
+import { askBackground, askOpen, askSession, giveObject, jobs, projectName, watchJob } from './ai-store'
 import { KIND_WORD, givesSlug, type AskObject } from './ask-object'
 
 function Row({ row }: { row: ThreadRow }) {
@@ -118,7 +118,7 @@ function GiveForm({ context, object }: { context: Record<string, string>; object
   const send = async () => {
     if (!body || busy) return
     setBusy(true)
-    const result = await give(body)
+    const result = await giveObject(body)
     setBusy(false)
     if (!result) return
     setDone(result)

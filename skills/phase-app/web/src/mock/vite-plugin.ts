@@ -8,7 +8,8 @@
 // X-NF-Context seen; POST /__mock/live appends a live-meeting event as another person ({as, level, file, kind, …});
 // POST /__mock/meeting-line adds a line to a meeting's Updates or Tensions as a pull would ({level, file, section, text}),
 // without an event: the test sends the `meeting` event itself (POST /__mock/emit).
-// POST /__mock/session {project, live} says whether that project's Claude Code session is live (POST /api/ai/give).
+// POST /__mock/session starts a live Claude Code session (a heartbeat) in the window's project, or in {project};
+// {project, live: false} ends it (POST /api/ai/give's auto route follows it).
 
 import { readFileSync, readdirSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -133,12 +134,18 @@ export function mockApiPlugin(options: { repo: string; today?: string; latency?:
           return send(res, answer.status, answer.json)
         }
         if (path === '/__mock/session') {
-          // a Claude Code session of a project opens or closes (the mod's heartbeat, in the real app)
+          // a live Claude Code session (the mod's heartbeat), in the window's project or in {project}; live: false ends it
           const patch = JSON.parse(body || '{}') as { project?: string; live?: boolean }
-          if (!patch.project) return send(res, 400, { error: 'project is required' })
-          if (patch.live === false) api.ai.liveSessions.delete(patch.project)
-          else api.ai.liveSessions.add(patch.project)
-          return send(res, 200, { live: [...api.ai.liveSessions] })
+          const project = patch.project ?? 'oddball-eeg'
+          api.ai.sessions = api.ai.sessions.filter(s => s.project !== project)
+          if (patch.live === false) {
+            api.ai.liveSessions.delete(project)
+            return send(res, 200, { project, live: [...api.ai.liveSessions] })
+          }
+          const session = { project, root_key: 'a1f0c3e5b2d4', at: new Date().toISOString() }
+          api.ai.sessions = [...api.ai.sessions, session]
+          api.ai.liveSessions.add(project)
+          return send(res, 200, { ...session, live: [...api.ai.liveSessions] })
         }
         if (path === '/__mock/meeting-line') {
           const line = JSON.parse(body || '{}') as Record<string, unknown>

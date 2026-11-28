@@ -7,13 +7,18 @@
 //    ends, and every BRIDGE_POLL_MS while no turn runs (a chained $.clock.after, so a request appears without the
 //    person typing); the band (views.tsx) offers the newest and appends its taken or dismissed line. Reading only: a
 //    look stats the file and reads it only when it changed.
+//  - The heartbeat: on every tick of that chain (and as the session starts and a turn ends) the mod writes
+//    ~/.neuroflow/app/sessions/{session}.json `{session, cwd, at, version}`, so the app gives a project's task to the
+//    live session while it is fresh (under 30 s); at session end app.py session-end removes it. Liveness, not a
+//    durable fact: a heartbeat a crash leaves behind is simply stale 30 s later.
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On } from 'claude-code'
 
-import { APP_SCRIPT, APP_TIMEOUT_MS, BRIDGE_POLL_MS, appAnswer, appArgs, appMode, pendingRequests, requestsPath } from '../lib/app'
+import { APP_SCRIPT, APP_TIMEOUT_MS, BRIDGE_POLL_MS, SESSION_END_TIMEOUT_MS, appAnswer, appArgs, appMode, heartbeatPath, heartbeatText, isSessionId, pendingRequests, requestsPath, sessionEndArgs } from '../lib/app'
+import { manifestVersion } from '../lib/config'
 import type { NfIo } from '../lib/io'
 import type { NfOptions } from '../lib/options'
-import { toSlash } from '../lib/paths'
+import { join, toSlash } from '../lib/paths'
 import { runScript } from '../lib/scripts'
 import { TURN_ENDS } from '../lib/matchers'
 
@@ -57,12 +62,25 @@ const look = async ($: EngineInterface, force: boolean): Promise<void> => {
   await update($, bridgeAtom, current => (current === null ? null : { ...current, pending, seen: stat, lookedAt: now }))
 }
 
-/** Looks every BRIDGE_POLL_MS while no turn runs, for as long as this chain is the session's. */
+/** Writes this session's heartbeat (the session's id and folder, now). Never throws. */
+const beat = async ($: EngineInterface): Promise<void> => {
+  const bridge = await read($, bridgeAtom)
+  const session = bridge?.session ?? null
+  if (bridge === null || session === null) return
+  const io = ioOf($)
+  const home = await io.home()
+  if (home === undefined || home === '') return
+  const now = await $.clock.now()
+  await io.write(heartbeatPath(toSlash(home), session), heartbeatText(session, await $.session.cwd(), now, bridge.version ?? null))
+}
+
+/** Looks every BRIDGE_POLL_MS while no turn runs, for as long as this chain is the session's; beats on every tick. */
 const poll = ($: EngineInterface, chain: number): void => {
   $.clock.after(BRIDGE_POLL_MS, () => {
     void (async () => {
       const bridge = await read($, bridgeAtom)
       if (bridge === null || bridge.chain !== chain) return
+      await beat($).catch(() => undefined)
       if (bridge.turn === null) await look($, false).catch(() => undefined)
       else {
         const now = await $.clock.now()
@@ -93,10 +111,28 @@ export const registerApp = (on: On, opts: NfOptions): void => {
       return result
     }
     const chain = await $.clock.now()
-    await update($, bridgeAtom, () => ({ pending: [], handled: [], seen: null, turn: null, chain, lookedAt: chain }))
+    const id = await $.session.id().catch(() => '')
+    const session = isSessionId(id) ? id : null
+    const version = manifestVersion(await ioOf($).read(join($.plugin.root, '.claude-plugin/plugin.json')))
+    await update($, bridgeAtom, () => ({ pending: [], handled: [], seen: null, turn: null, chain, lookedAt: chain, session, version }))
+    await beat($).catch(() => undefined)
     await look($, true).catch(() => undefined)
     poll($, chain)
     return result
+  }).catch(($, e, next) => next(e))
+
+  // The session ends: its heartbeat goes (app.py session-end). Within the end's short bound; a heartbeat left behind
+  // is stale 30 s later anyway.
+  on('session.end', async ($, e, next) => {
+    const bridge = await read($, bridgeAtom)
+    const session = bridge?.session ?? null
+    if (bridge !== null && session !== null) {
+      const home = await ioOf($).home()
+      if (home !== undefined && home !== '') {
+        await runScript(ioOf($), APP_SCRIPT, sessionEndArgs(toSlash(home), session), { timeoutMs: SESSION_END_TIMEOUT_MS }).catch(() => undefined)
+      }
+    }
+    return next(e)
   }).catch(($, e, next) => next(e))
 
   // A model turn runs: the 5 s look waits for it to end (turn.start comes only for the main loop's turns).
@@ -112,6 +148,7 @@ export const registerApp = (on: On, opts: NfOptions): void => {
     const bridge = await read($, bridgeAtom)
     if (bridge === null) return result
     await update($, bridgeAtom, current => (current === null ? null : { ...current, turn: null }))
+    await beat($).catch(() => undefined)
     await look($, false).catch(() => undefined)
     const now = await $.clock.now()
     if (bridge.lookedAt === null || now - bridge.lookedAt > 3 * BRIDGE_POLL_MS) {

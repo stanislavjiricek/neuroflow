@@ -241,6 +241,14 @@ export type NfAppBridge = {
   chain: number | null
   /** When the look last ran (ms): a chain a hot reload cancelled is started again when a turn ends. */
   lookedAt: number | null
+  /**
+   * This session's id, the name of its heartbeat `~/.neuroflow/app/sessions/{session}.json`, written on every look
+   * and removed at session end (the app gives a project's task to its live session while the heartbeat is fresh);
+   * null or absent when the id was not known.
+   */
+  session?: string | null
+  /** The running neuroflow version, as the heartbeat names it. */
+  version?: string | null
 }
 
 /** One row of a wiki's index.md: which wiki, the page title, its file and one-line summary. */
