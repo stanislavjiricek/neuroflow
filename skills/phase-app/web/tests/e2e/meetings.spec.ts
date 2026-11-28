@@ -13,6 +13,7 @@ async function axe(page: Page, label: string) {
   await settled(page)
   const result = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze()
   const found = result.violations.map(v => `${label}: ${v.id} (${v.impact}) ${v.nodes.slice(0, 3).map(n => n.target.join(' ')).join(', ')}`)
+  if (found.length) console.log(result.violations.map(v => `${v.id}: ${v.nodes[0]?.failureSummary ?? ''}`).join('\n'))
   expect(found).toEqual([])
 }
 
@@ -149,7 +150,10 @@ test('the projector: large type, the curtain on P, follow-me', async ({ app, req
   const projector = app.getByRole('region', { name: 'Projector' })
   await expect(projector.locator('.ap-projector__curtain')).toContainText('Curtain closed')
   await keys(app, 'j', 'j', 'j')
-  await expect(projector.locator('.ap-projector__kind')).toHaveText('Tension 3 of 5')
+  await expect(projector.locator('.ap-projector__kind')).toHaveText('Tension 3 of 5').catch(async (error: unknown) => {
+    console.log('projector focus:', await app.evaluate(() => `${document.activeElement?.outerHTML.slice(0, 200)} | ${location.pathname}${location.search}`))
+    throw error
+  })
   await keys(app, 'p')
   await expect(projector.locator('.ap-projector__curtain')).toContainText('Curtain open')
   await expect(projector.locator('.ap-projector__kind')).toHaveText('Tension 4 of 6')

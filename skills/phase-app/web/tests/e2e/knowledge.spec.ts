@@ -157,6 +157,7 @@ for (const scheme of ['dark', 'light'] as const) {
     const check = async (label: string) => {
       await animationsDone(app)
       const result = await new AxeBuilder({ page: app }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze()
+      if (result.violations.length) console.log(result.violations.map(v => `${label} ${v.id}: ${v.nodes[0]?.failureSummary ?? ''}`).join('\n'))
       expect(result.violations.map(v => `${label}: ${v.id} ${v.nodes.slice(0, 3).map(n => n.target.join(' ')).join(', ')}`)).toEqual([])
     }
     for (const [, path] of VIEWS) {

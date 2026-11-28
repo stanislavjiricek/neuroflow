@@ -84,6 +84,21 @@ def pid_alive(pid: int) -> bool:
     return True
 
 
+def diagnose(home: Path) -> dict:
+    """What the state file says and whether that server answers: for the message when it did not start."""
+    path = app_server.app_dir(home) / "state.json"
+    state = app_data.read_json(path)
+    out: dict = {"state_file": path.exists(), "state": state if isinstance(state, dict) else None}
+    if isinstance(state, dict):
+        out["alive"] = pid_alive(state.get("pid"))
+        try:
+            status, health = request(state.get("port"), "GET", "/api/health", timeout=2.0)
+            out["health"] = {"status": status, "pid": health.get("pid")}
+        except (OSError, TypeError) as exc:
+            out["health"] = {"error": f"{type(exc).__name__}: {exc}"[:200]}
+    return out
+
+
 def log_tail(home: Path, lines: int = 20) -> str:
     """The last lines of the server's log, for the message when it did not start."""
     try:
@@ -224,7 +239,8 @@ def cmd_open(args, home: Path) -> int:
         fresh = True
         if state is None:
             if args.json:
-                print(json.dumps({"started": False, "error": "the server did not start", "log": log_tail(home)}, indent=2))
+                print(json.dumps({"started": False, "error": "the server did not start", "log": log_tail(home),
+                                  "diagnosis": diagnose(home)}, indent=2))
             print(f"app: the server did not start — see {app_server.app_dir(home) / 'server.log'}", file=sys.stderr)
             return 2
     elif args.offline:  # a server that runs already goes offline too: nothing is pulled or sent from now on

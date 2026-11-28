@@ -404,7 +404,12 @@ class AppServer(ThreadingHTTPServer):
             exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
             if exclusive is not None:
                 self.socket.setsockopt(socket.SOL_SOCKET, exclusive, 1)
-        super().server_bind()
+        # HTTPServer.server_bind would look up the host's name (socket.getfqdn), a reverse DNS query that can take
+        # seconds on macOS: bind as a plain TCP server and name it by its address instead
+        import socketserver
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name, self.server_port = str(host), port
 
 
 class App:
