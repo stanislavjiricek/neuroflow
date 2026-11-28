@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
-"""glia — neuroflow's optional per-machine background service: watch a project's folders, run fixed recipes.
+"""glia — neuroflow's optional per-machine background service: always-on agents and a project's folder rules.
 
 A glia project keeps its rules in `.neuroflow/glia/rules.json` (shared, git-tracked). Everything this machine does
 with them stays local: `.neuroflow/glia/local/` (gitignored: approved.json, state.json, runs.jsonl, jobs/, logs/,
 status.json, seen.json) and `~/.neuroflow/glia/` (the launcher, the list of projects, the machine budget ledger).
 The contract lives in neuroflow-core -> glia; the command is /neuroflow:glia (commands/glia.md).
+
+The same service runs this machine's glias: always-on agents, each with its own git repository (instructions,
+schedule, inbox, results, journal, memory, heartbeat). Their code is glia_agent.py beside this file (`glia.py agent ...`).
 
 glia never commits and never pushes. A rule runs only when `glia: on` is set in ~/.neuroflow/user.yaml, the rule is
 `enabled`, and its sha256 is approved on this machine (a rule changed by a pull pauses until approved again). Command
@@ -20,6 +23,7 @@ Usage:
     python glia.py stop [--project PATH]
     python glia.py install|uninstall [--dry-run] [--project PATH]
     python glia.py logs [JOB] [--project PATH]
+    python glia.py agent new|deploy|undeploy|list|send|status|tick ...   (glia_agent.py: always-on agents)
 
 Exit codes: 0 = clean, 1 = findings (invalid rules, something needs attention), 2 = usage or runtime error.
 Standard library only; Python 3.10+.
@@ -146,6 +150,39 @@ def frontmatter(path: Path) -> dict:
     except OSError:
         return {}
     return fm or {}
+
+
+_AGENTS = None
+
+
+def agents_module():
+    """glia_agent.py (the always-on agents), loaded by path once, with `G` set to this module."""
+    global _AGENTS
+    if _AGENTS is None:
+        spec = importlib.util.spec_from_file_location(f"{__name__}_agent", Path(__file__).resolve().with_name("glia_agent.py"))
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+        module.G = sys.modules[__name__]
+        _AGENTS = module
+    return _AGENTS
+
+
+def has_agents(ctx: "Ctx") -> bool:
+    return (ctx.gdir / "agents.json").is_file()
+
+
+def agents_step(ctx: "Ctx", user: dict, background: bool) -> list[dict]:
+    """Every deployed glia, once: pull, heartbeat, due jobs, the oldest task. Never stops the loop."""
+    if not has_agents(ctx):
+        return []
+    try:
+        return agents_module().service_step(ctx, user, background)
+    except Exception as exc:  # noqa: BLE001 — the loop must outlive the agents' surprise
+        m = machine_state(ctx)
+        m["last_error"] = {"at": iso(ctx.now()), "project": "glia agents", "message": f"{type(exc).__name__}: {exc}"[:300]}
+        save_machine(ctx, m)
+        return []
 
 
 # ── context: everything outside the script is injected, so tests run on a fake clock and runner ─────
@@ -1097,8 +1134,9 @@ def loop_alive(ctx: Ctx) -> bool:
     return isinstance(beat.get("ts"), (int, float)) and ctx.now() - beat["ts"] < 2 * interval + 30 and beat.get("pid") != os.getpid()
 
 
-def tick(ctx: Ctx, interval: float = DEFAULT_INTERVAL) -> list[dict]:
-    """One pass of the service over every registered project. One broken project never stops the others."""
+def tick(ctx: Ctx, interval: float = DEFAULT_INTERVAL, background: bool = False) -> list[dict]:
+    """One pass of the service over every registered project and every deployed glia. One broken project never stops
+    the others. With `background` (the service), a glia's run starts in a thread of its own."""
     user = user_yaml(ctx)
     write_json(ctx.gdir / "heartbeat.json", {"ts": ctx.now(), "at": iso(ctx.now()), "pid": os.getpid(), "interval": interval})
     out: list[dict] = []
@@ -1107,8 +1145,8 @@ def tick(ctx: Ctx, interval: float = DEFAULT_INTERVAL) -> list[dict]:
         for root in projects(ctx):
             if (root / ".neuroflow").is_dir():
                 write_status(ctx, root)
-        return out
-    if any(_has_command_rules(root) for root in projects(ctx)):
+        return out + agents_step(ctx, user, background)  # their heartbeats say paused or stopped
+    if has_agents(ctx) or any(_has_command_rules(root) for root in projects(ctx)):
         check_auth(ctx)
     for root in projects(ctx):
         if not (gl(root) / "rules.json").is_file():
@@ -1122,7 +1160,7 @@ def tick(ctx: Ctx, interval: float = DEFAULT_INTERVAL) -> list[dict]:
             m = machine_state(ctx)
             m["last_error"] = {"at": iso(ctx.now()), "project": root.name, "message": f"{type(exc).__name__}: {exc}"[:300]}
             save_machine(ctx, m)
-    return out
+    return out + agents_step(ctx, user, background)
 
 
 def _has_command_rules(root: Path) -> bool:
@@ -1494,7 +1532,7 @@ def cmd_run(args, ctx: Ctx) -> int:
     while True:
         if args.service and not (ctx.gdir / "service.json").is_file():
             return 0  # uninstalled: the service ends (exit 0, so systemd and launchd do not restart it)
-        results = tick(ctx, args.interval)
+        results = tick(ctx, args.interval, background=not args.once)
         if args.once:
             emit(args, {"runs": results}, [f"{r.get('status')}: {r.get('rule')} {r.get('unit', '')}" for r in results] or ["nothing to run"])
             return 0
@@ -1503,6 +1541,8 @@ def cmd_run(args, ctx: Ctx) -> int:
             step = min(SERVICE_POLL, args.interval - slept)
             ctx.sleep(step)
             slept += step
+            if has_agents(ctx) and slept < args.interval:  # a glia pulls every 30 s and beats every 60 s
+                agents_step(ctx, user_yaml(ctx), True)
 
 
 def cmd_status(args, ctx: Ctx) -> int:
@@ -1576,6 +1616,8 @@ def cmd_pause_resume(args, ctx: Ctx) -> int:
                 (ctx.gdir / "STOP").unlink()
             except OSError:
                 pass
+            if has_agents(ctx):
+                agents_module().resume_all(ctx)  # each glia's own limit pause and wait end too
         save_machine(ctx, m)
         emit(args, {"machine": args.cmd}, [f"✔ glia {args.cmd}d on this machine"])
         return 0
@@ -1720,6 +1762,8 @@ def main(argv: list[str] | None = None, ctx: Ctx | None = None) -> int:
         p.add_argument("--dry-run", action="store_true", help="print the commands and files, run nothing")
     p = sub.add_parser("logs", parents=[common], help="recent runs, or one job's log")
     p.add_argument("job", nargs="?")
+    p = sub.add_parser("agent", help="always-on agents, each with its own repository: new, deploy, undeploy, list, send, status, tick")
+    agents_module().add_parser(p, common)
     try:
         args = parser.parse_args(argv)
     except SystemExit as exc:
@@ -1733,7 +1777,7 @@ def main(argv: list[str] | None = None, ctx: Ctx | None = None) -> int:
         ctx = Ctx(home=home)
     handlers = {"validate": cmd_validate, "scan": cmd_scan, "run": cmd_run, "status": cmd_status, "approve": cmd_approve,
                 "pause": cmd_pause_resume, "resume": cmd_pause_resume, "stop": cmd_stop, "install": cmd_install,
-                "uninstall": cmd_install, "logs": cmd_logs}
+                "uninstall": cmd_install, "logs": cmd_logs, "agent": lambda a, c: agents_module().dispatch(a, c)}
     try:
         return handlers[args.cmd](args, ctx)
     except OSError as exc:
