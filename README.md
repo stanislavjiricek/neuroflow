@@ -20,11 +20,11 @@
 </div>
 
 <a id="whats-new"></a>
-## What's new in 0.2.32
+## What's new in 0.2.33
 
-- **The neuroflow app (beta)** — [`/app`](commands/app.md) opens the whole lab on one fast local page beside Claude Code: project, boards, inbox, recurring meetings with live mode and a projector, the team lounge, the wiki and search, the paper and lab operations. It syncs over plain git with one Sync button, can run offline on your real data, and needs nothing installed. A beta: try it with your team
-- **Claude takes tasks** — give any task to Claude from the app, in any project on this computer or on a lab server over SSH: it goes to your open Claude Code session or runs in the background, and comes back for review, for the next meeting, with follow-up tasks or with a question; every object in the app has a Claude button
-- **glia and a memory that finds things** — [`/glia`](commands/glia.md) is an always-on agent you deploy on your machines to do the work you give it: tasks from the app, jobs on a schedule or on new data, inside limits you set; a recall index over all of neuroflow's memory, consolidation of old decisions into the wiki, and [`/news`](commands/news.md) with a What's new video after every update
+- **Your hives inside a project** — [`/app`](commands/app.md) opened in a project shows that project's hives (`hive_repo` may list several), and *Show all my hives* brings in every hive you joined, in the same window
+- **Live sync is your choice** — your own hive changes leave on their own once you list the hive in `app_live`; no team setting needed
+- **Claude acts on the task you asked about** — the Claude button on a flowie or hive task changes that task on its own board and leaves nothing behind; the Team view's hive tabs now switch the whole page
 
 Every earlier release is in the [changelog](https://stanislavjiricek.github.io/neuroflow/changelog/).
 
