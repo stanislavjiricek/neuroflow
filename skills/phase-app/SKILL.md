@@ -88,7 +88,7 @@ JSON; errors are `{error, finding?}` with a 4xx or 5xx status. Levels are `proje
 | `GET /api/settings`, `POST /api/settings` | `flowie/app/settings.json` and the `user.yaml` keys the app may write: `default_mode`, `task_finish`, `wiki_auto`, `app_live`, `app_presence` |
 | `GET /api/sync` | `{repos, offline}`; per repository: `state`, `ahead`, `behind`, `last`, `pending`, `conflict`, `everything` (a hive under the everything-live consent) and `paused` (the app is offline) |
 | `GET /api/events` | server-sent events: `ready` (with the window's `client` id), then `board`, `meeting`, `wiki`, `chat`, `project`, `glia`, `settings`, `sync`, `presence`, `job` — each naming its `level` and what changed |
-| `POST /api/claude/ask` `{context, prompt, thread?}` | a background `claude -p` job, read-only tools; `GET /api/jobs/{id}/stream` streams it; the thread is kept in `flowie/app/threads/` |
+| `POST /api/claude/ask` `{context, prompt, thread?}` | a background `claude -p` job, read-only tools; `GET /api/jobs/{id}/stream` streams it; the thread is kept in `flowie/app/threads/`. A `context.object` is checked and named in the prompt (**The AI area** → Claude on any object) |
 | `POST /api/bridge` `{command}` | appends the command to `~/.neuroflow/app/requests.jsonl` for the mod to offer in the live session |
 | `POST /api/visibility` `{client, visible}` | the window is shown or hidden (the sync engine checks less often) |
 | `POST /api/sync/retry` `{level}` | after the person settled a conflict card, pull again |
@@ -299,6 +299,14 @@ script the live session runs (`agent-start`, `agent-done`, `reply`; `--help` lis
   `/neuroflow:app --ask {thread}` to the bridge, and the session's answer comes back through `reply`.
 - **Ask bubbles:** the app's Ask button (`a`) sends what the person is looking at (the view, the open task) as the
   question's `context`.
+- **Claude on any object:** every object element carries `data-ask`, the JSON `{kind, id, level?, project?, title}`
+  with `kind` one of `task`, `stop`, `page`, `figure`, `run`, `decision`, `person`, `item`, `finding` (`project` is a
+  local project's card id, never a path). Its hover or focus *Claude* button, or `a` on the focused object, opens the
+  ask panel about it. *Ask* sends it as `context.object` on `POST /api/claude/ask` and `POST /api/ai/session`; both
+  check it (`ask_object`: a known kind, an id of at most 200 characters, a one-line title of at most 300, no file
+  path anywhere; 400 otherwise) and the background run's prompt names it. *Give a task* sends
+  `POST /api/ai/give`: a project task as `{project?, slug, to: "auto"}`, anything else as
+  `{title: <instruction>, notes: <the object as text>, object, to: "auto"}`, and shows the answer's `route`.
 - **Fix this:** `POST /api/ai/fix {kind, text, files?, level?}` hands a finding, a needs-attention line or a sync
   conflict to the live session the same way.
 - **Triage and health drafts:** `POST /api/ai/triage {items}` asks a background run to suggest an action for each
