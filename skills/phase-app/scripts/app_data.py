@@ -68,7 +68,12 @@ USER_KEYS = {
     "app_presence": ("on", "off"),
     "app_live": "list",  # the hives (org/repo) this person allows live sync for (neuroflow-core → Live sync)
     "app_live_all": "list",  # the hives where everything this person changes leaves on its own (Live sync)
+    "glias": "read-only",  # the person's glias ([{name, repo}]): shown, never written by the app (/neuroflow:glia --new)
 }
+# `glias:` in user.yaml (neuroflow-core → glia): a glia's name, and its repository as org/repo or a git URL
+GLIA_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
+GLIA_URL_RE = re.compile(r"^(?:(?:https?|ssh)://[A-Za-z0-9][^\s\\]{0,300}|[A-Za-z0-9_.-]{1,64}@[A-Za-z0-9.-]{1,253}:"
+                         r"[A-Za-z0-9_.~-][^\s\\:]{0,300})$")
 ORG_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 # `machines:` in user.yaml (neuroflow-core → Personal layer): a label the app shows and names in its routes, and a host
 # alias from ~/.ssh/config — plain names only, so neither can ever be read as an ssh option
@@ -201,6 +206,37 @@ def user_machines(home: Path) -> tuple[list[dict[str, str]], list[dict[str, str]
             ignored.append({"label": label[:40], "ssh": alias[:64], "why": why})
         else:
             good.append({"label": label, "ssh": alias})
+    return good, ignored
+
+
+def glia_repo_name(repo: str) -> str:
+    """A glia's repository as the app shows it: `org/repo`, the last two parts of a URL without `.git` — never a
+    host's path."""
+    if ORG_REPO_RE.match(repo):
+        return repo
+    tail = re.split(r"[/:]", repo.rstrip("/"))
+    tail = [p for p in tail if p][-2:]
+    return "/".join(tail)[:-4] if "/".join(tail).endswith(".git") else "/".join(tail)
+
+
+def user_glias(home: Path) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    """`glias:` from ~/.neuroflow/user.yaml: the usable `{name, repo}` entries, and each entry it ignores with why (a
+    name that is not a glia's name, a repository that is neither org/repo nor a git URL — a local folder never — a
+    name used twice)."""
+    text = read_text(home / ".neuroflow" / "user.yaml") or ""
+    good: list[dict[str, str]] = []
+    ignored: list[dict[str, str]] = []
+    for entry in user_maps(text, "glias"):
+        name, repo = entry.get("name", ""), entry.get("repo", "")
+        why = ("the name must be a glia's name (a-z, 0-9, -, at most 40)" if not GLIA_NAME_RE.match(name)
+               else "repo must be org/repo or a git URL (https or ssh), never a folder"
+               if not (ORG_REPO_RE.match(repo) or GLIA_URL_RE.match(repo)) or ".." in repo.split("/")
+               else "the name is used twice" if any(g["name"] == name for g in good) else None)
+        if why:
+            shown = repo if ORG_REPO_RE.match(repo) or GLIA_URL_RE.match(repo) else "(not shown)"
+            ignored.append({"name": name[:40], "repo": shown[:120], "why": why})
+        else:
+            good.append({"name": name, "repo": repo})
     return good, ignored
 
 
@@ -1069,18 +1105,25 @@ class AppData:
             raise DataError(403, "settings are private: not on a shared screen")
         user = self.user()
         values = {}
+        glias, glias_ignored = user_glias(self.home)
         for key, allowed in USER_KEYS.items():
             if allowed == "list":
                 values[key] = self.user_list(key)
+            elif key == "glias":
+                values[key] = [g["name"] for g in glias]
             else:
                 values[key] = user.get(key) or None
         flowie = self.flowie_root()
         machines, ignored = user_machines(self.home)
         return {"settings": read_json(flowie / "app" / "settings.json", {}) or {}, "user": values,
-                "flowie": flowie.is_dir(), "user_keys": {k: (list(v) if v != "list" else "list") for k, v in USER_KEYS.items()},
+                "flowie": flowie.is_dir(),
+                "user_keys": {k: (list(v) if isinstance(v, tuple) else v) for k, v in USER_KEYS.items()},
                 # read-only here: the machines this person reaches over SSH, and this machine's own consent to run the
                 # agent for a person who reaches it (neuroflow-core → Personal layer)
-                "machines": machines, "machines_ignored": ignored, "agent_remote": user.get("agent_remote") or None}
+                "machines": machines, "machines_ignored": ignored, "agent_remote": user.get("agent_remote") or None,
+                # read-only too: the person's glias, each {name, repo} (repo as org/repo, never a folder)
+                "glias": [{"name": g["name"], "repo": glia_repo_name(g["repo"])} for g in glias],
+                "glias_ignored": glias_ignored}
 
     def set_settings(self, ctx: Context, body: dict) -> dict:
         if ctx.screen:
@@ -1104,7 +1147,11 @@ class AppData:
         for key, value in user.items():
             allowed = USER_KEYS.get(key)
             if allowed is None:
-                raise DataError(400, f"{key!r} is not a user.yaml key the app may write ({', '.join(USER_KEYS)})")
+                raise DataError(400, f"{key!r} is not a user.yaml key the app may write "
+                                     f"({', '.join(k for k, v in USER_KEYS.items() if v != 'read-only')})")
+            if allowed == "read-only":
+                raise DataError(400, f"{key} is read-only in the app: edit {key}: in ~/.neuroflow/user.yaml "
+                                     "(/neuroflow:glia --new adds a glia)")
             if allowed == "list":
                 items = value if isinstance(value, list) else []
                 if not isinstance(value, list) or any(not isinstance(i, str) or not ORG_REPO_RE.match(i) for i in items):
