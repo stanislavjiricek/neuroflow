@@ -43,7 +43,7 @@
 .ap-nav__link:hover, .ap-nav__link:focus-visible { color: var(--ap-ink); }
 .ap-nav__link.is-current { color: var(--ap-ink); border-left: 2px solid var(--ap-ink); padding-left: calc(var(--ap-3) - 1px); font-weight: 400; }
 .ap-nav__link.is-later { color: var(--ap-quieter); }
-.ap-nav__section { margin: var(--ap-6) 0 var(--ap-2); padding-top: var(--ap-3); border-top: 1px solid var(--ap-rule); font: 400 var(--ap-t-micro) / var(--ap-l-micro) var(--ap-mono); letter-spacing: var(--ap-track-label); text-transform: uppercase; color: var(--ap-quieter); }
+.ap-nav__section { margin: var(--ap-5) 0 var(--ap-2); padding-top: var(--ap-3); border-top: 1px solid var(--ap-rule); font: 400 var(--ap-t-micro) / var(--ap-l-micro) var(--ap-mono); letter-spacing: var(--ap-track-label); text-transform: uppercase; color: var(--ap-quieter); }
 .ap-count { font: 400 var(--ap-t-micro) / 18px var(--ap-mono); min-width: 18px; padding: 0 5px; border-radius: var(--ap-r-pill); background: var(--ap-ink); color: var(--ap-stage); text-align: center; }
 
 .ap-main { min-width: 0; padding: var(--ap-8) var(--ap-10) var(--ap-16); }

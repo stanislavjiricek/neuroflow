@@ -70,12 +70,28 @@ export function Header() {
   )
 }
 
+/** The navigation's sections, in order: your work first, then the team, knowledge, the lab and neuroflow itself. */
+export const NAV_SECTIONS: { label: string | null; names: string[] }[] = [
+  { label: null, names: ['home', 'project', 'board', 'inbox', 'ai'] },
+  { label: 'Together', names: ['meetings', 'lounge', 'team', 'notifications'] },
+  { label: 'Knowledge', names: ['wiki', 'search', 'decisions', 'paper', 'figures', 'integrity', 'release', 'finance', 'glia'] },
+  { label: 'Lab', names: ['lab'] },
+  { label: 'neuroflow', names: ['news', 'health', 'settings'] },
+]
+
 export function Nav() {
   const ctx = api.context().data.value
   const current = route.value.name
   const inbox = inboxCount.value
-  const main = ROUTES.filter(r => !r.later && !r.hidden && !(ctx?.screen && r.private))
+  const shown = ROUTES.filter(r => !r.later && !r.hidden && !(ctx?.screen && r.private))
   const later = ROUTES.filter(r => r.later && !r.hidden)
+  const placed = new Set(NAV_SECTIONS.flatMap(s => s.names))
+  // a route no section names (a new one) joins the first section, so nothing ever drops out of the navigation
+  const sections = NAV_SECTIONS.map((s, i) => ({
+    label: s.label,
+    routes: shown.filter(r => s.names.includes(r.name) || (i === 0 && !placed.has(r.name)))
+      .sort((a, b) => (s.names.indexOf(a.name) + 1 || 99) - (s.names.indexOf(b.name) + 1 || 99)),
+  })).filter(s => s.routes.length)
   const item = (r: (typeof ROUTES)[number]) => (
     <li key={r.name}>
       <Link
@@ -92,9 +108,16 @@ export function Nav() {
   )
   return (
     <nav class="ap-nav" aria-label="Views">
-      <ul class="ap-nav__list">{main.map(item)}</ul>
-      <p class="ap-nav__section" id="ap-nav-later">Coming</p>
-      <ul class="ap-nav__list is-later" aria-labelledby="ap-nav-later">{later.map(item)}</ul>
+      {sections.map((s, i) => s.label
+        ? [
+          <p key={`h${i}`} class="ap-nav__section" id={`ap-nav-${i}`}>{s.label}</p>,
+          <ul key={`l${i}`} class="ap-nav__list" aria-labelledby={`ap-nav-${i}`}>{s.routes.map(item)}</ul>,
+        ]
+        : <ul key={`l${i}`} class="ap-nav__list">{s.routes.map(item)}</ul>)}
+      {later.length > 0 && <>
+        <p class="ap-nav__section" id="ap-nav-later">Coming</p>
+        <ul class="ap-nav__list is-later" aria-labelledby="ap-nav-later">{later.map(item)}</ul>
+      </>}
     </nav>
   )
 }
