@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   agendaItems, byLevel, countdownText, curtained, followedStop, meetingsOn, monthGrid, parseAction, parseShorthand,
-  secondsUntil, shiftMonth, startOf, step, titleCountdown, withPrefix,
+  rowKey, scheduleText, secondsUntil, shiftMonth, startOf, step, titleCountdown, withPrefix,
 } from './model'
 
 const at = (s: string) => new Date(s)
@@ -38,6 +38,7 @@ describe('the tab title', () => {
     expect(titleCountdown(rows, at('2026-11-27T10:20:00'))).toBe('10 min · Journal club · ')
     expect(titleCountdown(rows.slice(0, 1), at('2026-11-27T10:20:00'))).toBe('now · Lab meeting · ')
     expect(titleCountdown(rows.slice(0, 1), at('2026-11-27T11:00:00'))).toBeNull()
+    expect(titleCountdown([{ ...rows[0]!, cancelled: true }], at('2026-11-27T10:00:00'))).toBeNull()
   })
 
   it('replaces its own prefix and leaves the rest of the title', () => {
@@ -122,5 +123,17 @@ describe('the calendar', () => {
     expect(meetingsOn(rows, '2026-11-27').map(r => r.level)).toEqual(['hive:x', 'project'])
     expect(byLevel(rows, 'all')).toHaveLength(3)
     expect(byLevel(rows, 'flowie')).toHaveLength(1)
+  })
+})
+
+describe('recurring series', () => {
+  it('names a schedule in words', () => {
+    expect(scheduleText({ interval: 1, weekday: 'mon', time: '10:00' })).toBe('every Monday at 10:00')
+    expect(scheduleText({ interval: 2, weekday: 'thu', time: '15:00', until: '2027-01-14' })).toBe('every 2 weeks on Thursday at 15:00 until 2027-01-14')
+  })
+
+  it('keys a date without a file apart from every file', () => {
+    expect(rowKey({ level: 'hive:x', file: null, series: 'weekly', occurrence: '2026-11-30' })).toBe('hive:x|weekly@2026-11-30')
+    expect(rowKey({ level: 'hive:x', file: '2026-11-30-weekly.md', series: 'weekly', occurrence: '2026-11-30' })).toBe('hive:x|2026-11-30-weekly.md')
   })
 })

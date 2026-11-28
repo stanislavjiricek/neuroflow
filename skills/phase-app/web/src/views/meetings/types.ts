@@ -1,12 +1,13 @@
 // What the meetings area of the server sends (skills/phase-app/scripts/app_area_meetings.py), key for
 // key. The mock (src/mock/meetings.ts) sends exactly these shapes.
 
-export type MeetingState = 'now' | 'next' | 'upcoming' | 'not-closed' | 'closed' | 'undated'
+export type MeetingState = 'now' | 'next' | 'upcoming' | 'not-closed' | 'closed' | 'undated' | 'cancelled' | 'past'
 export type LevelKind = 'project' | 'flowie' | 'hive'
 
 // ── GET /api/meetings/all ─────────────────────────────────────────────────────────────────────
 export interface MeetingRow {
-  file: string
+  /** null: a series' date nobody has opened yet (POST /api/meetings/occurrence `open` writes its file) */
+  file: string | null
   title: string
   date: string | null
   duration?: number | string | null
@@ -28,13 +29,99 @@ export interface MeetingRow {
   minutes: number
   starts_in: number | null
   state: MeetingState
+  /** the recurring series this date belongs to (its slug), and the date (YYYY-MM-DD) */
+  series: string | null
+  occurrence: string | null
+  cancelled: boolean
+  reason: string | null
+}
+
+/** A recurring series: a template of meetings/config.json with a schedule (meeting_series.py). */
+export interface Schedule {
+  every: 'week'
+  interval: number
+  weekday: Weekday
+  /** HH:MM, local wall time */
+  time: string
+  starts: string
+  until?: string
+}
+
+export type Weekday = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun'
+
+export interface Series {
+  level: string
+  level_kind: LevelKind
+  level_name: string
+  private: boolean
+  slug: string
+  name: string
+  duration: number
+  location: string | null
+  agenda_template: string
+  tags: string[]
+  schedule: Schedule
 }
 
 export interface MeetingsAll {
   now: string
   levels: { key: string; kind: LevelKind; name: string }[]
   meetings: MeetingRow[]
-  next: Pick<MeetingRow, 'level' | 'file' | 'title' | 'start' | 'minutes' | 'state'> | null
+  series: Series[]
+  next: Pick<MeetingRow, 'level' | 'file' | 'title' | 'start' | 'minutes' | 'state' | 'series' | 'occurrence'> | null
+}
+
+// ── POST /api/meetings/occurrence and /api/meetings/series ────────────────────────────────────
+export type OccurrenceAction = 'open' | 'cancel' | 'restore' | 'set'
+
+export interface Occurrence {
+  series: string
+  name: string
+  date: string
+  time: string
+  start: string
+  duration: number
+  location: string | null
+  cancelled: boolean
+  reason: string | null
+  moved: boolean
+  room_changed: boolean
+  file: string | null
+}
+
+export interface OccurrenceResult {
+  level: string
+  action: OccurrenceAction
+  written: string[]
+  occurrence: Occurrence
+  /** open: the meeting file, and whether this call wrote it */
+  file?: string
+  created?: boolean
+  sync: 'local' | 'private' | 'live' | 'pending' | 'none'
+  needs_push: boolean
+}
+
+export interface SeriesFields {
+  level: string
+  slug?: string
+  name: string
+  weekday: Weekday
+  time: string
+  interval: number
+  duration: number
+  location: string
+  agenda_template: string
+  starts?: string
+}
+
+export interface SeriesResult {
+  level: string
+  action: 'define'
+  created: boolean
+  written: string[]
+  series: Omit<Series, 'level' | 'level_kind' | 'level_name' | 'private' | 'tags'> & { default_tags?: string[] }
+  sync: 'local' | 'private' | 'live' | 'pending' | 'none'
+  needs_push: boolean
 }
 
 // ── GET /api/meetings/detail ──────────────────────────────────────────────────────────────────
@@ -64,6 +151,11 @@ export interface Stop {
 }
 
 export interface MeetingDetail {
+  /** a meeting of a series on one of its dates: the room and the time are that date's to change */
+  series: string | null
+  occurrence: string | null
+  cancelled: boolean
+  reason: string | null
   level: string
   level_kind: LevelKind
   level_name: string

@@ -111,6 +111,28 @@
 .ap-mclose__pick { margin-left: auto; }
 .ap-mclose__decisions li { font-size: var(--ap-t-data); padding: 2px 0 2px var(--ap-3); border-left: 1px solid var(--ap-rule-strong); }
 
+/* ── recurring series ───────────────────────────────────────────────────────────────────── */
+.ap-mrow.is-cancelled .ap-mrow__title, .ap-cal__meeting.is-cancelled .ap-cal__title, .ap-cal__chosen-title.is-cancelled { text-decoration: line-through; color: var(--ap-quiet); }
+.ap-mrow__reason { color: var(--ap-quiet); font-size: var(--ap-t-small); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+button.ap-mrow__link { background: none; border: 0; padding: 0; font: inherit; text-align: left; cursor: pointer; }
+button.ap-mrow__link:hover .ap-mrow__title { text-decoration: underline; }
+.ap-mrow.is-cancelled button.ap-mrow__link:hover .ap-mrow__title { text-decoration: line-through underline; }
+.ap-mnext__date { background: none; border: 0; padding: 0; font-family: inherit; text-align: left; cursor: pointer; }
+.ap-mnext__date:hover { text-decoration: underline; }
+.ap-mseries__list { display: flex; flex-direction: column; }
+.ap-mseries__list li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ap-1) var(--ap-3); padding: var(--ap-2) 0; border-bottom: 1px solid var(--ap-rule); font-size: var(--ap-t-data); }
+.ap-mseries__name { color: var(--ap-ink); font-size: var(--ap-t-body); }
+.ap-mseries__facts { color: var(--ap-quiet); flex: 1; min-width: 0; }
+.ap-mseries-form, .ap-mdate { width: min(640px, calc(100vw - 32px)); --ap-quieter: var(--nf-mute); }
+.ap-mseries-form textarea { padding: var(--ap-2) var(--ap-3); min-height: 120px; resize: vertical; border: 1px solid var(--ap-rule); border-radius: var(--ap-r-field); background: var(--ap-field); color: var(--ap-ink); font: 400 var(--ap-t-data) / var(--ap-l-data) var(--ap-mono); }
+.ap-mseries-form textarea::placeholder { color: var(--ap-quieter); }
+.ap-mseries-form textarea:focus-visible { outline-offset: 0; border-color: var(--ap-quiet); }
+.ap-mdate__when { display: flex; flex-wrap: wrap; gap: var(--ap-1) var(--ap-4); color: var(--ap-quiet); font-size: var(--ap-t-data); }
+.ap-mdate__cancelled { display: inline-flex; align-items: center; gap: var(--ap-1); color: var(--ap-ink); }
+.ap-mdate__row { display: flex; flex-wrap: wrap; gap: var(--ap-3); align-items: flex-end; }
+.ap-mdate__row .ap-field { flex: 1; min-width: 180px; }
+.ap-mdate__first { align-self: flex-start; }
+
 /* ── the projector ──────────────────────────────────────────────────────────────────────── */
 .ap-projector { position: fixed; inset: 0; z-index: 40; max-width: none; display: flex; flex-direction: column; gap: var(--ap-6); padding: clamp(16px, 4vw, 56px); background: var(--ap-stage); overflow: auto; }
 .ap-projector__head { display: flex; flex-direction: column; gap: var(--ap-2); }

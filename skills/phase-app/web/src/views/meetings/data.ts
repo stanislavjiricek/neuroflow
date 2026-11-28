@@ -7,11 +7,12 @@ import { signal } from '@preact/signals'
 import { postJson } from '../../api/client'
 import { boardUrl } from '../../store/data'
 import { optimistic } from '../../store/optimistic'
-import { query, type Query } from '../../store/query'
+import { invalidate, query, type Query } from '../../store/query'
 import { requestPush } from '../../store/tasks'
 import { toast } from '../../store/toasts'
 import type {
-  CloseResult, LiveKind, LiveResult, LiveState, MeetingDetail, MeetingsAll, Presence, TaskFromItem, TaskResult,
+  CloseResult, LiveKind, LiveResult, LiveState, MeetingDetail, MeetingsAll, OccurrenceAction, OccurrenceResult, Presence,
+  SeriesFields, SeriesResult, TaskFromItem, TaskResult,
 } from './types'
 
 const enc = encodeURIComponent
@@ -112,4 +113,49 @@ export async function closeMeeting(level: string, file: string, choice: CloseCho
     for (const l of result.push) requestPush(l)
   }
   return result
+}
+
+// ── recurring series ──────────────────────────────────────────────────────────────────────────
+/** After a series write: the meetings reread, and a hive change that waits offers its push (the person's yes). */
+function saved(level: string, sync: string, what: string): void {
+  invalidate('/api/meetings')
+  query('/api/sync').invalidate()
+  if (sync === 'pending') toast(`${what}: it waits for a push you confirm`, { action: { label: 'Push now', run: () => requestPush(level) } })
+  else toast(what)
+}
+
+export interface DateChange {
+  level: string
+  series: string
+  date: string
+  action: OccurrenceAction
+  reason?: string
+  location?: string
+  time?: string
+}
+
+const DONE: Record<OccurrenceAction, string> = { open: 'Opened', cancel: 'Cancelled', restore: 'Back on', set: 'Changed' }
+
+/** One date of a series: open (writes its meeting file once), cancel, restore, or another room or time. */
+export async function changeDate(body: DateChange, title: string): Promise<OccurrenceResult | null> {
+  try {
+    const result = await postJson<OccurrenceResult>('/api/meetings/occurrence', body)
+    if (result.written.length) saved(body.level, result.sync, `${DONE[body.action]}: ${title}, ${body.date}`)
+    return result
+  } catch (error) {
+    toast(`Could not change ${title} on ${body.date}: ${error instanceof Error ? error.message : String(error)}`, { kind: 'error' })
+    return null
+  }
+}
+
+/** A series added, or one changed: only what the form names changes in meetings/config.json. */
+export async function saveSeries(body: SeriesFields): Promise<SeriesResult | null> {
+  try {
+    const result = await postJson<SeriesResult>('/api/meetings/series', body)
+    saved(body.level, result.sync, `${result.created ? 'Added the series' : 'Saved the series'} “${result.series.name}”`)
+    return result
+  } catch (error) {
+    toast(`Could not save the series: ${error instanceof Error ? error.message : String(error)}`, { kind: 'error' })
+    return null
+  }
 }

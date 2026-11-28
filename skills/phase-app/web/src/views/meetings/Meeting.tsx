@@ -23,6 +23,7 @@ import { closeMeeting, following, meetingPath, meetingsApi, ownStop, sendLive, s
 import { StateMark, consentText, useNow } from './Meetings'
 import { agendaItems, countdownText, followedStop, parseAction, parseShorthand, secondsUntil, step, whenText } from './model'
 import type { CloseResult, LiveLine, LiveState, MeetingDetail, MeetingState, Stop } from './types'
+import { DateDialog, dateFor, dateOfDetail, seriesDialog } from './Series'
 
 // ── what the view has open ────────────────────────────────────────────────────────────────────
 export interface TaskDraft {
@@ -41,10 +42,11 @@ export interface TaskDraft {
 export const taskDraft = signal<TaskDraft | null>(null)
 export const closing = signal(false)
 /** True while this area's own dialogs hold the keys. */
-export const meetingDialog = () => dialogOpen.value || taskDraft.value !== null || closing.value
+export const meetingDialog = () => dialogOpen.value || taskDraft.value !== null || closing.value || seriesDialog()
 
 function stateOf(detail: MeetingDetail, now: Date): MeetingState {
   if (detail.closed) return 'closed'
+  if (detail.cancelled) return 'cancelled'
   const s = secondsUntil(detail.start, now)
   if (s === null) return 'undated'
   if (s > 0) return 'upcoming'
@@ -486,6 +488,7 @@ export function Meeting({ peek = false }: { peek?: boolean }) {
             >
               <Link to={href('/meetings')} class="ap-btn is-quiet is-small">All meetings <Kbd keys="u" /></Link>
               <Link to={href(meetingPath(d.level, d.file, true))} class="ap-btn is-quiet is-small">Projector <Kbd keys="shift+p" /></Link>
+              {d.series && !d.closed && !d.screen && <button type="button" class="ap-btn is-quiet is-small" aria-haspopup="dialog" onClick={() => (dateFor.value = dateOfDetail(d))}>Room and time</button>}
               {!d.closed && !d.screen && <button type="button" class="ap-btn is-small" onClick={() => (closing.value = true)}>Close the meeting <Kbd keys="shift+c" /></button>}
             </PageHead>
             <div class="ap-meeting__top">
@@ -544,6 +547,7 @@ export function Meeting({ peek = false }: { peek?: boolean }) {
             </div>
             <TaskForm detail={d} />
             <CloseDialog detail={d} />
+            <DateDialog />
             <p class="ap-legend">
               <Kbd keys="j" /><Kbd keys="k" /> agenda · <Kbd keys="t" /> make a task · <Kbd keys="i" /> type a live line · <Kbd keys="f" /> follow · <Kbd keys="shift+p" /> projector · <Kbd keys="shift+c" /> close ·
               <Glyph name="current" /> current item {ctx?.screen ? '· shared screen: nothing private shown' : ''}

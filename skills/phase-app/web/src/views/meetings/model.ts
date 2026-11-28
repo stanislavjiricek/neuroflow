@@ -5,7 +5,7 @@
 import type { GlyphName } from '../../design/Glyph'
 import { dateFormat } from '../../lib/dates'
 import type { AgendaItem } from '../../design/rings'
-import type { LiveState, MeetingRow, MeetingState, Stop } from './types'
+import type { LiveState, MeetingRow, MeetingState, Schedule, Stop, Weekday } from './types'
 
 // ── time ──────────────────────────────────────────────────────────────────────────────────────
 /** A meeting's start as local wall time (meeting dates carry no zone). */
@@ -54,10 +54,10 @@ export const TITLE_WINDOW = 600
  * The tab title's prefix while a meeting starts within ten minutes (or runs): "8 min · Lab meeting · ".
  * null otherwise. A closed meeting never counts.
  */
-export function titleCountdown(rows: Pick<MeetingRow, 'title' | 'start' | 'minutes' | 'closed'>[], now: Date = new Date()): string | null {
+export function titleCountdown(rows: (Pick<MeetingRow, 'title' | 'start' | 'minutes' | 'closed'> & { cancelled?: boolean })[], now: Date = new Date()): string | null {
   let best: { s: number; title: string; running: boolean } | null = null
   for (const row of rows) {
-    if (row.closed) continue
+    if (row.closed || row.cancelled) continue
     const s = secondsUntil(row.start, now)
     if (s === null) continue
     const running = s <= 0 && -s < row.minutes * 60
@@ -79,10 +79,30 @@ export function withPrefix(title: string, prefix: string | null, previous: strin
 // ── states ────────────────────────────────────────────────────────────────────────────────────
 export const STATE_WORD: Record<MeetingState, string> = {
   now: 'now', next: 'next', upcoming: 'upcoming', 'not-closed': 'not closed', closed: 'closed', undated: 'no date',
+  cancelled: 'cancelled', past: 'past',
 }
 
 export const STATE_GLYPH: Record<MeetingState, GlyphName> = {
   now: 'current', next: 'next', upcoming: 'not-started', 'not-closed': 'warn', closed: 'visited', undated: 'none',
+  cancelled: 'none', past: 'none',
+}
+
+// ── recurring series ──────────────────────────────────────────────────────────────────────────
+/** One row's key in a list: its file, or a series' date that has none yet. */
+export function rowKey(row: Pick<MeetingRow, 'level' | 'file' | 'series' | 'occurrence'>): string {
+  return `${row.level}|${row.file ?? `${row.series ?? ''}@${row.occurrence ?? ''}`}`
+}
+
+export const WEEKDAYS: { key: Weekday; name: string }[] = [
+  { key: 'mon', name: 'Monday' }, { key: 'tue', name: 'Tuesday' }, { key: 'wed', name: 'Wednesday' },
+  { key: 'thu', name: 'Thursday' }, { key: 'fri', name: 'Friday' }, { key: 'sat', name: 'Saturday' }, { key: 'sun', name: 'Sunday' },
+]
+
+/** "every Monday at 10:00", "every 2 weeks on Monday at 10:00", "… until 2027-06-29". */
+export function scheduleText(s: Pick<Schedule, 'interval' | 'weekday' | 'time' | 'until'>): string {
+  const day = WEEKDAYS.find(w => w.key === s.weekday)?.name ?? s.weekday
+  const every = s.interval > 1 ? `every ${s.interval} weeks on ${day}` : `every ${day}`
+  return `${every} at ${s.time}${s.until ? ` until ${s.until}` : ''}`
 }
 
 // ── the live shorthands ───────────────────────────────────────────────────────────────────────
