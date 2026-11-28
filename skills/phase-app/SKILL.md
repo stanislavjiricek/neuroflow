@@ -94,7 +94,7 @@ JSON; errors are `{error, finding?}` with a 4xx or 5xx status. Levels are `proje
 | `POST /api/claude/ask` `{context, prompt, thread?}` | a background `claude -p` job, read-only tools; `GET /api/jobs/{id}/stream` streams it; the thread is kept in `flowie/app/threads/`. A `context.object` is checked and named in the prompt (**The AI area** → Claude on any object) |
 | `POST /api/bridge` `{command}` | appends the command to `~/.neuroflow/app/requests.jsonl` for the mod to offer in the live session |
 | `GET /api/ai/sessions` | the live Claude Code sessions on this machine (the mod's heartbeats under 30 s old), one per project: `[{project, root_key, at}]` — the card id, the queue's key of its folder, the time; never a folder |
-| `POST /api/ai/give` `{project?, slug \| title+notes, object?, to?, tools?, limits?, data?}` | gives a task to Claude: `to: auto` (the default) routes it to the project's live session when its heartbeat is fresh, else to the background queue; `session`, `background` choose. A `title` makes a new project task first, through `tasks.py`; `object` (`{kind, id, level?, project?, title}`) goes into its notes. Answers `{route, slug, project, item}` |
+| `POST /api/ai/give` `{project?, slug \| title+notes, object?, to?, tools?, limits?, data?}` | gives a task to Claude: `to: auto` (the default) routes it to the project's live session when its heartbeat is fresh, else to the background queue; `session`, `background` choose. A `title` makes a new project task first, through `tasks.py`; `object` (`{kind, id, level?, project?, title}`) goes into its notes. A task object on the flowie or a hive board is a board run instead (**Board runs** below): no project task, no queue item, `{route: "board", job, stream, thread, slug, level}`. Answers `{route, slug, project, item}` |
 | `GET /api/ai/centre` | the command centre: every queue item on this machine, open or closed today, each `{key, project, project_name, machine?, slug, title, state, outcome?, started?, finished?, usd, turns, limits, log_tail, …}`; every reachable machine's items (`machine`) and every glia's (`glia`, `glia_machine`: **Glias**); and `{spent_today, budget_today, held, parallel, sessions}` |
 | `POST /api/visibility` `{client, visible}` | the window is shown or hidden (the sync engine checks less often) |
 | `POST /api/sync/retry` `{level}` | after the person settled a conflict card, pull again |
@@ -392,8 +392,18 @@ script the live session runs (`agent-start`, `agent-done`, `reply`; `--help` lis
   ask panel about it. *Ask* sends it as `context.object` on `POST /api/claude/ask` and `POST /api/ai/session`; both
   check it (`ask_object`: a known kind, an id of at most 200 characters, a one-line title of at most 300, no file
   path anywhere; 400 otherwise) and the background run's prompt names it. *Give a task* sends
-  `POST /api/ai/give`: a project task as `{project?, slug, to: "auto"}`, anything else as
-  `{title: <instruction>, notes: <the object as text>, object, to: "auto"}`, and shows the answer's `route`.
+  `POST /api/ai/give`: a project task as `{project?, slug, to: "auto"}`, a task on the flowie or a hive board as
+  `{title: <the request>, object, to: "auto"}` (a board run, below), anything else as
+  `{title: <instruction>, notes: <the object as text>, object, to: "auto"}`, and shows the answer's `route`. For a
+  flowie or hive task the panel also offers *Mark done* and *Archive*: the board's own `POST /api/tasks/move`, no run.
+- **Board runs:** a request about a task on the flowie or a hive board changes that task on its own board. A short
+  read-only run (`start_job`: Read, Glob and Grep, no worktree, no project task, no queue item) gets the task's file,
+  the board's columns and the request, and ends with `## Summary` and `## Board actions`, one line each: `move
+  <column>`, `archive`, `set <field>=<value>`, `unset <field>`, `note <line>`, `add <title>` (a new task on the same
+  board). `parse_board_actions` keeps only those (at most 10; never the `agent` block), and `apply_board_actions`
+  applies them to that one task, on that board only, through the board's own write path (`app_server.task_write`:
+  `tasks.py`, the commit, the sync and its push rules, so a hive change waits for the person's push as any other).
+  The request and the answer, with each action done or not done and why, are kept as a thread.
 - **Fix this:** `POST /api/ai/fix {kind, text, files?, level?}` hands a finding, a needs-attention line or a sync
   conflict to the live session the same way.
 - **Triage and health drafts:** `POST /api/ai/triage {items}` asks a background run to suggest an action for each
@@ -409,7 +419,9 @@ script the live session runs (`agent-start`, `agent-done`, `reply`; `--help` lis
   output, in a worktree on `agent/{slug}`; read rules keep it out of `raw_roots` unless `ai_processing` allows
   participant data. The app commits the worktree as `neuroflow agent`. Accept merges the branch into the person's
   checked-out branch: the merge commit is built from trees and checked out with a two-way read-tree, so the board's
-  staged moves and every other local change stay as they were, and a conflict changes nothing.
+  staged moves and every other local change stay as they were, and a conflict changes nothing. A run that changed no
+  file leaves nothing behind: its worktree and branch go as soon as it ends (`cleaned` on the queue item), and Accept
+  then only moves the task to `done` (`merged_into: null`).
 - **Outcomes** (commands/tasks.md → **The agent as an assignee**, Outcomes): the prompt asks for `## Outcome`
   (`review`, `meeting`, `followup`, `blocked`, `question`) and its sections; `parse_report` reads
   `{kind, summary, questions, followups, meeting?, reason?}` (anything malformed reads as `review`), and
@@ -437,6 +449,7 @@ script the live session runs (`agent-start`, `agent-done`, `reply`; `--help` lis
   blocked), *Running* (the last steps, turns and cost against the run's limits), *Queue* and *Done today*, each item
   with its project's badge (and its machine's, for an item of another machine), the live sessions, the day's spending and the
   controls for `parallel` and the budget. A row of another project acts with its `project`.
-- **Never:** a run on the person's branch, a push, a commit by the model, a write to the flowie or a hive, an agent
-  run that starts on its own from a task that arrived by pull. Every AI route answers 403 on a shared screen, and every
+- **Never:** a run on the person's branch, a push, a commit by the model, a write by the model to the flowie or a
+  hive (a board run's actions are the app's writes, on the one task asked about), an agent run that starts on its own
+  from a task that arrived by pull. Every AI route answers 403 on a shared screen, and every
   GET only reads.

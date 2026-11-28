@@ -701,6 +701,105 @@ class App:
         return text
 
 
+# ── board writes ───────────────────────────────────────────────────────────────────────────────
+
+def task_write(app: "App", ctx: Context, action: str, body: dict) -> dict:
+    """A board write (POST /api/tasks/{take|move|add|edit}) through tasks.py, committed and synced the way the board
+    does it. Module-level, so the AI area applies a run's board actions through exactly this path."""
+    data = app.data
+    tk = script("tasks")
+    today = data.today().isoformat()
+    handle = data.handle()
+    if action == "take":
+        hive = str(body.get("hive") or "")
+        hive_folder = hive[len("hive:"):] if hive.startswith("hive:") else hive
+        data.level(ctx, "flowie")
+        slug = task_slug(body.get("slug"))
+        with app.engine.locked("flowie"):
+            try:
+                result = asdict(tk.take(data.home, hive_folder or None, slug, today, commit=False))
+            except tk.Finding as exc:
+                raise DataError(409, str(exc), str(exc)) from exc
+            except tk.UsageError as exc:
+                raise DataError(400, str(exc)) from exc
+            sync = record(app, "flowie", [result["path"]], f"tasks: take {slug}", None)
+        app.poll()
+        return {**result, **sync}
+    if action not in ("move", "add", "edit"):
+        raise DataError(404, f"no route /api/tasks/{action}")
+    lv = data.level(ctx, body.get("level") if isinstance(body.get("level"), str) else None)
+    if lv.kind == "repo":
+        raise DataError(409, f"the board of {lv.name} is read-only here: open that repository with /app to change it",
+                        "read-only")
+    key = app.sync_key(lv)
+    with app.engine.locked(key):
+        try:
+            if action == "move":
+                move = tk.move(lv.kind, lv.root, task_slug(body.get("slug")), str(body.get("to") or ""), today,
+                               commit=False, home=data.home)
+                result = asdict(move)
+                paths = [result["path_from"], result["path_to"]]
+                message = f"tasks: move {result['slug']} → {result['to']}"
+                if move.pointer:
+                    hive_move = move.pointer["hive"]
+                    hive_root = tk.hive_for(data.home, move.pointer["ref"].split("#")[0][len("hive:"):])
+                    if hive_root is not None and hive_move.get("moved"):
+                        own = owner_of(hive_root / hive_move["path_to"]) == handle
+                        result["hive_sync"] = record(app, f"hive:{hive_root.name}",
+                                                          [hive_move["path_from"], hive_move["path_to"]],
+                                                          f"tasks: move {hive_move['slug']} → {hive_move['to']}",
+                                                          "task", own)
+                    paths = sorted({result["path_from"], result["path_to"]})
+                    message = f"tasks: move pointer {result['slug']} → {result['to']}"
+                if not move.moved:
+                    app.poll([lv])
+                    return {**result, "sync": "none", "needs_push": False}
+                own = owner_of(lv.root / result["path_to"]) == handle and handle is not None
+            elif action == "add":
+                fields = {k: body[k] for k in tk.EDITABLE if k in body}
+                change = tk.add(lv.kind, lv.root, fields, today, body.get("column"), str(body.get("notes") or ""),
+                                commit=False)
+                result = asdict(change)
+                paths, message, own = [result["path"]], f"tasks: add {result['slug']}", False
+            else:
+                fields = body.get("fields") or {}
+                if not isinstance(fields, dict):
+                    raise DataError(400, "fields must be an object")
+                notes = body.get("notes")
+                change = tk.edit(lv.kind, lv.root, task_slug(body.get("slug")), fields, today,
+                                 notes if isinstance(notes, str) else None, commit=False)
+                result = asdict(change)
+                if "nothing changed" in result["notes"]:
+                    return {**result, "sync": "none", "needs_push": False}
+                paths, message = [result["path"]], f"tasks: edit {result['slug']}"
+                own = handle is not None and change.owner == handle
+        except tk.Finding as exc:
+            raise DataError(409, str(exc), str(exc)) from exc
+        except tk.UsageError as exc:
+            raise DataError(400, str(exc)) from exc
+        prefix = "" if lv.kind != "project" else ".neuroflow/"
+        sync = record(app, key, [prefix + p for p in paths], message, "task", own)
+    data.invalidate(lv)
+    app.poll([lv])
+    return {**result, **sync}
+
+def record(app: "App", key: str, paths: list[str], message: str, category: str | None, own: bool = False) -> dict:
+    engine = app.engine
+    if key not in engine.repos:
+        app.refresh_repos()
+    if key not in engine.repos:
+        return {"sync": "local", "needs_push": False}
+    return engine.record(key, paths, message, category, own)
+
+def owner_of(path: Path) -> str | None:
+    return script("tasks").frontmatter(app_data.read_text(path) or "").get("owner") or None
+
+def task_slug(value) -> str:
+    if not isinstance(value, str) or not re.match(r"^[a-z0-9][a-z0-9-]{0,80}$", value):
+        raise DataError(400, "slug must be a task slug (a-z, 0-9, -)")
+    return value
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "neuroflow-app"
     sys_version = ""
@@ -1084,98 +1183,10 @@ class Handler(BaseHTTPRequestHandler):
         return key
 
     def task_write(self, action: str, ctx: Context, body: dict) -> dict:
-        app, data = self.app, self.app.data
-        tk = script("tasks")
-        today = data.today().isoformat()
-        handle = data.handle()
-        if action == "take":
-            hive = str(body.get("hive") or "")
-            hive_folder = hive[len("hive:"):] if hive.startswith("hive:") else hive
-            data.level(ctx, "flowie")
-            slug = self.slug(body.get("slug"))
-            with app.engine.locked("flowie"):
-                try:
-                    result = asdict(tk.take(data.home, hive_folder or None, slug, today, commit=False))
-                except tk.Finding as exc:
-                    raise DataError(409, str(exc), str(exc)) from exc
-                except tk.UsageError as exc:
-                    raise DataError(400, str(exc)) from exc
-                sync = self.record("flowie", [result["path"]], f"tasks: take {slug}", None)
-            app.poll()
-            return {**result, **sync}
-        if action not in ("move", "add", "edit"):
-            raise DataError(404, f"no route /api/tasks/{action}")
-        lv = data.level(ctx, body.get("level") if isinstance(body.get("level"), str) else None)
-        if lv.kind == "repo":
-            raise DataError(409, f"the board of {lv.name} is read-only here: open that repository with /app to change it",
-                            "read-only")
-        key = app.sync_key(lv)
-        with app.engine.locked(key):
-            try:
-                if action == "move":
-                    move = tk.move(lv.kind, lv.root, self.slug(body.get("slug")), str(body.get("to") or ""), today,
-                                   commit=False, home=data.home)
-                    result = asdict(move)
-                    paths = [result["path_from"], result["path_to"]]
-                    message = f"tasks: move {result['slug']} → {result['to']}"
-                    if move.pointer:
-                        hive_move = move.pointer["hive"]
-                        hive_root = tk.hive_for(data.home, move.pointer["ref"].split("#")[0][len("hive:"):])
-                        if hive_root is not None and hive_move.get("moved"):
-                            own = self.owner_of(hive_root / hive_move["path_to"]) == handle
-                            result["hive_sync"] = self.record(f"hive:{hive_root.name}",
-                                                              [hive_move["path_from"], hive_move["path_to"]],
-                                                              f"tasks: move {hive_move['slug']} → {hive_move['to']}",
-                                                              "task", own)
-                        paths = sorted({result["path_from"], result["path_to"]})
-                        message = f"tasks: move pointer {result['slug']} → {result['to']}"
-                    if not move.moved:
-                        app.poll([lv])
-                        return {**result, "sync": "none", "needs_push": False}
-                    own = self.owner_of(lv.root / result["path_to"]) == handle and handle is not None
-                elif action == "add":
-                    fields = {k: body[k] for k in tk.EDITABLE if k in body}
-                    change = tk.add(lv.kind, lv.root, fields, today, body.get("column"), str(body.get("notes") or ""),
-                                    commit=False)
-                    result = asdict(change)
-                    paths, message, own = [result["path"]], f"tasks: add {result['slug']}", False
-                else:
-                    fields = body.get("fields") or {}
-                    if not isinstance(fields, dict):
-                        raise DataError(400, "fields must be an object")
-                    notes = body.get("notes")
-                    change = tk.edit(lv.kind, lv.root, self.slug(body.get("slug")), fields, today,
-                                     notes if isinstance(notes, str) else None, commit=False)
-                    result = asdict(change)
-                    if "nothing changed" in result["notes"]:
-                        return {**result, "sync": "none", "needs_push": False}
-                    paths, message = [result["path"]], f"tasks: edit {result['slug']}"
-                    own = handle is not None and change.owner == handle
-            except tk.Finding as exc:
-                raise DataError(409, str(exc), str(exc)) from exc
-            except tk.UsageError as exc:
-                raise DataError(400, str(exc)) from exc
-            prefix = "" if lv.kind != "project" else ".neuroflow/"
-            sync = self.record(key, [prefix + p for p in paths], message, "task", own)
-        data.invalidate(lv)
-        app.poll([lv])
-        return {**result, **sync}
+        return task_write(self.app, ctx, action, body)
 
     def record(self, key: str, paths: list[str], message: str, category: str | None, own: bool = False) -> dict:
-        engine = self.app.engine
-        if key not in engine.repos:
-            self.app.refresh_repos()
-        if key not in engine.repos:
-            return {"sync": "local", "needs_push": False}
-        return engine.record(key, paths, message, category, own)
-
-    def owner_of(self, path: Path) -> str | None:
-        return script("tasks").frontmatter(app_data.read_text(path) or "").get("owner") or None
-
-    def slug(self, value) -> str:
-        if not isinstance(value, str) or not re.match(r"^[a-z0-9][a-z0-9-]{0,80}$", value):
-            raise DataError(400, "slug must be a task slug (a-z, 0-9, -)")
-        return value
+        return record(self.app, key, paths, message, category, own)
 
     def push(self, ctx: Context, body: dict) -> None:
         if body.get("confirm") is not True:

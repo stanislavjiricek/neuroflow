@@ -97,6 +97,9 @@ LOG_TAIL = 6
 TRIAGE_ACTIONS = ("now", "snooze", "done", "board", "agent")
 READ_ONLY = ["Read", "Glob", "Grep"]
 NO_TOOLS_DENIED = ["Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch"]
+BOARD_LEVEL_RE = re.compile(r"^(flowie|hive:[A-Za-z0-9][A-Za-z0-9._-]{0,99})$")  # a task the board run changes
+MAX_BOARD_ACTIONS = 10
+BOARD_FIELDS = ("title", "owner", "due", "phase", "tags", "blocked_by", "meeting_item", "meeting_note")
 _queue_lock = threading.RLock()
 
 
@@ -501,7 +504,9 @@ def agent_prompt(root: Path, wt: Path, slug: str, text: str, block: dict, run: i
         "Rules:",
         f"- Work only in this folder: {wt.as_posix()}. It is a git worktree on the branch agent/{slug}.",
         "- Never commit, never push, never switch branches: the app commits your changes to agent/" + slug + " after the run.",
-        "- Never write ~/.neuroflow (the person's flowie and team hives) or any shared place.",
+        "- Never write ~/.neuroflow (the person's flowie and team hives) or any shared place yourself. A change to a "
+        "task on the flowie or a hive board is the app's: the person asks for it with the Claude button on that "
+        "task, and the app applies it there.",
         f"- Data you may read: {block.get('data', 'none')}. Never read participant-level data beyond what the project's "
         "ai_processing allows (neuroflow-core → Participant data); write a script for the person instead.",
         f"- Follow the neuroflow command that fits the task{f' (/neuroflow:{phase})' if phase else ''}: its rules and "
@@ -984,6 +989,9 @@ class Agents:
         files = diff_files(root, base, branch)
         with self.locked(root):
             fields = apply_outcome(self.home, root, slug, item.get("title") or slug, run, outcome)
+            if not files:  # no file changed: no worktree or branch stays behind for the person to clean up
+                remove_worktree(self.home, root, slug, "-D")
+                fields.update(base=None, cleaned=True)
         summary = outcome["summary"]
         update_item(self.home, key, summary=summary, questions=outcome["questions"], files=files, status=status,
                     commit=sha, error=None if status == "done" else summary.rsplit("\n", 1)[-1], **fields)
@@ -1431,7 +1439,12 @@ def accept(app, ctx, query, body) -> dict:
     branch = f"agent/{item['slug']}"
     with runner.locked(root):
         if git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}").returncode != 0:
-            raise DataError(409, f"the branch {branch} is gone", "no-branch")
+            if not item.get("cleaned"):
+                raise DataError(409, f"the branch {branch} is gone", "no-branch")
+            move_task(root, item["slug"], "done")  # the run changed no file: its branch went with it, nothing to merge
+            update_item(app.home, item["key"], state="accepted", merged_into=None)
+            runner.refresh(root)
+            return {"slug": item["slug"], "state": "accepted", "merged_into": None, "sync": "local", "needs_push": False}
         target = git(root, "symbolic-ref", "--short", "HEAD").stdout.strip()
         if not target:
             raise DataError(409, "your checkout is on no branch: check one out, then accept", "detached")
@@ -1595,11 +1608,181 @@ def object_note(obj: dict) -> str:
     return f"About: {obj['kind']} “{obj['title']}” ({obj['id']}{', ' + where if where else ''})"
 
 
+
+# ── board runs: Claude changes one task on its own board (flowie or hive) ───────────────────────
+
+BOARD_SECTIONS = (
+    "End your answer with exactly these sections, in this order:",
+    "## Summary",
+    "(what you did or why you could not, in a few lines, in the person's language)",
+    "## Board actions",
+    "(one line per change, in the order the app applies them; `- none` when nothing changes)",
+    "- move <column>       (one of the board's columns)",
+    "- archive",
+    "- set <field>=<value> (field one of " + ", ".join(BOARD_FIELDS) + ")",
+    "- unset <field>",
+    "- note <one line added to the task's notes>",
+    "- add <title>         (a new task on the same board: to split the task into subtasks)",
+)
+BOARD_SECTION_RE = re.compile(r"(?im)^#{1,6}[ \t]*(summary|board actions)[ \t]*:?[ \t]*$")
+COLUMN_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,40}$")
+
+
+def board_object(obj: dict | None) -> bool:
+    """Whether a give about `obj` is a board run: a task on the flowie or a hive board (never a project's)."""
+    return bool(obj) and obj.get("kind") == "task" and bool(BOARD_LEVEL_RE.match(str(obj.get("level") or ""))) \
+        and bool(SLUG_RE.match(str(obj.get("id") or "")))
+
+
+def _board_sections(text: str) -> dict[str, str]:
+    text = (text or "").replace("\r\n", "\n")
+    marks = list(BOARD_SECTION_RE.finditer(text))
+    out = {"head": (text[:marks[0].start()] if marks else text).strip()}
+    for i, m in enumerate(marks):
+        end = marks[i + 1].start() if i + 1 < len(marks) else len(text)
+        out.setdefault(m.group(1).lower(), text[m.end():end].strip())
+    return out
+
+
+def parse_board_actions(text: str) -> list[dict]:
+    """The `## Board actions` lines of a board run's answer, checked: `{op, field?, value?}`, at most
+    MAX_BOARD_ACTIONS. A line the grammar does not know is dropped (the summary still says what Claude meant)."""
+    out: list[dict] = []
+    for raw in _board_sections(text).get("board actions", "").splitlines():
+        line = re.sub(r"^\s*(?:[-*]|\d+[.)])\s+", "", raw).strip().strip("`").strip()
+        if not line or line.strip("().").lower() in NONE_WORDS:
+            continue
+        op, _, rest = line.partition(" ")
+        op, rest = op.lower(), " ".join(rest.split())
+        target = rest[3:].strip() if rest.lower().startswith("to ") else rest
+        if op == "archive" and not rest:
+            out.append({"op": "move", "value": "archive"})
+        elif op == "move" and COLUMN_RE.match(target):
+            out.append({"op": "move", "value": target})
+        elif op == "set" and "=" in rest:
+            field, _, value = rest.partition("=")
+            if field.strip() in BOARD_FIELDS and value.strip():
+                out.append({"op": "set", "field": field.strip(), "value": value.strip().strip("\"'")[:300]})
+        elif op == "unset" and rest in BOARD_FIELDS and rest != "title":
+            out.append({"op": "unset", "field": rest})
+        elif op == "note" and rest:
+            out.append({"op": "note", "value": rest[:1000]})
+        elif op == "add" and rest:
+            out.append({"op": "add", "value": rest[:200]})
+        if len(out) >= MAX_BOARD_ACTIONS:
+            break
+    return out
+
+
+def board_summary(text: str) -> str:
+    sections = _board_sections(text)
+    return (sections.get("summary") or sections["head"])[:4000]
+
+
+def apply_board_actions(app, ctx, level: str, slug: str, actions: list[dict]) -> list[dict]:
+    """Applies a board run's actions to the one task it was about, on its own board and nowhere else, through the
+    board's own write path (app_server.task_write: tasks.py, the commit, the sync and its push rules). Each action
+    answers `{action, ok, why?}`; one that fails does not stop the rest."""
+    server = server_module()
+    tk = script("tasks")
+    lv = app.data.level(ctx, level)
+    out = []
+    for action in actions[:MAX_BOARD_ACTIONS]:
+        op = action.get("op")
+        words = " ".join(str(action[k]) for k in ("op", "field", "value") if action.get(k))
+        try:
+            if op == "move":
+                server.task_write(app, ctx, "move", {"level": level, "slug": slug, "to": action["value"]})
+            elif op in ("set", "unset"):
+                value = action.get("value") if op == "set" else None
+                server.task_write(app, ctx, "edit", {"level": level, "slug": slug, "fields": {action["field"]: value}})
+            elif op == "note":
+                path = tk.locate(lv.root / "tasks", slug)
+                notes = notes_of(app_data.read_text(path) or "").rstrip()
+                line = f"{action['value']} (Claude, {today_iso()})"
+                server.task_write(app, ctx, "edit", {"level": level, "slug": slug,
+                                                     "notes": (notes + "\n\n" if notes else "") + line})
+            elif op == "add":
+                server.task_write(app, ctx, "add", {"level": level, "title": action["value"],
+                                                    "notes": f"Split from {slug} by Claude, on the person's request."})
+            else:
+                raise DataError(400, f"{op!r} is not a board action")
+            out.append({"action": words, "ok": True})
+        except (DataError, tk.Finding, tk.UsageError) as exc:
+            out.append({"action": words, "ok": False, "why": getattr(exc, "message", None) or str(exc)})
+    return out
+
+
+def board_prompt(lv, slug: str, text: str, instruction: str) -> str:
+    tk = script("tasks")
+    where = "the person's flowie (their own board)" if lv.kind == "flowie" else f"the team hive {lv.name!r}"
+    return "\n".join([
+        "You are Claude in the neuroflow app. The person pressed the Claude button on one task and asked you to do "
+        "something with it.",
+        f"The task {slug!r} is on {where}. Its file:",
+        "```",
+        (text or "").strip()[:8000],
+        "```",
+        "The board's columns: " + ", ".join(tk.columns_of(lv.root / "tasks")) + ".",
+        "",
+        "The person's request:",
+        instruction.strip()[:MAX_PROMPT],
+        "",
+        "Rules:",
+        "- You never write any file. The app applies the board actions you list, to this task on this board only.",
+        "- Ask for only what the person asked for. When the request needs work outside the board (code, data, a "
+        "draft), say so in the summary: they give that to Claude as a project task.",
+        "",
+        *BOARD_SECTIONS,
+    ])
+
+
+def board_run(app, ctx, obj: dict, instruction: str) -> dict:
+    """A request about a task on the flowie or a hive board: a short read-only run (no worktree, no project task, no
+    queue item) whose `## Board actions` the app applies to that task on its own board. The request and the answer,
+    with what was applied, are kept as a thread."""
+    instruction = " ".join(str(instruction or "").split())
+    if not instruction or len(instruction) > MAX_PROMPT:
+        raise DataError(400, f"say what Claude should do with the task (1-{MAX_PROMPT} characters)")
+    lv = app.data.level(ctx, obj["level"])
+    slug = obj["id"]
+    tk = script("tasks")
+    try:
+        path = tk.locate(lv.root / "tasks", slug)
+    except tk.Finding as exc:
+        raise DataError(404, f"no task {slug} on {lv.name}: {exc}") from exc
+    prompt = board_prompt(lv, slug, app_data.read_text(path) or "", instruction)
+    jid = "j-" + secrets.token_hex(6)
+    tid = new_thread_id() if app.data.flowie_root().is_dir() else None
+    if tid:
+        thread_append(app, tid, {"at": utc_iso(), "role": "user", "prompt": instruction, "job": jid, "kind": "board",
+                                 "context": {"view": "board", "object": obj}})
+
+    def done(job) -> None:
+        text = str(job.result or "")
+        actions = parse_board_actions(text) if job.code == 0 else []
+        applied = apply_board_actions(app, ctx, obj["level"], slug, actions) if actions else []
+        lines = [board_summary(text) or ("The run did not finish." if job.code else "No answer text.")]
+        if applied:
+            lines += ["", "On the board:", *[f"- {a['action']}: " + ("done" if a["ok"] else f"not done ({a['why']})")
+                                             for a in applied]]
+        elif job.code == 0:
+            lines += ["", "Nothing changed on the board."]
+        if tid:
+            thread_append(app, tid, {"at": utc_iso(), "role": "assistant", "text": "\n".join(lines), "job": job.id,
+                                     "code": job.code, "kind": "board", "applied": applied})
+        app.hub.publish({"type": "board-run", "job": job.id, "thread": tid, "level": obj["level"], "slug": slug,
+                         "applied": applied})
+
+    started = start_job(app, ctx, prompt, done, tid, jid)
+    return {**started, "route": "board", "slug": slug, "level": obj["level"], "project": None, "item": None}
+
+
 def give(app, ctx, query, body) -> dict:
     """Routes a task to Claude: `to: auto` (the default) gives it to the project's live Claude Code session when its
     heartbeat is fresh (through the bridge), else to the background queue; `session` or `background` choose. A
     `title` (with `notes`) makes a new project task first, through tasks.py; `object` adds what it is about to the
-    notes; `tools`, `limits` and `data` (optional) set the agent block as assign does, else a task keeps the block it
+    notes, except a task on the flowie or a hive board: that is a board run (board_run), which changes the task there; `tools`, `limits` and `data` (optional) set the agent block as assign does, else a task keeps the block it
     has. Answers `{route, slug, project, item}`."""
     private(ctx)
     to = body.get("to") or "auto"
@@ -1607,8 +1790,10 @@ def give(app, ctx, query, body) -> dict:
         raise DataError(400, f"to is one of {', '.join(ROUTES_TO)}")
     if to == "machine":  # a project on another machine: app.py machine give there, over ssh (app_area_machines.py)
         return machines_module().give_remote(app, ctx, body)
-    root = target_root(app, ctx, body.get("project"))
     obj = checked_object(body.get("object"))
+    if board_object(obj):  # a task on the flowie or a hive board: changed there, never a project task
+        return board_run(app, ctx, obj, body.get("title") or body.get("notes") or "")
+    root = target_root(app, ctx, body.get("project"))
     if body.get("slug") is None and body.get("title") is None:
         raise DataError(400, "send a task's slug, or a title for a new task")
     route = to if to != "auto" else ("session" if session_fresh(app.home, root, app.clock()) else "background")

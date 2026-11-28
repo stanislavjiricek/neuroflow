@@ -128,9 +128,15 @@ export interface Centre extends Spend {
 
 /** POST /api/ai/give: where the task went. */
 export interface GiveResult {
-  route: 'session' | 'background' | 'machine'
+  /** board: a task on the flowie or a hive board, changed there by a short run (no project task, no queue item) */
+  route: 'session' | 'background' | 'machine' | 'board'
   /** with route machine: the machine's label */
   machine?: string
+  /** with route board: the run, its stream, the thread that keeps it and the task's level */
+  job?: string
+  stream?: string
+  thread?: string | null
+  level?: string
   slug: string
   project: string | null
   item: AgentItem | null

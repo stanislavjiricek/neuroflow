@@ -9,7 +9,7 @@ import { MockApi } from '../../mock/server'
 import { giveBody, giveWords } from './ai-model'
 import { placeAt } from './AskHere'
 import {
-  ASK_KINDS, KIND_WORD, askAttr, askObjectProblem, chipText, givesSlug, objectText, readAsk, type AskObject,
+  ASK_KINDS, KIND_WORD, askAttr, boardObject, askObjectProblem, chipText, givesSlug, objectText, readAsk, type AskObject,
 } from './ask-object'
 
 const json = <T>(r: { status: number; json: unknown }) => r.json as T
@@ -92,6 +92,11 @@ describe('the button and Give a task', () => {
     expect(giveBody('', task, { view: 'board' })).toEqual({ project: 'oddball-eeg', slug: 'plot-erps', to: 'auto' })
     const flowie: AskObject = { kind: 'task', id: 'teaching-slides', title: 'Slides', level: 'flowie' }
     expect(givesSlug(flowie)).toBe(false)
+    expect(boardObject(flowie)).toBe(true)
+    expect(boardObject({ ...flowie, level: 'hive:example-lab' })).toBe(true)
+    expect(boardObject(task)).toBe(false)
+    // a flowie or hive task: the words are the request, changed on its own board (no project, no note)
+    expect(giveBody(' Move it  to the archive ', flowie, {})).toEqual({ title: 'Move it to the archive', object: flowie, to: 'auto' })
     const stop: AskObject = { kind: 'stop', id: 'u12', title: 'Pilot update', level: 'hive:example-lab' }
     expect(giveBody('  ', stop, {})).toBeNull()
     expect(giveBody(' Summarise  this\nupdate ', stop, {})).toEqual({
@@ -108,6 +113,8 @@ describe('the button and Give a task', () => {
     expect(giveWords(r('session'), 'oddball-eeg')).toBe('to your Claude Code session in oddball-eeg')
     expect(giveWords(r('background'), 'oddball-eeg')).toBe('queued in the background')
     expect(giveWords(r('machine', 'lab-workstation'), 'oddball-eeg')).toBe('sent to lab-workstation')
+    expect(giveWords({ ...r('board'), level: 'flowie' }, '')).toBe('changing it on your flowie')
+    expect(giveWords({ ...r('board'), level: 'hive:example-lab' }, '')).toBe('changing it on its hive board')
   })
 })
 

@@ -140,7 +140,9 @@ Instructions for the agent, in the task's notes.
   on this machine on its own.
 - **The run** works on its own branch `agent/{slug}`, in a git worktree outside the project folder, never on the main
   branch and never in the person's checkout. The model never commits and never pushes: the app (or `agent-done`
-  below) commits the worktree to that branch. It never writes the flowie or a hive. `ai_processing` gates what it may
+  below) commits the worktree to that branch. It never writes the flowie or a hive: a change to a task there is asked
+  for with the app's Claude button on that task, and the app applies it on that board (the `neuroflow:phase-app`
+  skill → **Board runs**). A run that changed no file leaves no worktree or branch. `ai_processing` gates what it may
   read: a `data` the project's ethics status does not allow is refused before the run starts (neuroflow-core →
   **Participant data**). The run follows the neuroflow command that fits the task's `phase`.
 - **The board:** `ready` or `inbox` while it waits, `active` while it runs, `review` when it is done. Review shows a
