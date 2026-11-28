@@ -1,12 +1,12 @@
 ---
 name: phase-glia
-description: Phase guidance for the neuroflow /glia command — the rule format of .neuroflow/glia/rules.json, settle modes, schedule rules, the limits model, rule states, the safety rules and example rules for glia, the optional per-machine background service. Loaded when /glia runs.
+description: Phase guidance for the neuroflow /glia command — glias, always-on agents you deploy on your machines, each with its own repository (glia.md, schedule.json, inbox, done, journal, memory, heartbeat) and the runtime that runs them; the project rules of .neuroflow/glia/rules.json (settle modes, schedules), the limits model, rule states, the safety rules and examples. Loaded when /glia runs.
 user-invocable: false
 ---
 
 # phase-glia
 
-glia is an optional, per-machine background service. It watches the folders of the projects registered on this machine and runs fixed recipes — a project script, or a capped `claude -p` run — when new data settles, or on a schedule. The contract it keeps (files, `user.yaml` keys, approval, the ethics gate, never commit or push) is in `neuroflow:neuroflow-core` → **glia**; this skill is the working detail. The one executable home of every rule below is `scripts/glia.py` (`--help` lists its subcommands); `/glia` (`commands/glia.md`) says how to run each mode.
+glia: always-on agents you deploy on your machines. Each has its own repository with its instructions, schedule, inbox, results and heartbeat. One optional service per machine runs every glia deployed there, and in the same loop the folder rules of the projects registered there — a project script, or a capped `claude -p` run, when new data settles or on a schedule. The contract it keeps (the glia repository, `agents.json`, the heartbeat, `user.yaml` keys, approval, the ethics gate, what it pushes) is in `neuroflow:neuroflow-core` → **glia**; this skill is the working detail. The one executable home of every rule below is `scripts/glia.py` (`--help` lists its subcommands; `glia.py agent …` runs the glias, whose code is `scripts/glia_agent.py`); `/glia` (`commands/glia.md`) says how to run each mode.
 
 ## Overlap audit
 
@@ -19,7 +19,103 @@ Recorded when glia was added (neuroflow-develop → overlap audit):
 
 Conclusion: no existing command, skill or agent covers more than half of glia's scope (watching folders, settle detection, per-machine approval, limits across runs), so it is its own command and skill.
 
-## Rules — `.neuroflow/glia/rules.json`
+Recorded when glias (always-on agents) were added in 0.2.32: the app's agent (`/tasks` → The agent as an assignee) runs one project task in the app on this machine; a glia is a standing agent with its own repository, its own instructions, schedule and memory, deployed on any of the person's machines and reached through git. It reuses the agent's run (worktree, report sections, limits, ethics gate) rather than forking it, and lives in glia because glia already is the per-machine service with limits, pause, kill switch and login checks. No new command: `/glia` gets the modes `--new`, `--deploy`, `--send` and `--agents`.
+
+## Glias — always-on agents
+
+A glia is a universal agent that stays on: it does what its standing instructions say, runs its schedule jobs, and works the tasks sent to it. Every glia has its own private git repository, and all talk goes through it — no SSH, no open port. A person can have many glias, spread over their machines.
+
+### Its repository
+
+```
+glia.md               who it is and its standing instructions
+schedule.json         its jobs
+inbox/{id}.md         a task sent to it (written by the sender, removed by the glia when done)
+done/{id}.md          the result (the glia only)
+journal/{YYYY-MM}.md  "- YYYY-MM-DDTHH:MMZ {what it did}" lines (the glia only; merge=union)
+memory.md             its own long-lived notes (the glia only)
+.gitattributes        journal/*.md merge=union
+refs/glia/heartbeat   heartbeat.json in one parentless commit, force-pushed every 60 s and on every change
+```
+
+`glia.py agent new --name glia-nightly --dir <empty folder> --remote <its private repository>` makes this layout, commits it and pushes it. Field by field, the formats are neuroflow-core → **glia**.
+
+**An example `glia.md`:**
+
+```markdown
+---
+name: glia-nightly
+description: Keeps the lab server's QC folder tidy and answers questions about it
+created: 2026-11-28
+tools:
+  - Read
+  - Glob
+  - Grep
+  - Edit
+  - Write
+  - Bash(python scripts/qc/*)
+limits:
+  - metric: turns
+    max: 30
+    per: run
+  - metric: usd
+    max: 2
+    per: run
+  - metric: usd
+    max: 10
+    per: week
+    on_hit: pause
+data: none
+projects:
+  - study-a
+---
+
+# glia-nightly
+
+You run on the lab server, next to the data of study-a.
+
+- Every night, read results/qc/ of study-a and write a short QC digest; say which recordings look wrong and why.
+- When a task asks about a recording, look at its QC report, never at the raw file.
+- Keep memory.md short: the folder layout, the thresholds the person chose, what you learned about this machine.
+- Never delete anything. When you are unsure, end with the outcome question.
+```
+
+Lists are block lists (one `- item` per line, maps indented below their `-`), as above: the frontmatter reader takes no inline `{…}` maps. `tools` follows the rules of a command rule's `allowed_tools` (each Bash tool with a pattern; no commit, push or network tools); `data` and `projects` decide what it may read and where it may work.
+
+**An example `schedule.json`:**
+
+```json
+{"jobs": [
+  {"id": "nightly-digest", "every": "day", "at": "02:30", "prompt": "Write tonight's QC digest to reports/qc-digest.md.", "project": "study-a"},
+  {"id": "weekly-cleanup", "every": "week", "weekday": "mon", "at": "07:00", "prompt": "List scratch files older than 30 days in your scratch folder and say which to delete."}
+]}
+```
+
+`every` is `hour`, `day`, `week` or `month`; `at` is local time on the glia's machine (for `hour`, only its minutes count); `weekday` and `day` (1–28) as in a schedule rule. One run per slot, the current one only: a machine that was off does not catch up. Unknown keys make a job invalid (it is skipped, and the heartbeat's `warning` names it).
+
+### On a machine
+
+`glia.py agent deploy --name glia-nightly --repo <url> --project study-a=<folder>` clones the repository to `~/.neuroflow/glia/agents/glia-nightly/` and registers it in `~/.neuroflow/glia/agents.json`, with the projects it may work in mapped to their folders on that machine. The service picks it up on its next tick; it needs `glia: on` and the installed service (`/glia --install`), like the rules. `glia.py agent undeploy --name glia-nightly` takes it off the machine (its results are pushed first, and a stopped heartbeat says so); `glia.py agent list` shows what is deployed here.
+
+### The runtime
+
+Each tick (and between the service's sleeps), for each deployed glia:
+
+1. **Pull** with rebase, every 30 s; commits waiting to leave are pushed.
+2. **Heartbeat**, every 60 s and on every change: `state` is `stopped` (the kill switch), `error` (`glia.md` does not validate), `paused` (`glia` is off in `user.yaml`, the machine or this glia is paused, a plan usage-limit wait), `working` (with `task`), or `idle`; `warning` names the reason, a limit wait, or a login that expires or is missing.
+3. **Schedule jobs** that are due, each as a run whose result id is `{YYYYMMDD-HHMMSS}-{job id}`.
+4. **The oldest inbox task**, when nothing of this glia runs and it is within its limits.
+5. **The result:** `done/{id}.md` from the run's closing sections (the app agent's `parse_report`), a journal line, the inbox file removed, one commit `glia: done {id}`, and a push that retries with a pull-rebase (journal lines merge by union).
+
+**A run** is `claude -p` on glia's command line (`--permission-prompts none`, the tools from `glia.md`, `git commit` and `git push` denied, no web or MCP tools, never `--bare`), with its standing instructions, its memory, the last journal lines, the task (and, for a `reply_to`, its earlier result) and the closing sections `## Outcome`, `## Summary`, `## Open questions`, `## Follow-up tasks`, `## For the meeting`, `## Blocked because`. Without a project it works in its scratch folder `~/.neuroflow/glia/agents/{name}-work/`. With one, it works in a worktree of the project on `glia/{id}`, never on the person's branch: the project must be in `glia.md` `projects` and mapped on this machine, and the project's `ai_processing` must allow `glia.md`'s `data` — otherwise the task ends `blocked` with the reason, without a run. After the run the glia commits its changes to `glia/{id}` (no changes, no branch), removes the worktree, and never pushes the project: the person reviews the branch there. Its memory is a copy of `memory.md` in the scratch folder; what the run writes there goes back into the repository with the result.
+
+**Limits** are `glia.md`'s (scope `rule` or `project`: this glia's runs, in `agent-local/{name}/runs.jsonl`) and this person's `glia_limits` (scope `machine`: every rule's and glia's runs on the machine, in `usage.jsonl`). Turns and dollars cap the run; minutes are its timeout (60 by default). `wait` holds new runs until the period frees up; `pause` pauses this glia — or the machine, for a machine limit — until `glia.py resume --machine`.
+
+**One task at a time per glia.** Glias run beside each other, each in its own thread, at most three at once on a machine (the app agent's cap), and every start checks the machine's limits. A run the service lost mid-way (the machine restarted) is recorded as `blocked` (interrupted), never rerun. A plan usage limit leaves the task in the inbox until the reset.
+
+**Sending a task** is a file, a commit and a push into the glia's repository: `glia.py agent send --dir <a clone> --title … [--body …] [--project <card>] [--reply-to <id>] [--from <handle>] [--object '{"kind","id","title"}']`. `glia.py agent status --dir <a clone>` fetches the heartbeat and reads the inbox and the results: `{name, alive, heartbeat, inbox, done}`. Senders write different files, so two senders never conflict; a rejected push pulls with rebase and tries again. A glia never writes `inbox/` except to remove the task it finished.
+
+## Project rules — `.neuroflow/glia/rules.json`
 
 ```json
 {
@@ -104,6 +200,8 @@ What `glia.py status` reports per rule, and what to tell the person:
 Machine-wide: `glia: on` missing from `user.yaml` (nothing runs), a `STOP` file (the kill switch), a usage-limit wait, the service not installed or not running (no heartbeat for three passes), and the Claude Code login (checked once a day with `claude auth status`; `expiring` within 7 days).
 
 ## Safety
+
+These are the project rules' safety rules; a glia keeps the same switches, denials, gate and kill switch (**Glias** → The runtime).
 
 - **Two switches and an approval:** `glia: on` in the person's `user.yaml`, `"enabled": true` on the rule, and the rule's sha256 in this machine's `.neuroflow/glia/local/approved.json`. A rule changed by a pull pauses until approved again here. Approve only after showing the rule and the person's yes in that turn.
 - **The ethics gate:** command rules follow `ai_processing` (neuroflow-core → **Integrity markers**). `data: participant` needs `identifiable`, `data: pseudonymised` needs `pseudonymised` or `identifiable`, `data: none` passes unless the watched folder is inside `raw_roots`; a value with `set_by: model` counts as `none`; `ethics: not-applicable` passes. Script rules always run: no model reads the data. Never change `data` to pass the gate.
