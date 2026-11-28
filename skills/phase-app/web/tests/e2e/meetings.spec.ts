@@ -11,6 +11,9 @@ const PROJECTOR = '/meetings/projector?level=hive:example-lab&file=2026-11-27-la
 
 async function axe(page: Page, label: string) {
   await settled(page)
+  // axe counts a target that sits under the sticky header at the current scroll as obscured: measure the page as it
+  // opens, from the top, so the result does not depend on where a test left the scroll
+  await page.evaluate(() => window.scrollTo(0, 0))
   const result = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze()
   const found = result.violations.map(v => `${label}: ${v.id} (${v.impact}) ${v.nodes.slice(0, 3).map(n => n.target.join(' ')).join(', ')}`)
   if (found.length) console.log(result.violations.map(v => `${v.id}: ${v.nodes[0]?.failureSummary ?? ''}`).join('\n'))
