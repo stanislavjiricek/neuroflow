@@ -643,7 +643,7 @@ def centre_items(app) -> list[dict]:
             elif view["alive"]:
                 item.update(state="queued")
             else:
-                seen = f"last seen {view['last_seen']}" if view["last_seen"] else "no heartbeat yet"
+                seen = "no heartbeat for over 3 minutes" if view["last_seen"] else "no heartbeat yet"
                 item.update(state="waiting", reason=f"glia {name} is not running ({seen})")
             out.append(item)
         if running and running not in {t["id"] for t in view["queued"]}:
