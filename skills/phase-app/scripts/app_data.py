@@ -76,7 +76,7 @@ SESSION_PHASE_RE = re.compile(r"^##\s+\d{1,2}:\d{2}\s+[—-]\s+\[([a-z][a-z-]*)\
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,80}$")
 MAX_SETTINGS = 64 * 1024
 REPO_PREFIX = "repo:"
-INBOX_KINDS = ("assignment", "mention", "job", "conflict")
+INBOX_KINDS = ("assignment", "mention", "job", "conflict", "question")
 INBOX_CLOSED = ("done", "dismissed", "archived")
 HISTORY_LIMIT = 20
 TASK_SCALARS = ("phase", "meeting_item", "meeting_note", "created", "updated")
@@ -759,20 +759,25 @@ class AppData:
         return self.ttl(f"history|{lv.repo}|{prefix}|{slug}", 2.0, compute)
 
     def inbox(self, ctx: Context) -> bytes:
-        """The flowie's app/inbox.jsonl, one item per id (its last line wins; a line with `status: done`,
+        """The flowie's app/inbox.jsonl and this machine's ~/.neuroflow/app/inbox.jsonl (the agent's questions,
+        which never leave the machine), one item per id (its last line wins; a line with `status: done`,
         `dismissed` or `archived` closes it), newest first. The views add what they derive themselves —
         assignments from the boards, conflicts from /api/sync, finished jobs from the events — and keep done and
         snoozed in flowie/app/settings.json."""
         if ctx.screen:
             raise DataError(403, "the inbox is private: not on a shared screen")
         flowie = self.flowie_root()
-        if not flowie.is_dir():
-            return encode({"items": []})
-        lv = Level("flowie", "flowie", flowie, flowie, "flowie")
+        nf_home = self.home / ".neuroflow"
+        deps = [(Level("local-inbox", "local", nf_home, nf_home, "local"), "inbox")]
+        files = [nf_home / "app" / "inbox.jsonl"]
+        if flowie.is_dir():
+            deps.insert(0, (Level("flowie", "flowie", flowie, flowie, "flowie"), "inbox"))
+            files.insert(0, flowie / "app" / "inbox.jsonl")
 
         def compute() -> dict:
             items: dict[str, dict | None] = {}
-            for line in (read_text(flowie / "app" / "inbox.jsonl") or "").splitlines():
+            lines = [line for path in files for line in (read_text(path) or "").splitlines()]
+            for line in lines:
                 try:
                     row = json.loads(line)
                 except ValueError:
@@ -799,7 +804,7 @@ class AppData:
             ordered = [item for item in items.values() if item is not None]
             ordered.sort(key=lambda item: item["at"], reverse=True)
             return {"items": ordered}
-        return self.cached(f"inbox|{flowie}", [(lv, "inbox")], compute)
+        return self.cached(f"inbox|{flowie}|{nf_home}", deps, compute)
 
     def meetings(self, ctx: Context, key: str) -> bytes:
         lv = self.level(ctx, key)

@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -38,12 +39,16 @@ class FakeClaude:
         self.calls: list[tuple[list[str], Path]] = []
         self.gate: threading.Event | None = None
         self.lock = threading.Lock()
+        self.report = REPORT  # what an agent run ends with
 
     def __call__(self, argv, cwd, on_line, stop) -> int:
         with self.lock:
             self.calls.append((list(argv), Path(cwd)))
         prompt = argv[2]
         on_line(json.dumps({"type": "system", "subtype": "init", "session_id": "s-1"}))
+        if "neuroflow agent" in prompt:
+            on_line(json.dumps({"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "name": "Read", "input": {"file_path": "README.md"}}]}}))
         if self.gate is not None and "neuroflow agent" in prompt:
             self.gate.wait(10)
         if "neuroflow agent" in prompt:
@@ -51,7 +56,7 @@ class FakeClaude:
             run = sum(1 for a, _ in self.calls if "neuroflow agent" in a[2])
             (Path(cwd) / "analysis" / "plot_erps.py").write_text(f"# run {run}\nprint('erps')\n", encoding="utf-8")
             on_line(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "Working <b>on</b> it"}]}}))
-            on_line(json.dumps({"type": "result", "subtype": "success", "result": REPORT, "num_turns": 3,
+            on_line(json.dumps({"type": "result", "subtype": "success", "result": self.report, "num_turns": 3,
                                 "total_cost_usd": 0.12, "usage": {"input_tokens": 100, "output_tokens": 50}}))
             return 0
         if "triage this inbox" in prompt:
@@ -77,8 +82,9 @@ def wait_for(check, timeout: float = 15.0):
     raise AssertionError("timed out")
 
 
-@unittest.skipUnless(shutil.which("git"), "needs git")
-class AiAreaTest(unittest.TestCase):
+class AiBase(unittest.TestCase):
+    """A temp home, a project repository with one commit, and the app on an ephemeral port with a fake claude."""
+
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.base = Path(self._tmp.name).resolve()  # app.py passes the real root
@@ -123,6 +129,9 @@ class AiAreaTest(unittest.TestCase):
         text = (self.home / ".neuroflow" / "app" / "requests.jsonl").read_text(encoding="utf-8")
         return [json.loads(line) for line in text.splitlines()]
 
+
+@unittest.skipUnless(shutil.which("git"), "needs git")
+class AiAreaTest(AiBase):
     # ── the area ──
 
     def test_the_area_loads_with_the_shipped_areas(self) -> None:
@@ -303,7 +312,7 @@ class AiAreaTest(unittest.TestCase):
         time.sleep(0.3)
         self.assertEqual(self.item(second["slug"])["state"], "queued")
         self.assertEqual(self.post("/api/ai/agent/assign", {"slug": "plot-erps"})[0], 409, "one queue entry per task")
-        self.assertEqual(self.post("/api/ai/agent/settings", {"parallel": 2})[1], {"parallel": 2})
+        self.assertEqual(self.post("/api/ai/agent/settings", {"parallel": 2})[1], {"parallel": 2, "agent_budget_usd_day": None})
         self.wait_state(second["slug"], "running")
         self.claude.gate.set()
         self.wait_state("plot-erps", "review")
@@ -370,10 +379,404 @@ class AiAreaTest(unittest.TestCase):
             outside.close()
 
 
+def outcome_report(word: str, extra: str = "") -> str:
+    return (f"## Outcome\n{word}\n\n## Summary\nWrote analysis/plot_erps.py.\n\n## Open questions\n- Which baseline window?\n\n"
+            "## Follow-up tasks\n- Plot the topographies — Fz, Cz and Pz\n- Check the trigger delays\n\n" + extra)
+
+
+@unittest.skipUnless(shutil.which("git"), "needs git")
+class OutcomeTest(AiBase):
+    """F1.2-1.3: how a run ends, written through tasks.py, never committed to the person's branch, never pushed."""
+
+    def flowie_head(self) -> str:
+        return fx.git(self.world["flowie"], "rev-parse", "HEAD").strip()
+
+    def run_with(self, report: str, slug: str = "plot-erps") -> dict:
+        self.claude.report = report
+        status, result = self.post("/api/ai/agent/assign", {"slug": slug})
+        self.assertEqual(status, 200, result)
+        return wait_for(lambda: (lambda i: i if i.get("state") in ("review", "blocked") else None)(self.item(slug)))
+
+    def test_review_moves_the_task_to_review(self) -> None:
+        item = self.run_with(outcome_report("review"))
+        self.assertEqual((item["state"], item["outcome"], item["followups"]), ("review", "review", []))
+        text = self.task("plot-erps").read_text(encoding="utf-8")
+        self.assertEqual(self.task("plot-erps").parent.name, "review")
+        self.assertIn("Outcome: review", text)
+        self.assertIn("Suggested follow-up tasks:", text, "follow-ups the run only mentioned stay suggestions")
+        self.assertEqual(sorted(p.stem for p in (self.project / ".neuroflow" / "tasks" / "inbox").glob("*.md")), [])
+
+    def test_meeting_sets_the_meeting_item_and_note_and_moves_to_review(self) -> None:
+        item = self.run_with(outcome_report("meeting", "## For the meeting\nquestion: which reference for the ERPs?\n"))
+        self.assertEqual((item["state"], item["outcome"]), ("review", "meeting"))
+        self.assertEqual(item["meeting"], {"item": "question", "note": "which reference for the ERPs?"})
+        text = self.task("plot-erps").read_text(encoding="utf-8")
+        self.assertEqual(self.task("plot-erps").parent.name, "review")
+        self.assertIn("meeting_item: tension", text, "a question for the meeting is a tension there")
+        self.assertIn('meeting_note: "which reference for the ERPs?"', text)
+
+    def test_followup_writes_draft_tasks_in_inbox_that_stay_on_this_machine(self) -> None:
+        head, flowie = fx.git(self.project, "rev-parse", "HEAD").strip(), self.flowie_head()
+        item = self.run_with(outcome_report("followup"))
+        self.assertEqual((item["state"], item["outcome"]), ("review", "followup"))
+        self.assertEqual([f["title"] for f in item["followups"]], ["Plot the topographies", "Check the trigger delays"])
+        draft = self.task(item["followups"][0]["slug"])
+        self.assertEqual(draft.parent.name, "inbox")
+        text = draft.read_text(encoding="utf-8")
+        self.assertIn("Fz, Cz and Pz", text)
+        self.assertIn("From the agent's run on plot-erps", text)
+        self.assertNotIn("owner:", text, "a draft is nobody's until the person keeps it")
+        self.assertIn("Follow-up tasks (drafts in inbox):", self.task("plot-erps").read_text(encoding="utf-8"))
+        self.assertEqual(fx.git(self.project, "rev-parse", "HEAD").strip(), head, "nothing is committed on the person's branch")
+        self.assertIn(f"?? .neuroflow/tasks/inbox/{draft.name}", fx.git(self.project, "status", "--porcelain", "--untracked-files=all").splitlines())
+        self.assertEqual(self.flowie_head(), flowie)
+
+    def test_blocked_keeps_the_task_active_with_the_reason_and_runs_again_on_retry(self) -> None:
+        item = self.run_with(outcome_report("blocked", "## Blocked because\nThe epochs file is missing.\n"))
+        self.assertEqual((item["state"], item["outcome"], item["reason"]), ("blocked", "blocked", "The epochs file is missing."))
+        self.assertEqual(self.task("plot-erps").parent.name, "active")
+        self.assertIn("Blocked because: The epochs file is missing.", self.task("plot-erps").read_text(encoding="utf-8"))
+        self.assertEqual(self.post("/api/ai/agent/assign", {"slug": "plot-erps"})[0], 409, "a blocked task is still the agent's")
+        self.claude.report = outcome_report("review")
+        status, result = self.post("/api/ai/agent/retry", {"slug": "plot-erps"})
+        self.assertEqual((status, result["state"]), (200, "queued"), result)
+        item = wait_for(lambda: (lambda i: i if i.get("state") == "review" else None)(self.item("plot-erps")))
+        self.assertEqual((item["run"], item["outcome"], item.get("reason")), (2, "review", None))
+
+    def test_question_adds_a_machine_local_inbox_line(self) -> None:
+        flowie = self.flowie_head()
+        item = self.run_with(outcome_report("question"))
+        self.assertEqual((item["state"], item["outcome"]), ("review", "question"))
+        rows = [json.loads(line) for line in ai.local_inbox(self.home).read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0]["kind"], rows[0]["ref"], rows[0]["project"], rows[0]["detail"]),
+                         ("question", "plot-erps", "oddball-eeg", "Which baseline window?"))
+        status, inbox = self.get("/api/inbox")
+        self.assertEqual(status, 200, inbox)
+        found = [i for i in inbox["items"] if i["kind"] == "question"]
+        self.assertEqual([i["title"] for i in found], ["Claude asks about “Plot ERPs”"])
+        self.assertFalse((self.world["flowie"] / "app" / "inbox.jsonl").exists(), "never the flowie, which syncs on its own")
+        self.assertEqual(self.flowie_head(), flowie)
+
+    def test_a_run_that_did_not_finish_is_only_reviewed(self) -> None:
+        def failing(argv, cwd, on_line, stop) -> int:
+            on_line(json.dumps({"type": "result", "subtype": "error_during_execution", "is_error": True,
+                                "result": outcome_report("followup"), "num_turns": 1}))
+            return 1
+        self.app.runner = failing
+        status, _ = self.post("/api/ai/agent/assign", {"slug": "plot-erps"})
+        item = self.wait_state("plot-erps", "review")
+        self.assertEqual((item["outcome"], item["followups"]), ("review", []))
+        self.assertIn("The run did not finish", item["summary"])
+
+    def test_agent_done_takes_the_same_outcome_flags(self) -> None:
+        def cli(*extra: str) -> tuple[int, dict]:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = ai.main(["agent-done", "--home", str(self.home), "--root", str(self.project), "--slug", "plot-erps",
+                                "--summary", "Wrote notes.md.", "--json", *extra])
+            return code, json.loads(out.getvalue())
+
+        self.post("/api/ai/agent/assign", {"slug": "plot-erps", "mode": "session"})
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(ai.main(["agent-start", "--home", str(self.home), "--root", str(self.project), "--slug", "plot-erps"]), 0)
+        before = self.task("plot-erps").read_bytes()
+        for bad in (("--outcome", "blocked"), ("--outcome", "followup"), ("--outcome", "question"), ("--outcome", "meeting"),
+                    ("--reason", "x"), ("--meeting-note", "x")):
+            code, data = cli(*bad)
+            self.assertEqual(code, 1, bad)
+            self.assertIn("finding", data)
+        self.assertEqual(self.task("plot-erps").read_bytes(), before, "a refused outcome changes nothing")
+        self.assertEqual(self.item("plot-erps")["state"], "running")
+        code, data = cli("--outcome", "followup", "--followup", "Plot the topographies — Fz, Cz and Pz", "--followup", "Check the delays")
+        self.assertEqual(code, 0, data)
+        self.assertEqual((data["state"], data["outcome"], len(data["followups"])), ("review", "followup", 2))
+        self.assertIn("2 draft follow-up task(s)", data["line"])
+        self.assertEqual(self.task(data["followups"][1]["slug"]).parent.name, "inbox")
+        item = self.item("plot-erps")
+        self.assertEqual((item["state"], item["outcome"]), ("review", "followup"))
+        # the same task blocked, through the live session's path
+        status, _ = self.post("/api/ai/agent/changes", {"slug": "plot-erps", "comments": "Use the cleaned epochs."})
+        self.assertEqual(status, 200)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(ai.main(["agent-start", "--home", str(self.home), "--root", str(self.project), "--slug", "plot-erps"]), 0)
+        code, data = cli("--outcome", "blocked", "--reason", "The cleaned epochs are not there.")
+        self.assertEqual((code, data["state"]), (0, "blocked"), data)
+        self.assertEqual(self.task("plot-erps").parent.name, "active")
+        self.assertEqual(self.item("plot-erps")["reason"], "The cleaned epochs are not there.")
+        # and to the meeting
+        self.post("/api/ai/agent/retry", {"slug": "plot-erps"})
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(ai.main(["agent-start", "--home", str(self.home), "--root", str(self.project), "--slug", "plot-erps"]), 0)
+        code, data = cli("--outcome", "meeting", "--meeting-item", "update", "--meeting-note", "ERPs plotted for all 30")
+        self.assertEqual((code, data["outcome"]), (0, "meeting"), data)
+        text = self.task("plot-erps").read_text(encoding="utf-8")
+        self.assertIn("meeting_item: update", text)
+        self.assertIn('meeting_note: "ERPs plotted for all 30"', text)
+
+
+def heartbeat(home: Path, session: str, cwd: Path | str, age: float = 0.0) -> Path:
+    stamp = datetime.fromtimestamp(time.time() - age, timezone.utc).isoformat().replace("+00:00", "Z")
+    return fx.write(home / ".neuroflow" / "app" / "sessions" / f"{session}.json",
+                    json.dumps({"session": session, "cwd": Path(cwd).as_posix(), "at": stamp, "version": "0.2.32"}))
+
+
+@unittest.skipUnless(shutil.which("git"), "needs git")
+class CentreTest(AiBase):
+    """F1.4-1.9: live sessions, projects across the machine, give, the daily budget and the command centre."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.second = self.base / "work" / "second"
+        fx.git(self.base, "init", "-q", "-b", "main", str(self.second))
+        fx.configure(self.second)
+        fx.write(self.second / ".neuroflow" / "project_config.md", "---\nnf_schema: 1\nproject_name: Second Study\n---\n")
+        fx.write(self.second / ".neuroflow" / "tasks" / "ready" / "clean-eeg.md", fx.task_text("Clean the EEG", "ready"))
+        fx.git(self.second, "add", "-A")
+        fx.git(self.second, "commit", "-q", "-m", "init")
+        fx.write(self.home / ".neuroflow" / "local-projects.json", json.dumps({"projects": [
+            {"id": "oddball-eeg", "path": str(self.project)}, {"id": "second-study", "path": str(self.second)}]}))
+
+    def raw_get(self, path: str) -> tuple[int, str]:
+        status, _, data = self.client.raw("GET", path)
+        return status, data.decode("utf-8")
+
+    def assert_no_folder(self, text: str) -> None:
+        for form in (str(self.base), self.base.as_posix(), json.dumps(str(self.base))[1:-1], str(self.base).lower()):
+            self.assertNotIn(form, text)
+            self.assertNotIn(form, text.lower())
+
+    # ── 1.4 / 1.5 live sessions ──
+
+    def test_live_sessions_are_the_fresh_heartbeats_per_project_without_a_folder(self) -> None:
+        self.assertEqual(self.get("/api/ai/sessions"), (200, []))
+        heartbeat(self.home, "s-fresh", self.project / ".neuroflow" / "tasks")
+        heartbeat(self.home, "s-older", self.project, age=5)
+        heartbeat(self.home, "s-stale", self.second, age=31)
+        heartbeat(self.home, "s-outside", self.home / "notes")
+        fx.write(self.home / ".neuroflow" / "app" / "sessions" / "bad name.json", "{}")
+        fx.write(self.home / ".neuroflow" / "app" / "sessions" / "s-broken.json", "not json")
+        status, text = self.raw_get("/api/ai/sessions")
+        self.assertEqual(status, 200, text)
+        rows = json.loads(text)
+        self.assertEqual([(r["project"], r["root_key"]) for r in rows], [("oddball-eeg", ai.root_id(self.project))])
+        self.assert_no_folder(text)
+        self.assertEqual(self.get("/api/ai/sessions?screen=1")[0], 403)
+
+    def test_app_py_session_end_removes_a_heartbeat(self) -> None:
+        app_cli = fx.load("app")
+        path = heartbeat(self.home, "s-1", self.project)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(app_cli.main(["session-end", "--home", str(self.home), "--session", "s-1", "--json"]), 0)
+            self.assertFalse(path.exists())
+            self.assertEqual(app_cli.main(["session-end", "--home", str(self.home), "--session", "s-1"]), 1)
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(app_cli.main(["session-end", "--home", str(self.home), "--session", "../x"]), 2)
+
+    # ── 1.6 projects across the machine ──
+
+    def test_a_project_is_named_by_its_card_and_resolves_only_to_a_registered_folder(self) -> None:
+        status, result = self.post("/api/ai/agent/assign", {"project": "second-study", "slug": "clean-eeg"})
+        self.assertEqual(status, 200, result)
+        self.wait_state_in("second-study", "clean-eeg", "review")
+        self.assertEqual(self.task_in(self.second, "clean-eeg").parent.name, "review")
+        self.assertEqual(self.get("/api/ai/agent")[1]["items"], [], "the window's project has none")
+        status, text = self.raw_get("/api/ai/agent?all=1")
+        data = json.loads(text)
+        self.assertEqual([(i["project"], i["project_name"], i["slug"]) for i in data["items"]], [("second-study", "Second Study", "clean-eeg")])
+        self.assert_no_folder(text)
+        status, text = self.raw_get("/api/ai/agent?project=second-study")
+        self.assertEqual([i["slug"] for i in json.loads(text)["items"]], ["clean-eeg"])
+        for path in ("/api/ai/agent?project=nope", "/api/ai/agent/diff?slug=clean-eeg&project=nope"):
+            status, data = self.get(path)
+            self.assertEqual((status, data.get("finding")), (404, "unknown-project"), path)
+        self.assertEqual(self.get("/api/ai/agent?project=..%2Fx")[0], 400)
+        self.assertEqual(self.post("/api/ai/agent/assign", {"project": "nope", "slug": "clean-eeg"})[0], 404)
+        status, diff = self.get("/api/ai/agent/diff?slug=clean-eeg&project=second-study")
+        self.assertEqual(status, 200, diff)
+        self.assertIn("+print('erps')", diff["patch"])
+        status, result = self.post("/api/ai/agent/reject", {"project": "second-study", "slug": "clean-eeg"})
+        self.assertEqual((status, result["state"]), (200, "rejected"), result)
+        self.assertEqual(self.task_in(self.second, "clean-eeg").parent.name, "ready")
+
+    def task_in(self, root: Path, slug: str) -> Path:
+        found = list((root / ".neuroflow" / "tasks").glob(f"*/{slug}.md"))
+        self.assertEqual(len(found), 1, found)
+        return found[0]
+
+    def wait_state_in(self, project: str, slug: str, state: str) -> dict:
+        def check():
+            items = self.get(f"/api/ai/agent?project={project}")[1]["items"]
+            return next((i for i in items if i["slug"] == slug and i["state"] == state), None)
+        return wait_for(check)
+
+    # ── 1.7 give ──
+
+    def test_give_goes_to_the_background_without_a_live_session(self) -> None:
+        status, result = self.post("/api/ai/give", {"slug": "plot-erps"})
+        self.assertEqual(status, 200, result)
+        self.assertEqual((result["route"], result["slug"], result["project"]), ("background", "plot-erps", "oddball-eeg"))
+        self.assertEqual(result["item"]["project_name"], "Oddball EEG")
+        self.assertEqual(self.wait_state("plot-erps", "review")["mode"], "background")
+        self.assertEqual(len(self.claude.agent_calls()), 1)
+
+    def test_give_goes_to_the_live_session_of_that_project_when_its_heartbeat_is_fresh(self) -> None:
+        heartbeat(self.home, "s-2", self.second)
+        heartbeat(self.home, "s-old", self.project, age=40)
+        status, result = self.post("/api/ai/give", {"project": "second-study", "slug": "clean-eeg"})
+        self.assertEqual((status, result["route"]), (200, "session"), result)
+        row = self.requests()[-1]
+        self.assertEqual((row["command"], row["project"]), ("/neuroflow:tasks --agent clean-eeg", str(self.second)))
+        self.assertEqual(result["item"]["state"], "sent")
+        self.assertIn("mode: session", self.task_in(self.second, "clean-eeg").read_text(encoding="utf-8"))
+        status, result = self.post("/api/ai/give", {"slug": "plot-erps"})
+        self.assertEqual(result["route"], "background", "the window's project has no fresh session")
+        self.wait_state("plot-erps", "review")
+        self.assertEqual(self.claude.agent_calls()[0][1].parent.name, ai.root_id(self.project), "only the background one ran")
+        self.assertNotIn(str(self.base), json.dumps(result))
+
+    def test_give_makes_a_new_task_from_a_title_with_the_object_in_its_notes(self) -> None:
+        heartbeat(self.home, "s-1", self.project)
+        obj = {"kind": "figure", "id": "fig-erp", "level": "project", "title": "Grand-average ERP"}
+        status, result = self.post("/api/ai/give", {"title": "Check the y axis", "notes": "Units are µV.", "object": obj, "to": "background"})
+        self.assertEqual((status, result["route"]), (200, "background"), result)
+        text = self.task(result["slug"]).read_text(encoding="utf-8")
+        self.assertIn("owner: agent", text)
+        self.assertIn("Units are µV.", text)
+        self.assertIn("About: figure “Grand-average ERP” (fig-erp, project)", text)
+        for bad in ({"title": "x", "to": "machine"}, {"title": "x", "object": {"kind": "spaceship", "id": "x", "title": "y"}},
+                    {"title": "x", "object": {"kind": "task", "id": "x"}}, {"title": "x", "object": {"kind": "task", "id": "x", "title": "y", "path": "/etc"}},
+                    {}, {"slug": "../x"}, {"title": ""}, {"slug": "plot-erps", "project": "nope"}):
+            self.assertIn(self.post("/api/ai/give", bad)[0], (400, 404), bad)
+        self.assertEqual(self.post("/api/ai/give?screen=1", {"slug": "plot-erps"})[0], 403)
+        status, result = self.post("/api/ai/give", {"slug": "plot-erps", "to": "session"})
+        self.assertEqual((status, result["route"], result["item"]["state"]), (200, "session", "sent"), result)
+
+    def test_give_keeps_the_block_a_task_already_has(self) -> None:
+        limits = [{"metric": "turns", "max": 5, "per": "run"}]
+        tasks = fx.load("app_data").script("tasks")
+        tasks.edit("project", self.project / ".neuroflow", "plot-erps", {"owner": "agent", "agent": {"limits": limits, "data": "none"}},
+                   "2026-11-28", None, commit=False)
+        status, result = self.post("/api/ai/give", {"slug": "plot-erps", "to": "background"})
+        self.assertEqual(status, 200, result)
+        self.assertIn('"max": 5', self.task("plot-erps").read_text(encoding="utf-8"))
+        self.assertIn("mode: background", self.task("plot-erps").read_text(encoding="utf-8"))
+
+    # ── 1.8 the budget ──
+
+    def test_the_pump_starts_nothing_once_the_days_budget_is_spent(self) -> None:
+        fx.write(ai.ai_dir(self.home) / "runs.jsonl", json.dumps({"ts": time.time(), "at": ai.utc_iso(), "project": "x",
+                                                                  "rule": "x:y", "usd": 0.5, "turns": 1}) + "\n"
+                 + json.dumps({"ts": time.time() - 3 * 86400, "usd": 9.0}) + "\n")
+        self.assertEqual(self.post("/api/ai/agent/settings", {"agent_budget_usd_day": 0.5})[1],
+                         {"parallel": 1, "agent_budget_usd_day": 0.5})
+        status, result = self.post("/api/ai/give", {"slug": "plot-erps"})
+        self.assertEqual(status, 200, result)
+        time.sleep(0.4)
+        self.assertEqual(self.item("plot-erps")["state"], "queued")
+        self.assertEqual(self.claude.agent_calls(), [])
+        centre = self.get("/api/ai/centre")[1]
+        self.assertEqual((centre["spent_today"], centre["budget_today"], centre["held"]), (0.5, 0.5, "budget"))
+        self.assertEqual(self.post("/api/ai/agent/settings", {"agent_budget_usd_day": 0.75})[0], 200)
+        self.wait_state("plot-erps", "review")
+        argv = self.claude.agent_calls()[0][0]
+        self.assertEqual(argv[argv.index("--max-budget-usd") + 1], "0.25", "a run spends at most what is left of the day")
+        for bad in ({"agent_budget_usd_day": -1}, {"agent_budget_usd_day": "5"}, {"agent_budget_usd_day": True}, {}):
+            self.assertEqual(self.post("/api/ai/agent/settings", bad)[0], 400, bad)
+        self.assertEqual(self.post("/api/ai/agent/settings", {"agent_budget_usd_day": None})[1]["agent_budget_usd_day"], None)
+
+    # ── 1.9 the centre ──
+
+    def test_the_centre_lists_every_item_on_the_machine_with_runs_limits_and_sessions(self) -> None:
+        self.claude.gate = threading.Event()
+        self.post("/api/ai/agent/assign", {"slug": "plot-erps", "limits": [{"metric": "turns", "max": 40, "per": "run"}]})
+        self.post("/api/ai/give", {"project": "second-study", "slug": "clean-eeg", "to": "background"})
+        heartbeat(self.home, "s-1", self.second)
+        self.wait_state("plot-erps", "running")
+
+        def running_tail():
+            items = self.get("/api/ai/centre")[1]["items"]
+            found = next((i for i in items if i["slug"] == "plot-erps"), {})
+            return found if found.get("log_tail") else None
+        running = wait_for(running_tail)
+        self.assertEqual((running["state"], running["turns"], running["log_tail"]), ("running", 1, ["Read README.md"]))
+        self.assertEqual(running["limits"], [{"metric": "turns", "max": 40, "per": "run"}])
+        self.assertTrue(running["started"])
+        status, text = self.raw_get("/api/ai/centre")
+        centre = json.loads(text)
+        queued = next(i for i in centre["items"] if i["slug"] == "clean-eeg")
+        self.assertEqual((queued["state"], queued["project"], queued["project_name"]), ("queued", "second-study", "Second Study"))
+        self.assertEqual(queued["key"], f"{ai.root_id(self.second)}:clean-eeg")
+        self.assertEqual(centre["sessions"], [{"project": "second-study", "root_key": ai.root_id(self.second), "at": centre["sessions"][0]["at"]}])
+        self.assertEqual((centre["parallel"], centre["spent_today"], centre["budget_today"], centre["held"]), (1, 0.0, None, None))
+        self.assert_no_folder(text)
+        self.claude.gate.set()
+        self.wait_state("plot-erps", "review")
+        self.wait_state_in("second-study", "clean-eeg", "review")
+        self.post("/api/ai/agent/reject", {"slug": "plot-erps"})
+        centre = self.get("/api/ai/centre")[1]
+        done = next(i for i in centre["items"] if i["slug"] == "plot-erps")
+        self.assertEqual((done["state"], done["usd"], done["turns"], done["outcome"], done["log_tail"]), ("rejected", 0.12, 3, "review", []))
+        self.assertTrue(done["finished"])
+        self.assertEqual(centre["spent_today"], 0.24)
+        self.assertEqual(self.get("/api/ai/centre?screen=1")[0], 403)
+
+    def test_an_item_closed_on_another_day_leaves_the_centre(self) -> None:
+        queue = {"parallel": 1, "items": [
+            {"key": "abc:old", "root": str(self.project), "slug": "old", "title": "Old", "state": "accepted", "mode": "background",
+             "updated": "2001-01-01T10:00:00Z", "created": "2001-01-01T09:00:00Z"},
+            {"key": "abc:open", "root": str(self.base / "gone"), "slug": "open", "title": "Open", "state": "review",
+             "mode": "background", "updated": "2001-01-01T10:00:00Z", "created": "2001-01-01T09:00:00Z"}]}
+        fx.write(ai.ai_dir(self.home) / "queue.json", json.dumps(queue))
+        status, text = self.raw_get("/api/ai/centre")
+        items = json.loads(text)["items"]
+        self.assertEqual([(i["slug"], i["project"]) for i in items], [("open", None)])
+        self.assertEqual(items[0]["limits"], [])
+        self.assert_no_folder(text)
+
+
 class ParseTest(unittest.TestCase):
     def test_the_report_splits_into_summary_and_questions(self) -> None:
-        self.assertEqual(ai.parse_report(REPORT), ("Plotted the grand averages.\n\nWrote analysis/plot_erps.py.", ["Which baseline window?"]))
-        self.assertEqual(ai.parse_report("Just text."), ("Just text.", []))
+        self.assertEqual(ai.parse_report(REPORT), {"kind": "review", "summary": "Plotted the grand averages.\n\nWrote analysis/plot_erps.py.",
+                                                   "questions": ["Which baseline window?"], "followups": []})
+        self.assertEqual(ai.parse_report("Just text."), {"kind": "review", "summary": "Just text.", "questions": [], "followups": []})
+
+    def test_every_outcome_kind_is_read_from_its_sections(self) -> None:
+        def report(word: str, extra: str = "") -> str:
+            return (f"## Outcome\n{word}\n\n## Summary\nDid it.\n\n## Open questions\n- Which window?\n\n"
+                    "## Follow-up tasks\n- Plot the topographies — Fz, Cz and Pz\n- Check the trigger delays\n\n" + extra)
+
+        self.assertEqual(ai.parse_report(report("review"))["kind"], "review")
+        meeting = ai.parse_report(report("meeting", "## For the meeting\ntension: the baseline window splits the lab\n"))
+        self.assertEqual((meeting["kind"], meeting["meeting"]), ("meeting", {"item": "tension", "note": "the baseline window splits the lab"}))
+        self.assertEqual(ai.parse_report(report("**Meeting**", "## For the meeting\nERPs are done\n"))["meeting"], {"item": "update", "note": "ERPs are done"})
+        self.assertEqual(ai.parse_report(report("meeting", "## For the meeting\nquestion: which reference?\n"))["meeting"]["item"], "question")
+        followup = ai.parse_report(report("follow-up"))
+        self.assertEqual((followup["kind"], followup["followups"]), ("followup", [
+            {"title": "Plot the topographies", "notes": "Fz, Cz and Pz"}, {"title": "Check the trigger delays"}]))
+        blocked = ai.parse_report(report("blocked", "## For the meeting\nnone\n\n## Blocked because\nThe epochs file is missing.\n"))
+        self.assertEqual((blocked["kind"], blocked["reason"]), ("blocked", "The epochs file is missing."))
+        self.assertNotIn("meeting", blocked)
+        question = ai.parse_report(report("question"))
+        self.assertEqual((question["kind"], question["questions"], question["summary"]), ("question", ["Which window?"], "Did it."))
+
+    def test_malformed_text_reads_as_review(self) -> None:
+        for text in (None, "", "## Outcome\nexplode\n## Summary\nx", "## Outcome\n\n## Summary\nx",
+                     "## Outcome\nmeeting\n## Summary\nx\n## For the meeting\n(with the outcome meeting only)\n",
+                     "## Outcome\nfollowup\n## Follow-up tasks\n- none\n", "## Outcome\nquestion\n## Open questions\n- none\n"):
+            self.assertEqual(ai.parse_report(text)["kind"], "review", text)
+        self.assertEqual(ai.parse_report("## Outcome\nblocked\n## Summary\nx\n")["reason"], "no reason given")
+        self.assertEqual(ai.parse_report("## outcome\r\nquestion\r\n## open questions\r\n- Why?\r\n")["questions"], ["Why?"])
+
+    def test_the_prompt_asks_for_every_closing_section(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fx.write(root / ".neuroflow" / "project_config.md", "---\nproject_name: X\n---\n")
+            prompt = ai.agent_prompt(root, root, "plot", "---\ntitle: Plot\n---\n", {"data": "none"}, 1, None, None)
+        for heading in ("## Outcome", "## Summary", "## Open questions", "## Follow-up tasks", "## For the meeting", "## Blocked because"):
+            self.assertIn(heading, prompt)
+        self.assertIn("review", prompt.split("## Outcome")[1].split("## Summary")[0])
+        self.assertIn("Never commit, never push", prompt)
 
     def test_raw_folders_are_denied_unless_ai_processing_allows_them(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

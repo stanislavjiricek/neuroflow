@@ -126,6 +126,9 @@ def app_dir(home: Path) -> Path:
     return home / ".neuroflow" / "app"
 
 
+SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,100}$")  # a live session's heartbeat file name (app/sessions/)
+
+
 # ── the bridge file: ~/.neuroflow/app/requests.jsonl ──────────────────────────────────────────────
 # Append-only, a request's state is its last line. Every writer (the server's /api/bridge, `app.py mark` for the
 # mod and the prose) appends under one lock file, so no line is ever lost to a concurrent rewrite; the occasional
