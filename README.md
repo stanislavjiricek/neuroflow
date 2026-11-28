@@ -15,7 +15,7 @@
 <a id="whats-new"></a>
 ## What's new in 0.2.32
 
-- **The neuroflow app** — [`/app`](commands/app.md) opens the whole lab on one fast local page beside Claude Code: project, boards, inbox, meetings with live mode and a projector, the team lounge, the wiki and search, the paper, lab operations, and Claude as an assignee. It syncs over plain git, with nothing to install
+- **The neuroflow app** — [`/app`](commands/app.md) opens the whole lab on one fast local page beside Claude Code: project, boards, inbox, meetings with live mode and a projector, the team lounge, the wiki and search, the paper, lab operations, and Claude as an assignee. It syncs over plain git with one Sync button, can run offline on your real data, and needs nothing installed
 - **glia** — [`/glia`](commands/glia.md) watches a project's folders and runs the jobs you approved on new files, inside limits you set, on Windows, macOS and Linux
 - **A memory that finds things** — a recall index over all of neuroflow's memory, consolidation of old decisions into the wiki, and [`/news`](commands/news.md) with a What's new video after every update
 
