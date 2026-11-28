@@ -35,7 +35,7 @@ export function Glia(_: { peek?: boolean }) {
   const q = kapi.glia()
   return (
     <div class="ap-view kn-glia">
-      <PageHead title="glia" sub="Always-on agents you deploy on your machines, each with its own repository; then this project's folder-watching rules">
+      <PageHead title="glia" sub="Always-on agents you deploy on your machines, each with its own repository; then this project's rules, on new data or on a schedule">
         <Ask command="/neuroflow:glia" label="Open /neuroflow:glia in Claude Code" />
       </PageHead>
       {ctx && !ctx.screen && <GliasSection label="Your glias" results={5} />}
@@ -65,7 +65,7 @@ function GliaBody({ g, screen }: { g: GliaFull; screen: boolean }) {
           : g.project_paused ? { tone: 'warn', word: 'paused in this project' }
             : g.running ? { tone: 'run', word: `running ${g.running.rule} on ${g.running.unit}` }
               : service && !service.running ? { tone: 'warn', word: service.installed ? 'service installed, not running' : 'service not installed' }
-                : { tone: 'ok', word: 'watching' }
+                : { tone: 'ok', word: 'ready' }
   return (
     <>
       <div class="kn-glia__top">

@@ -20,7 +20,7 @@ import { MACHINE_STATE, gitWords, machineWords, workWords } from './machines-mod
 import { Due, Loading, PageHead, Section } from './parts'
 
 const GLIA_WORD: Record<GliaState, string> = {
-  off: 'glia off', idle: 'glia watching', running: 'glia running', paused: 'glia paused', attention: 'glia needs you',
+  off: 'glia off', idle: 'glia ready', running: 'glia running', paused: 'glia paused', attention: 'glia needs you',
 }
 
 function ProjectCard({ p, peek }: { p: HomeProject; peek: boolean }) {
