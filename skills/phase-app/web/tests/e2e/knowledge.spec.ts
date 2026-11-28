@@ -4,7 +4,7 @@
 
 import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
-import { expect, keys, open, test } from './fixtures'
+import { expect, keys, open, settled as animationsDone, test } from './fixtures'
 
 const VIEWS: [string, string, string][] = [
   ['wiki', '/wiki', 'Wiki'], ['search', '/search?q=ica', 'Search'], ['glia', '/glia', 'glia'], ['decisions', '/decisions', 'Decisions'],
@@ -154,6 +154,7 @@ for (const scheme of ['dark', 'light'] as const) {
   test(`axe: every knowledge view and dialog in ${scheme}`, async ({ app }) => {
     await app.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' })
     const check = async (label: string) => {
+      await animationsDone(app)
       const result = await new AxeBuilder({ page: app }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze()
       expect(result.violations.map(v => `${label}: ${v.id} ${v.nodes.slice(0, 3).map(n => n.target.join(' ')).join(', ')}`)).toEqual([])
     }

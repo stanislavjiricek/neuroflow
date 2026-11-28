@@ -106,7 +106,11 @@ export function Inbox(_: { peek?: boolean }) {
     const focusItem = (id: string) => {
       activeRef.current = id
       setActive(id)
-      requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-item="${CSS.escape(id)}"] .ap-irow__main`)?.focus())
+      // next frame, so a row the list has only now drawn is there; skipped when a faster key already moved on, or the
+      // late focus event would set the selection back
+      requestAnimationFrame(() => {
+        if (activeRef.current === id) document.querySelector<HTMLElement>(`[data-item="${CSS.escape(id)}"] .ap-irow__main`)?.focus()
+      })
     }
     const move = (step: 1 | -1) => () => {
       const { list, at } = now()

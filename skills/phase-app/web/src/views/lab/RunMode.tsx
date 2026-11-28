@@ -95,7 +95,8 @@ function RunBody({ run }: { run: Run }) {
     const move = (by: number) => {
       const next = Math.min(run.steps.length - 1, Math.max(0, focusRef.current + by))
       setFocus(next)
-      requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-step="${run.steps[next]?.id}"]`)?.focus())
+      // at once, never in the next frame: a late focus event would set the step back while fast keys move on
+      document.querySelector<HTMLElement>(`[data-step="${run.steps[next]?.id}"]`)?.focus()
     }
     return register([
       { id: 'run.down', keys: 'j', label: 'Next step', group: 'Lab', when: free, run: () => move(1) },

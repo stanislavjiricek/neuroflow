@@ -3,11 +3,12 @@
 
 import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
-import { expect, keys, open, test } from './fixtures'
+import { expect, keys, open, settled, test } from './fixtures'
 
 const PATHS = ['/', '/project', '/board', '/board?level=flowie', '/inbox', '/news', '/health', '/settings', '/search']
 
 async function axe(page: Page, label: string) {
+  await settled(page)
   const result = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze()
   const found = result.violations.map(v => `${label}: ${v.id} (${v.impact}) ${v.nodes.slice(0, 3).map(n => n.target.join(' ')).join(', ')}`)
   expect(found).toEqual([])

@@ -28,3 +28,12 @@ export async function open(page: Page, path = '/?nosw'): Promise<void> {
 export async function keys(page: Page, ...list: string[]): Promise<void> {
   for (const key of list) await page.keyboard.press(key)
 }
+
+/** Waits until every finite animation and transition has finished (a dialog fading in), so axe measures colour
+ *  contrast on the settled page, never halfway through a fade. Endless ones (the spiking loader) do not count. */
+export async function settled(page: Page): Promise<void> {
+  await page.waitForFunction(() => document.getAnimations().every(a => {
+    const timing = a.effect?.getComputedTiming()
+    return a.playState !== 'running' || timing?.iterations === Infinity
+  }), undefined, { timeout: 3000 }).catch(() => undefined)
+}

@@ -5,7 +5,7 @@
 
 import AxeBuilder from '@axe-core/playwright'
 import type { BrowserContext, Page } from '@playwright/test'
-import { TODAY, expect, keys, open, test } from './fixtures'
+import { TODAY, expect, keys, open, settled, test } from './fixtures'
 
 const HIVE = 'hive:example-lab'
 
@@ -224,6 +224,7 @@ for (const scheme of ['dark', 'light'] as const) {
     for (const path of ['/lounge', '/team', '/notifications']) {
       await open(app, path)
       await expect(app.locator('.ap-loading')).toHaveCount(0)
+      await settled(app)
       const result = await new AxeBuilder({ page: app }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze()
       expect(result.violations.map(v => `${scheme} ${path}: ${v.id} ${v.nodes.slice(0, 3).map(n => n.target.join(' ')).join(', ')}`)).toEqual([])
     }
