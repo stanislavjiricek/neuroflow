@@ -71,8 +71,10 @@ export interface AgentItem {
   /** the project's card id on this machine (local-projects.json), null when it is not registered */
   project?: string | null
   project_name?: string | null
-  /** F2: the machine it runs on, absent for this machine */
+  /** the machine it runs on (its label in machines: of user.yaml), absent for this machine */
   machine?: string
+  /** `machine`: another machine gave it (that machine's worker runs it) */
+  via?: string
   outcome?: Outcome
   followups?: { slug: string; title: string }[]
   meeting?: { item: 'update' | 'tension' | 'question'; note: string } | null
@@ -123,6 +125,8 @@ export interface Centre extends Spend {
 /** POST /api/ai/give: where the task went. */
 export interface GiveResult {
   route: 'session' | 'background' | 'machine'
+  /** with route machine: the machine's label */
+  machine?: string
   slug: string
   project: string | null
   item: AgentItem | null
@@ -179,7 +183,9 @@ export interface GiveBody {
   title?: string
   notes?: string
   object?: { kind: string; id: string; title: string; level?: string; project?: string }
-  to?: 'auto' | 'session' | 'background'
+  to?: 'auto' | 'session' | 'background' | 'machine'
+  /** with to machine: the machine's label (POST /api/machines/{label}/give) */
+  machine?: string
 }
 
 

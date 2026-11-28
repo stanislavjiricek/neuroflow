@@ -8,7 +8,7 @@ reads:
   - ~/.neuroflow/user.yaml
   - ~/.neuroflow/app/state.json
 writes:
-  - ~/.neuroflow/app/                       # token, state.json, contexts.json, cache/, requests.jsonl, sessions/, ai/, inbox.jsonl, server.log (machine-local)
+  - ~/.neuroflow/app/                       # token, state.json, contexts.json, cache/, requests.jsonl, sessions/, ai/, inbox.jsonl, machines.json, server.log (machine-local)
   - .neuroflow/tasks/                       # only what you change in the app, through tasks.py
   - ~/.neuroflow/flowie/tasks/
   - ~/.neuroflow/flowie/app/                # settings.json, threads/
@@ -89,6 +89,29 @@ project live), tunnel its port over SSH; nothing else is exposed:
 
 Give the person these three steps with the values filled in where you know them, and say that closing the `ssh`
 command closes the tunnel.
+
+### Other machines — Claude next to the data on a lab server
+
+Home shows every machine listed in `machines:` of `~/.neuroflow/user.yaml` (neuroflow-core → **Personal layer**): its
+projects with their git state, and Claude's work there; one that does not answer says why (*unreachable — VPN?*, the
+ssh sign-in, no neuroflow there, another version). *Give to Claude* on a project that machine holds offers *on
+{label}*: the task runs there, next to the data, under that machine's own consent and limits, and its result waits in
+the command centre (`/ai`) with *on {label}*, where accept, changes, reject and take back act on it there. The app
+reaches the machine only with `ssh -o BatchMode=yes -o ConnectTimeout=6 {alias}` and one fixed command
+(`app.py machine probe|give|act`; the `neuroflow:phase-app` skill → **Machines**). When the person asks how to set
+it up, give them these four steps:
+
+1. **An ssh alias.** In `~/.ssh/config` on your computer, a `Host` entry for the server (its `HostName`, `User`, and
+   the key it takes; a jump host if you need one), and that `ssh {alias}` signs in without asking for anything. Then
+   list it in `~/.neuroflow/user.yaml`: `machines: [{label: lab-server, ssh: {alias}}]`.
+2. **The server's yes.** On the server, `agent_remote: on` in its own `~/.neuroflow/user.yaml`. Without it the server
+   only shows what it holds and takes no task.
+3. **Claude Code there.** neuroflow installed in Claude Code on the server, and Claude Code signed in there once
+   (`claude`, then sign in): the tasks run with that machine's own account and limits.
+4. **The VPN on.** A server reachable only through the VPN shows as *unreachable — VPN?* until it is on.
+
+`app.py machine probe --json` (exit 0) shows, on any machine, what the app sees of it; `give` and `act` exit 1 with
+the finding when `agent_remote` is not on there.
 
 ### `/app --screen` — a shared screen
 

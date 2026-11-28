@@ -81,14 +81,16 @@ export function Review({ item }: { item: AgentItem }) {
       {files.length
         ? <ul class="ap-agent__files">{files.map(f => <li key={f.path}><span class="ap-mono">{f.path}</span> <span class="ap-quiet">+{f.added ?? '?'} −{f.removed ?? '?'}</span></li>)}</ul>
         : <p class="ap-quiet">No file changed.</p>}
-      <button type="button" class="ap-btn is-quiet is-small" aria-expanded={showDiff} onClick={() => setShowDiff(!showDiff)}>{showDiff ? 'Hide the diff' : 'Show the diff'}</button>
-      {showDiff && <Diff slug={item.slug} project={item.project} />}
+      {item.machine
+        ? <p class="ap-quiet">The branch is on {item.machine}: git diff there shows it in full.</p>
+        : <button type="button" class="ap-btn is-quiet is-small" aria-expanded={showDiff} onClick={() => setShowDiff(!showDiff)}>{showDiff ? 'Hide the diff' : 'Show the diff'}</button>}
+      {showDiff && !item.machine && <Diff slug={item.slug} project={item.project} />}
       <label class="ap-field">
         <span class="ap-label">{blocked ? 'What unblocks it (for Run again)' : 'What to change (for Ask for changes)'}</span>
         <textarea rows={2} value={changes} onInput={e => setChanges((e.currentTarget as HTMLTextAreaElement).value)} placeholder={blocked ? 'The cleaned epochs are in derivatives/epochs/ now.' : 'Baseline −200 to 0 ms, please.'} />
       </label>
       <div class="ap-agent__acts">
-        {!blocked && <button type="button" class="ap-btn" onClick={() => void accept(item)}>Accept and merge</button>}
+        {!blocked && <button type="button" class="ap-btn" onClick={() => void accept(item)}>{item.machine ? `Accept and merge on ${item.machine}` : 'Accept and merge'}</button>}
         <button type="button" class={`ap-btn${blocked ? '' : ' is-quiet'}`} disabled={!changes.trim()} onClick={() => void askChanges(item, changes.trim()).then(ok => ok && setChanges(''))}>{blocked ? 'Run again' : 'Ask for changes'}</button>
         {blocked && <button type="button" class="ap-btn is-quiet" onClick={() => void retryAgent(item)}>Retry as it is</button>}
         <button type="button" class="ap-btn is-quiet" onClick={() => void reject(item)}>Reject</button>

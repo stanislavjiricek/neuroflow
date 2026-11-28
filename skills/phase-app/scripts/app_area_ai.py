@@ -86,7 +86,8 @@ OPEN_STATES = ("queued", "running", "waiting", "sent", "review", "blocked")
 OUTCOMES = ("review", "meeting", "followup", "blocked", "question")
 MEETING_ITEMS = ("update", "tension", "question")
 MAX_FOLLOWUPS = 10
-ROUTES_TO = ("auto", "session", "background")
+ROUTES_TO = ("auto", "session", "background", "machine")
+VIA_MACHINE = "machine"  # a queue item another machine gave (app.py machine give): only the worker runs it
 OBJECT_KINDS = ("task", "stop", "page", "figure", "run", "decision", "person", "item", "finding")
 PROJECT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$")
 SESSION_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
@@ -146,6 +147,14 @@ def read_jsonl(path: Path) -> list[dict]:
         if isinstance(row, dict):
             rows.append(row)
     return rows
+
+
+def machines_module():
+    """app_area_machines, as the areas loaded it (the other machines over ssh)."""
+    module = sys.modules.get("app_area_machines")
+    if module is None:
+        import app_area_machines as module  # noqa: PLC0415
+    return module
 
 
 def server_module():
@@ -244,7 +253,7 @@ def update_item(home: Path, key: str, **fields) -> dict | None:
 def public_item(item: dict) -> dict:
     keep = ("slug", "title", "state", "mode", "run", "job", "branch", "created", "updated", "summary", "questions",
             "files", "error", "until", "reason", "request", "status", "from_column", "outcome", "followups", "meeting",
-            "started", "finished")
+            "started", "finished", "via")
     return {k: item.get(k) for k in keep if k in item}
 
 
@@ -774,10 +783,10 @@ class Agents:
         self.lock = threading.RLock()
         self.running: dict[str, str] = {}  # queue key → job id
         self.timer: threading.Thread | None = None
-        with _queue_lock:  # a run the last server left behind did not finish
+        with _queue_lock:  # a run the last server left behind did not finish (a machine worker's run is its own)
             queue = load_queue(self.home)
             for item in queue["items"]:
-                if item.get("state") == "running" and item.get("mode") == "background":
+                if item.get("state") == "running" and item.get("mode") == "background" and not remote_run(self.home, item):
                     item.update(state="waiting", until=None, reason="the app stopped during the run: retry it")
             save_queue(self.home, queue)
 
@@ -810,6 +819,8 @@ class Agents:
                 if item.get("state") == "waiting" and isinstance(item.get("until"), (int, float)) and item["until"] <= now:
                     item.update(state="queued", until=None, reason=None)
                 if busy >= queue["parallel"] or (left is not None and left <= 0):
+                    continue
+                if item.get("via") == VIA_MACHINE:  # given from another machine: only its worker runs it
                     continue
                 if item.get("state") == "queued" and item.get("mode") == "background" and item["key"] not in self.running:
                     jid = "j-" + secrets.token_hex(6)
@@ -1235,8 +1246,13 @@ def post_health_draft(app, ctx, query, body) -> dict:
 # ── routes: the agent ───────────────────────────────────────────────────────────────────────────
 
 def live_keys(app) -> set[str]:
+    """The queue keys running now: this process's runs, and the run of a machine worker that holds its lock."""
     runner = _agents.get(id(app))
-    return set(runner.running) if runner is not None and runner.app is app else set()
+    keys = set(runner.running) if runner is not None and runner.app is app else set()
+    worker = worker_state(app.home)
+    if worker and worker.get("key"):
+        keys.add(str(worker["key"]))
+    return keys
 
 
 def shown_state(item: dict, live: set[str]) -> dict:
@@ -1281,8 +1297,9 @@ def assign(app, ctx, query, body) -> dict:
     return assign_to(app, ctx, target_root(app, ctx, body.get("project")), body)
 
 
-def assign_to(app, ctx, root: Path, body: dict) -> dict:
-    """Gives a task to the agent in `root`: through tasks.py, then into the machine's queue (or the bridge)."""
+def assign_to(app, ctx, root: Path, body: dict, extra: dict | None = None) -> dict:
+    """Gives a task to the agent in `root`: through tasks.py, then into the machine's queue (or the bridge). `extra`
+    adds fields to the queue item (`via: machine` for a task another machine gave, which only the worker runs)."""
     tk = script("tasks")
     given = {k: body[k] for k in ("mode", "tools", "limits", "data") if k in body}
     block = task_call(tk.agent_block, given)
@@ -1326,7 +1343,7 @@ def assign_to(app, ctx, root: Path, body: dict) -> dict:
             queue["items"].remove(item)
         item = {"key": key, "root": str(root), "slug": slug, "title": title, "mode": block["mode"], "run": 1,
                 "state": "queued", "from_column": from_column, "branch": f"agent/{slug}", "created": utc_iso(),
-                "updated": utc_iso(), "limits": block["limits"]}
+                "updated": utc_iso(), "limits": block["limits"], **(extra or {})}
         if block["mode"] == "session":
             item.update(state="sent", request=bridge(app, ctx, f"/neuroflow:tasks --agent {slug}", root))
         queue["items"].append(item)
@@ -1569,10 +1586,12 @@ def give(app, ctx, query, body) -> dict:
     notes; `tools`, `limits` and `data` (optional) set the agent block as assign does, else a task keeps the block it
     has. Answers `{route, slug, project, item}`."""
     private(ctx)
-    root = target_root(app, ctx, body.get("project"))
     to = body.get("to") or "auto"
     if to not in ROUTES_TO:
         raise DataError(400, f"to is one of {', '.join(ROUTES_TO)}")
+    if to == "machine":  # a project on another machine: app.py machine give there, over ssh (app_area_machines.py)
+        return machines_module().give_remote(app, ctx, body)
+    root = target_root(app, ctx, body.get("project"))
     obj = checked_object(body.get("object"))
     if body.get("slug") is None and body.get("title") is None:
         raise DataError(400, "send a task's slug, or a title for a new task")
@@ -1635,6 +1654,7 @@ def get_centre(app, ctx, query, body) -> dict:
             if stamp is None or local_day(stamp) != today:
                 continue
         items.append(centre_item(app, item, live, known, names, runs))
+    items += machines_module().centre_items(app)  # every reachable machine's, from its last probe: never ssh here
     return {"items": items, **budget_view(app, queue), "parallel": queue["parallel"],
             "sessions": live_sessions(app.home, app.clock(), known)}
 
@@ -1661,6 +1681,308 @@ ROUTES = {
     ("POST", "/api/ai/give"): give,
     ("GET", "/api/ai/centre"): get_centre,
 }
+
+
+# ── the machine worker: tasks another machine gave, run here without a server ───────────────────
+
+WORKER_STALE = 5.0  # seconds: a lock file still being written is held, not stale
+CANCEL_EVERY = 2.0  # seconds between the worker's looks at whether the person took the running task back
+
+
+def worker_path(home: Path) -> Path:
+    return ai_dir(home) / "worker.json"
+
+
+def pid_alive(pid) -> bool:
+    """app.py's check (it knows Windows and a reaped child), loaded by path."""
+    cli = sys.modules.get("nf_app_cli")
+    if cli is None:
+        import importlib.util  # noqa: PLC0415
+
+        spec = importlib.util.spec_from_file_location("nf_app_cli", HERE / "app.py")
+        cli = importlib.util.module_from_spec(spec)
+        sys.modules["nf_app_cli"] = cli
+        spec.loader.exec_module(cli)
+    return cli.pid_alive(pid)
+
+
+def worker_state(home: Path) -> dict | None:
+    """The worker holding the lock (`~/.neuroflow/app/ai/worker.json`: `{pid, project, key?, started}`), or None when
+    none runs; a lock whose process is gone is stale."""
+    data = app_data.read_json(worker_path(home))
+    if not isinstance(data, dict) or isinstance(data.get("pid"), bool) or not isinstance(data.get("pid"), int):
+        return None
+    return data if pid_alive(data["pid"]) else None
+
+
+def remote_run(home: Path, item: dict) -> bool:
+    """A running item another machine gave, which a live worker runs now (the server leaves it alone)."""
+    if item.get("via") != VIA_MACHINE:
+        return False
+    worker = worker_state(home)
+    return bool(worker and worker.get("key") == item.get("key"))
+
+
+class WorkerLock:
+    """One worker at a time on this machine: the lock file is made with O_EXCL; a dead worker's is taken over."""
+
+    def __init__(self, home: Path, project: str | None) -> None:
+        self.home, self.project = home, project
+        self.path = worker_path(home)
+        self.held = False
+
+    def acquire(self) -> bool:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        for _ in range(3):
+            try:
+                fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            except FileExistsError:
+                if worker_state(self.home) is not None:
+                    return False
+                try:
+                    if app_data.read_json(self.path) is None and time.time() - self.path.stat().st_mtime < WORKER_STALE:
+                        return False  # another worker is writing its lock right now
+                    self.path.unlink()
+                except OSError:
+                    pass
+                continue
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(json.dumps(self.state(None)).encode("utf-8"))
+            self.held = True
+            return True
+        return False
+
+    def state(self, key: str | None) -> dict:
+        return {"pid": os.getpid(), "project": self.project, "key": key, "started": utc_iso()}
+
+    def running(self, key: str | None) -> None:
+        if self.held:
+            app_data.write_json_atomic(self.path, self.state(key))
+
+    def release(self) -> None:
+        if self.held:
+            data = app_data.read_json(self.path)
+            if isinstance(data, dict) and data.get("pid") == os.getpid():
+                try:
+                    self.path.unlink()
+                except OSError:
+                    pass
+            self.held = False
+
+
+def find_claude(home: Path) -> str | None:
+    """Claude Code on this machine: on PATH, or where its installers put it (an ssh session's PATH is often short)."""
+    found = shutil.which("claude")
+    if found:
+        return found
+    for rel in (".local/bin/claude", ".claude/local/claude", ".npm-global/bin/claude", "bin/claude"):
+        if (home / rel).is_file():
+            return str(home / rel)
+    return None
+
+
+class _Hub:
+    def publish(self, event: dict) -> None:
+        return None
+
+    def counts(self) -> tuple[int, bool]:
+        return 0, False
+
+
+class _Engine:
+    def __init__(self) -> None:
+        self._locks: dict[str, threading.RLock] = {}
+        self._guard = threading.Lock()
+
+    def locked(self, key: str):
+        with self._guard:
+            return self._locks.setdefault(key, threading.RLock())
+
+
+class _Data:
+    def __init__(self, home: Path) -> None:
+        self.home = home
+
+    def invalidate(self, level) -> None:
+        return None
+
+    def flowie_root(self) -> Path:
+        return self.home / ".neuroflow" / "flowie"
+
+
+class Headless:
+    """What the agent's runner needs of the app, without a server: `app.py machine` and the worker use it. A run's
+    stream lines also go to its log file as they come, so a probe shows the last steps of a run in progress."""
+
+    def __init__(self, home: Path, runner: Callable | None = None, clock: Callable[[], float] = time.time,
+                 claude: str | None = None) -> None:
+        self.home, self.clock = home, clock
+        self.jobs: dict = {}
+        self.hub, self.engine, self.data = _Hub(), _Engine(), _Data(home)
+        self.stopping = threading.Event()
+        self.claude = claude or find_claude(home)
+        self._runner = runner or server_module().default_runner
+        self.live_log: Path | None = None
+
+    def runner(self, argv, cwd, on_line, stop) -> int:
+        path = self.live_log
+
+        def line(text: str) -> None:
+            on_line(text)
+            if path is not None:
+                try:
+                    with open(path, "ab") as fh:
+                        fh.write((text.rstrip("\n") + "\n").encode("utf-8"))
+                except OSError:
+                    pass
+
+        return self._runner(argv, cwd, line, stop)
+
+    def poll(self, levels=None) -> list:
+        return []
+
+
+class WorkerAgents(Agents):
+    """The queue's runner in a process without a server: it never resets another process's run and never starts one
+    on its own (the worker's drain starts each run)."""
+
+    def __init__(self, app) -> None:  # noqa: D107 - no reset: a worker may be running one of the items
+        self.app = app
+        self.home = app.home
+        self.lock = threading.RLock()
+        self.running = {}
+        self.timer = None
+
+    def pump(self) -> None:
+        return None
+
+    def ensure_timer(self) -> None:
+        return None
+
+
+def headless_agents(app) -> WorkerAgents:
+    with _agents_lock:
+        found = _agents.get(id(app))
+        if not isinstance(found, WorkerAgents) or found.app is not app:
+            found = _agents[id(app)] = WorkerAgents(app)
+        return found
+
+
+def agent_remote_on(home: Path) -> bool:
+    """This machine's consent to run the agent for a person who reaches it over ssh (neuroflow-core → Personal layer)."""
+    return str(script("news").read_user(home).get("agent_remote") or "").lower() in ("on", "yes", "true")
+
+
+def log_path(home: Path, item: dict) -> Path:
+    return ai_dir(home) / "logs" / f"{str(item.get('key') or '').split(':')[0]}-{item.get('slug')}.jsonl"
+
+
+def _next_machine_item(home: Path, queue: dict, now: float, first: str | None) -> dict | None:
+    """The next task another machine gave that may start: `first`'s project before the others, in assignment order;
+    a waiting one whose time has come is queued again."""
+    found = []
+    for item in queue["items"]:
+        if item.get("via") != VIA_MACHINE or item.get("mode") != "background":
+            continue
+        if item.get("state") == "waiting" and isinstance(item.get("until"), (int, float)) and item["until"] <= now:
+            item.update(state="queued", until=None, reason=None)
+        if item.get("state") == "queued":
+            found.append(item)
+    found.sort(key=lambda i: (0 if first and str(i.get("key", "")).startswith(first + ":") else 1, str(i.get("created") or "")))
+    return found[0] if found else None
+
+
+def drain(home: Path, project: str | None = None, app=None) -> dict:
+    """The worker: runs the tasks other machines gave, one at a time, within each task's limits and this machine's
+    daily budget, while `agent_remote` stays on — `project` (a card id) first — then returns. Holds the worker lock
+    the whole time; with the lock held elsewhere it returns at once (`busy`)."""
+    app = app or Headless(home)
+    runner = headless_agents(app)
+    first = None
+    if project:
+        root = registered(home).get(project)
+        first = root_id(root.resolve()) if root is not None else None
+    lock = WorkerLock(home, project)
+    ran: list[dict] = []
+    held, busy = None, True
+    while not app.stopping.is_set() and lock.acquire():
+        busy = False
+        try:
+            held = _drain_held(app, home, runner, lock, first, ran)
+        finally:
+            lock.release()
+        # a task given while the lock was being let go: its own worker found the lock held, so this one takes it
+        if held or _next_machine_item(home, load_queue(home), app.clock(), first) is None:
+            break
+    return {"ran": ran, "held": held, "busy": busy}
+
+
+def _drain_held(app, home: Path, runner: WorkerAgents, lock: WorkerLock, first: str | None, ran: list[dict]) -> str | None:
+    """The worker's loop while it holds the lock: one task after the other until none may start. Returns what holds
+    the rest back (`consent`, `budget`) or None."""
+    while not app.stopping.is_set():
+        if not agent_remote_on(home):
+            return "consent"
+        with _queue_lock:
+            queue = load_queue(home)
+            now = app.clock()
+            item = _next_machine_item(home, queue, now, first)
+            left = budget_left(home, queue, now)
+            held = "budget" if item is not None and left is not None and left <= 0 else None
+            if item is not None and held is None:
+                jid = "j-" + secrets.token_hex(6)
+                item.update(state="running", job=jid, error=None, reason=None, updated=utc_iso(), started=utc_iso(),
+                            finished=None)
+                item = dict(item)
+            save_queue(home, queue)
+        if item is None or held:
+            return held
+        lock.running(item["key"])
+        runner.running[item["key"]] = item["job"]
+        path = log_path(home, item)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"")
+        app.live_log = path
+        stop_watch = threading.Event()
+        threading.Thread(target=_watch_cancel, args=(app, item, stop_watch), name="nf-worker-cancel", daemon=True).start()
+        try:
+            runner.run(item)
+        finally:
+            stop_watch.set()
+            app.live_log = None
+            lock.running(None)
+        ran.append({"slug": item["slug"], "state": (find_item(load_queue(home), item["key"]) or {}).get("state")})
+    return None
+
+
+def _watch_cancel(app, item: dict, done: threading.Event) -> None:
+    """Stops the running task once the person took it back (machine act cancel writes `cancelled`)."""
+    while not done.wait(CANCEL_EVERY):
+        job = app.jobs.get(item["job"])
+        if (find_item(load_queue(app.home), item["key"]) or {}).get("state") == "cancelled" and job is not None:
+            job.stop.set()
+            return
+
+
+def spawn_worker(home: Path, project: str | None, home_given: bool) -> None:
+    """Starts the worker detached (a new session on Linux and macOS), its output in ~/.neuroflow/app/ai/worker.log."""
+    argv = [sys.executable, str(HERE / "app_area_ai.py"), "worker", "--json"]
+    if project:
+        argv.append(f"--project={project}")
+    if home_given:
+        argv += ["--home", str(home)]
+    folder = ai_dir(home)
+    folder.mkdir(parents=True, exist_ok=True)
+    log = open(folder / "worker.log", "ab")  # noqa: SIM115 - handed to the child
+    kwargs: dict = {"stdin": subprocess.DEVNULL, "stdout": log, "stderr": log, "close_fds": True, "cwd": str(home)}
+    if os.name == "nt":
+        kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+    else:
+        kwargs["start_new_session"] = True
+    try:
+        subprocess.Popen(argv, **kwargs)
+    finally:
+        log.close()
 
 
 # ── the command line: the live session's side ───────────────────────────────────────────────────
@@ -1769,6 +2091,18 @@ def cli_outcome(args) -> dict:
     return out
 
 
+def cmd_worker(args, home: Path) -> dict:
+    project = args.project
+    if project is not None and not PROJECT_RE.match(project):
+        raise Finding("--project must be a project's card id")
+    if not agent_remote_on(home):
+        raise Finding("agent_remote is not on in this machine's ~/.neuroflow/user.yaml: the worker runs nothing")
+    result = drain(home, project)
+    said = ("another worker runs already" if result["busy"]
+            else f"ran {len(result['ran'])} task(s)" + (f", held by the {result['held']}" if result["held"] else ""))
+    return {**result, "line": f"worker: {said}"}
+
+
 def cmd_reply(args, home: Path) -> dict:
     tid = args.thread
     if not THREAD_RE.match(tid or ""):
@@ -1795,7 +2129,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub = ap.add_subparsers(dest="command", required=True)
     for name, text in (("agent-start", "start a session-mode agent task here"),
                        ("agent-done", "commit the agent's work and move the task to review"),
-                       ("reply", "keep the live session's answer in the app thread")):
+                       ("reply", "keep the live session's answer in the app thread"),
+                       ("worker", "run the tasks other machines gave, then exit (app.py machine give starts it)")):
         p = sub.add_parser(name, help=text)
         p.add_argument("--home", type=Path, help=argparse.SUPPRESS)
         p.add_argument("--json", action="store_true", help="print the result as JSON")
@@ -1811,6 +2146,7 @@ def build_parser() -> argparse.ArgumentParser:
                                            help="how the next meeting takes it (--outcome meeting; default update)")
     sub.choices["agent-done"].add_argument("--meeting-note", help="one line for the meeting (--outcome meeting)")
     sub.choices["agent-done"].add_argument("--reason", help="why the run could not go on (--outcome blocked)")
+    sub.choices["worker"].add_argument("--project", help="the card id whose tasks run first")
     sub.choices["reply"].add_argument("--thread", required=True, help="the thread id (t-…)")
     sub.choices["reply"].add_argument("--text", help="the answer")
     sub.choices["reply"].add_argument("--text-file", help="a file holding the answer")
@@ -1828,7 +2164,8 @@ def main(argv: list[str] | None = None) -> int:
     except SystemExit as exc:
         return 0 if exc.code == 0 else 2
     home = (args.home or Path.home()).expanduser()
-    command = {"agent-start": cmd_agent_start, "agent-done": cmd_agent_done, "reply": cmd_reply}[args.command]
+    command = {"agent-start": cmd_agent_start, "agent-done": cmd_agent_done, "reply": cmd_reply,
+               "worker": cmd_worker}[args.command]
     try:
         result = command(args, home)
     except (Finding, DataError) as exc:

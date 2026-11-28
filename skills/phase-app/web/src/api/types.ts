@@ -323,6 +323,12 @@ export interface Settings {
   user: Record<string, string | number | boolean | string[] | null>
   /** the user.yaml keys the server accepts, with their allowed values */
   userKeys?: Record<string, string[] | 'list'>
+  /** `machines:` of user.yaml, read only: the machines this person reaches over ssh */
+  machines?: { label: string; ssh: string }[]
+  /** entries of `machines:` the app cannot use, each with why */
+  machinesIgnored?: { label: string; ssh: string; why: string }[]
+  /** this machine's own consent to run the agent for a person who reaches it over ssh */
+  agentRemote?: string | null
 }
 
 // ── beyond v1: GET /api/inbox (flowie/app/inbox.jsonl, {items}) ───────────────────────────────
@@ -353,6 +359,7 @@ export type AppEvent =
   | { type: 'settings'; level?: string }
   | { type: 'job'; job: string; state: 'running' | 'done'; thread?: string; code?: number }
   | { type: 'meeting' | 'presence' | 'chat'; level?: string }
+  | { type: 'machines'; machine?: string; state?: string }
 
 // ── POST /api/bridge ──────────────────────────────────────────────────────────────────────────
 export interface BridgeResult {

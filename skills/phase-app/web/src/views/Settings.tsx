@@ -130,6 +130,37 @@ export function Settings(_: { peek?: boolean }) {
               <Section label="Preferences in ~/.neuroflow/user.yaml">
                 {table(prefs)}
               </Section>
+              <Section label="Machines">
+                <p class="ap-quiet">The other machines Home shows and Claude can work on, over ssh. The app reads them and never changes them.</p>
+                <dl class="ap-prefs">
+                  {(settings.machines ?? []).map(m => (
+                    <div key={m.label} class="ap-prefs__row">
+                      <dt>{m.label}</dt>
+                      <dd class="ap-prefs__value">ssh {m.ssh}</dd>
+                      <dd class="ap-prefs__how">Change: <span class="ap-mono">edit machines: in ~/.neuroflow/user.yaml</span></dd>
+                    </div>
+                  ))}
+                  {(settings.machinesIgnored ?? []).map(m => (
+                    <div key={`${m.label}-${m.ssh}`} class="ap-prefs__row">
+                      <dt>{m.label || m.ssh}</dt>
+                      <dd class="ap-prefs__value">ignored</dd>
+                      <dd class="ap-prefs__how">{m.why}</dd>
+                    </div>
+                  ))}
+                  {!(settings.machines ?? []).length && !(settings.machinesIgnored ?? []).length && (
+                    <div class="ap-prefs__row">
+                      <dt>No other machine</dt>
+                      <dd class="ap-prefs__value">not set</dd>
+                      <dd class="ap-prefs__how">Add one: <span class="ap-mono">{'machines: [{label: lab, ssh: my-lab-alias}]'}</span> in ~/.neuroflow/user.yaml, with the alias in ~/.ssh/config</dd>
+                    </div>
+                  )}
+                  <div class="ap-prefs__row">
+                    <dt>Claude for a person who reaches this machine<span class="ap-mono ap-quiet"> agent_remote</span></dt>
+                    <dd class="ap-prefs__value">{settings.agentRemote ?? 'off'}</dd>
+                    <dd class="ap-prefs__how">Change: <span class="ap-mono">agent_remote: on in this machine’s ~/.neuroflow/user.yaml</span></dd>
+                  </div>
+                </dl>
+              </Section>
             </>
           )
         }}

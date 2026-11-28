@@ -70,6 +70,10 @@ USER_KEYS = {
     "app_live_all": "list",  # the hives where everything this person changes leaves on its own (Live sync)
 }
 ORG_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+# `machines:` in user.yaml (neuroflow-core → Personal layer): a label the app shows and names in its routes, and a host
+# alias from ~/.ssh/config — plain names only, so neither can ever be read as an ssh option
+MACHINE_LABEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$")
+SSH_ALIAS_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 FILE_RE = re.compile(r"^[A-Za-z0-9][\w.-]{0,150}\.md$")
 LINK_RE = re.compile(r"\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]")
 SESSION_RE = re.compile(r"^##\s+(\d{1,2}:\d{2})\s+[—-]\s+\[([^\]]+)\]\s+(.*)$")
@@ -135,6 +139,69 @@ def read_json(path: Path, default=None):
         return json.loads(text)
     except ValueError:
         return default
+
+
+def _yaml_scalar(value: str) -> str:
+    value = re.sub(r"\s+#.*$", "", value.strip()).strip()
+    return value[1:-1] if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"" else value
+
+
+def _yaml_map(text: str) -> dict[str, str]:
+    """`{a: 1, b: 2}` or `a: 1` (one pair) as a dict of strings."""
+    text = text.strip()
+    if text.startswith("{") and text.endswith("}"):
+        text = text[1:-1]
+    out: dict[str, str] = {}
+    for part in text.split(","):
+        key, sep, value = part.partition(":")
+        if sep and key.strip():
+            out[key.strip().strip("'\"")] = _yaml_scalar(value)
+    return out
+
+
+def user_maps(text: str, key: str) -> list[dict[str, str]]:
+    """A user.yaml list of maps in either form: inline `key: [{a: 1}, {a: 2}]`, or a block of `- a: 1` items whose
+    further keys follow indented (an item may also be an inline `- {a: 1}`). Values are strings."""
+    lines = text.replace("\r\n", "\n").split("\n")
+    for i, line in enumerate(lines):
+        match = re.match(rf"^{re.escape(key)}:\s*(.*?)\s*$", line)
+        if not match:
+            continue
+        value = re.sub(r"\s+#.*$", "", match.group(1)).strip()
+        if value.startswith("["):
+            return [_yaml_map(m) for m in re.findall(r"\{[^{}]*\}", value)]
+        out: list[dict[str, str]] = []
+        for item in lines[i + 1:]:
+            if not item.strip() or item.lstrip().startswith("#"):
+                continue
+            if not item[:1].isspace():
+                break
+            dash = re.match(r"^\s+-\s*(.*)$", item)
+            if dash:
+                out.append(_yaml_map(dash.group(1)) if dash.group(1).strip() else {})
+            elif out:
+                out[-1].update(_yaml_map(item))
+        return out
+    return []
+
+
+def user_machines(home: Path) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    """`machines:` from ~/.neuroflow/user.yaml: the usable `{label, ssh}` entries, and each entry it ignores with why
+    (a label or an alias that is not a plain name, a label used twice)."""
+    text = read_text(home / ".neuroflow" / "user.yaml") or ""
+    good: list[dict[str, str]] = []
+    ignored: list[dict[str, str]] = []
+    for entry in user_maps(text, "machines"):
+        label, alias = entry.get("label", ""), entry.get("ssh", "")
+        why = ("the label must be a plain name (letters, digits, . _ -, at most 40)" if not MACHINE_LABEL_RE.match(label)
+               else "ssh must be a host alias from ~/.ssh/config (letters, digits, . _ -), never an option or a user@host"
+               if not SSH_ALIAS_RE.match(alias)
+               else "the label is used twice" if any(m["label"].lower() == label.lower() for m in good) else None)
+        if why:
+            ignored.append({"label": label[:40], "ssh": alias[:64], "why": why})
+        else:
+            good.append({"label": label, "ssh": alias})
+    return good, ignored
 
 
 def write_json_atomic(path: Path, data) -> None:
@@ -1008,8 +1075,12 @@ class AppData:
             else:
                 values[key] = user.get(key) or None
         flowie = self.flowie_root()
+        machines, ignored = user_machines(self.home)
         return {"settings": read_json(flowie / "app" / "settings.json", {}) or {}, "user": values,
-                "flowie": flowie.is_dir(), "user_keys": {k: (list(v) if v != "list" else "list") for k, v in USER_KEYS.items()}}
+                "flowie": flowie.is_dir(), "user_keys": {k: (list(v) if v != "list" else "list") for k, v in USER_KEYS.items()},
+                # read-only here: the machines this person reaches over SSH, and this machine's own consent to run the
+                # agent for a person who reaches it (neuroflow-core → Personal layer)
+                "machines": machines, "machines_ignored": ignored, "agent_remote": user.get("agent_remote") or None}
 
     def set_settings(self, ctx: Context, body: dict) -> dict:
         if ctx.screen:

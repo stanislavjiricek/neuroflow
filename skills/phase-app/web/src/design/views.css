@@ -22,6 +22,24 @@
 .ap-glia.is-running { color: var(--ap-ink); }
 .ap-glia.is-attention { color: var(--ap-warn); }
 
+/* the other machines: every row wraps, nothing has a minimum wider than a phone */
+.ap-mcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: var(--ap-4); }
+.ap-mcard { display: flex; flex-direction: column; gap: var(--ap-2); min-width: 0; padding: var(--ap-4); border: 1px solid var(--ap-rule); border-radius: var(--ap-r-panel); background: var(--ap-panel); }
+.ap-mcard.is-ok { border-color: var(--ap-rule-strong); }
+.ap-mcard__head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--ap-1) var(--ap-3); min-width: 0; }
+.ap-mcard__name { margin: 0; font-size: var(--ap-t-lead); line-height: var(--ap-l-lead); font-weight: 400; color: var(--ap-ink); overflow-wrap: anywhere; min-width: 0; }
+.ap-mcard__state { display: block; min-width: 0; font-size: var(--ap-t-small); color: var(--ap-body); overflow-wrap: anywhere; }
+.ap-mcard__state:not(.is-ok):not(.is-unknown) { color: var(--ap-warn); }
+.ap-mcard__meta { display: flex; flex-wrap: wrap; gap: var(--ap-1) var(--ap-3); margin: 0; min-width: 0; font-size: var(--ap-t-small); color: var(--ap-quiet); }
+.ap-mcard__meta > * { min-width: 0; overflow-wrap: anywhere; }
+.ap-mcard__note, .ap-mcard__stale { margin: 0; min-width: 0; font-size: var(--ap-t-small); color: var(--ap-quiet); overflow-wrap: anywhere; }
+.ap-mcard__note { color: var(--ap-warn); }
+.ap-mcard__projects { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--ap-rule); }
+.ap-mcard__project { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--ap-3); min-width: 0; padding: var(--ap-2) 0; border-bottom: 1px solid var(--ap-rule); font-size: var(--ap-t-data); }
+.ap-mcard__pname { color: var(--ap-ink); min-width: 0; overflow-wrap: anywhere; }
+.ap-mcard__git, .ap-mcard__work { min-width: 0; font-size: var(--ap-t-small); color: var(--ap-quiet); overflow-wrap: anywhere; }
+.ap-mcard__acts { display: flex; flex-wrap: wrap; gap: var(--ap-2); }
+
 .ap-lrows { display: flex; flex-direction: column; }
 .ap-lrow { display: grid; grid-template-columns: minmax(160px, 1.2fr) 100px minmax(0, 2fr) minmax(0, 1fr); gap: var(--ap-4); align-items: center; min-height: var(--ap-row); padding: var(--ap-2) 0; border-bottom: 1px solid var(--ap-rule); font-size: var(--ap-t-data); }
 .ap-lrow__link { display: flex; align-items: baseline; gap: var(--ap-3); text-decoration: none; color: var(--ap-ink); }

@@ -14,6 +14,8 @@ and does the work. Every command and option is on the [`/app`](../commands/app.m
   install: the app's build ships inside the plugin. It stops two hours after the last window closes.
 - **Signed in once.** The command opens the app with a one-time token; nothing else on your computer or your network
   can read it. On another computer, reach it only through an SSH tunnel (`/app --remote`).
+- **Your other machines.** A lab server listed in `machines:` shows on Home, and Claude can work there next to the
+  data, over ssh, when that server says yes ([Other machines](../commands/app.md#other-machines)).
 - **Plain git.** It reads and writes the same files the commands do — your project's `.neuroflow/`, your flowie, your
   hives — and keeps them in sync over git, never through a GitHub API.
 

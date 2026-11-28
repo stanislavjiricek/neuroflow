@@ -65,6 +65,10 @@ export function applyEvent(event: AppEvent): void {
     case 'presence':
       invalidate('/api/presence')
       break
+    case 'machines': // a probe of another machine answered or changed: its card and its rows in the command centre
+      invalidate('/api/machines')
+      invalidate('/api/ai/centre')
+      break
     case 'job':
       invalidate('/api/ai/') // the AI area: threads, the agent's queue, triage
       if (event.state === 'done') {

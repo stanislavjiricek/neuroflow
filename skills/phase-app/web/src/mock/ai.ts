@@ -9,6 +9,7 @@ import type { AgentBlock, AgentItem, ThreadRow } from '../api/ai'
 import type { ApiError, Card } from '../api/types'
 import { askObjectProblem } from '../views/ai/ask-object'
 import type { Fixtures } from './fixtures'
+import type { MachinesMock } from './machines'
 
 export interface MockAnswer {
   status: number
@@ -77,6 +78,8 @@ export class AiMock {
   requests: { id: string; command: string }[] = []
   /** the projects (card ids) whose Claude Code session is live now: POST /__mock/session sets them */
   liveSessions = new Set<string>()
+  /** the other machines: their reachable items join the command centre, a give `to: machine` goes there */
+  machines: MachinesMock | null = null
   private n = 0
 
   constructor(private readonly fx: () => Fixtures, private readonly emit: (event: Record<string, unknown>) => void,
@@ -233,7 +236,10 @@ export class AiMock {
       }
       case 'GET /api/ai/centre':
         return ok({
-          items: this.items.filter(i => OPEN.includes(i.state) || (i.updated ?? '').startsWith(this.today)).map(i => this.centreItem(i)),
+          items: [
+            ...this.items.filter(i => OPEN.includes(i.state) || (i.updated ?? '').startsWith(this.today)).map(i => this.centreItem(i)),
+            ...(this.machines?.centreItems() ?? []),
+          ],
           ...this.spend(), parallel: this.parallel, sessions: this.sessions,
         })
       case 'GET /api/ai/sessions':
@@ -305,7 +311,13 @@ export class AiMock {
   /** POST /api/ai/give: auto goes to the project's live session when there is one, else to the background. */
   private give(data: Record<string, unknown>): MockAnswer {
     const to = data['to'] ?? 'auto'
-    if (!['auto', 'session', 'background'].includes(String(to))) return err(400, 'to is one of auto, session, background')
+    if (!['auto', 'session', 'background', 'machine'].includes(String(to))) return err(400, 'to is one of auto, session, background, machine')
+    if (to === 'machine') {
+      const obj = data['object'] as Record<string, unknown> | undefined
+      const problem = obj === undefined ? null : askObjectProblem(obj)
+      if (problem) return err(400, problem)
+      return this.machines ? this.machines.give(String(data['machine'] ?? ''), data) : err(404, 'no machines')
+    }
     const given = data['project']
     if (given !== undefined && given !== null && given !== '' && (typeof given !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(given))) {
       return err(400, "project must be a project's card id")
