@@ -49,7 +49,7 @@ neuroflow/
 ├── mkdocs.yml             ← docs site nav, theme, plugins, extra.version
 ├── requirements.txt       ← Python deps for the docs build (mkdocs-material)
 ├── .neuroflow/            ← plugin-level project memory (dev decisions, sentinel reports)
-└── README.md              ← GitHub front page: logo, pitch, video, links, the newest What's new, install, Commands/Skills/Agents tables
+└── README.md              ← GitHub front page: logo, pitch, video, links, badges, the newest What's new, install, Commands/Skills/Agents tables
 ```
 
 ## Before adding anything — overlap audit
@@ -265,6 +265,8 @@ The mod's views (`hooks/mod/features/views.tsx`, `user.tsx`) draw this look with
 | Celebration ring (`CelebrationRing`) | a milestone reached | a short burst of the ring's dots; none under reduced motion |
 
 Every ring has a text equivalent (`aria-label` or a word beside it), and every state it marks has a glyph and a word, as in the terminal.
+
+**README badges** sit under the header links: the checks on `main` and the mod canary (live from GitHub Actions), the version (read from `plugin.json`), and two static ones: the Claude Code range the mod job tests (`2.1.292 to latest`, the `claude` matrix in `.github/workflows/validate.yml`) and the systems the tests run on. When the pinned Claude Code version or the matrix of systems changes, change those two badges with it.
 
 ## Release workflow
 

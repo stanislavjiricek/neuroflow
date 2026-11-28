@@ -10,6 +10,13 @@
     <a href="https://stanislavjiricek.github.io/neuroflow/changelog/">Changelog</a> ·
     <a href="https://stanislavjiricek.github.io/neuroflow/installation/">Install</a>
   </p>
+  <p>
+    <a href="https://github.com/stanislavjiricek/neuroflow/actions/workflows/validate.yml?query=branch%3Amain"><img src="https://github.com/stanislavjiricek/neuroflow/actions/workflows/validate.yml/badge.svg?branch=main" alt="Checks on main"></a>
+    <a href="https://github.com/stanislavjiricek/neuroflow/actions/workflows/mod-canary.yml"><img src="https://github.com/stanislavjiricek/neuroflow/actions/workflows/mod-canary.yml/badge.svg" alt="The mod on the newest Claude Code"></a>
+    <a href="https://github.com/stanislavjiricek/neuroflow/blob/main/.claude-plugin/plugin.json"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fstanislavjiricek%2Fneuroflow%2Fmain%2F.claude-plugin%2Fplugin.json&query=%24.version&label=version&color=3b4252" alt="Version"></a>
+    <a href="https://github.com/stanislavjiricek/neuroflow/actions/workflows/validate.yml"><img src="https://img.shields.io/badge/Claude%20Code-2.1.292%20to%20latest-3b4252" alt="Tested on Claude Code 2.1.292 to the latest"></a>
+    <a href="https://github.com/stanislavjiricek/neuroflow/actions/workflows/validate.yml"><img src="https://img.shields.io/badge/tested%20on-Linux%20%C2%B7%20Windows%20%C2%B7%20macOS-3b4252" alt="Tested on Linux, Windows and macOS"></a>
+  </p>
 </div>
 
 <a id="whats-new"></a>
