@@ -225,4 +225,5 @@
 
 /* Which hives a project shows (HiveScope): a note and a switch, wrapping on a narrow screen */
 .ap-hivescope { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--ap-2); min-width: 0; text-align: right; }
-.ap-tabs .ap-hivescope { margin-left: auto; }
+.ap-tabs .ap-hivescope { margin-left: auto; flex: 0 0 auto; padding-inline-start: var(--ap-2); }
+.ap-tabs .ap-hivescope .ap-btn { white-space: nowrap; }
