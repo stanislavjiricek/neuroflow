@@ -49,6 +49,22 @@ its own consent and limits; the result waits in the command centre, marked *on l
 The app reaches the server only with `ssh -o BatchMode=yes -o ConnectTimeout=6` and one fixed neuroflow command:
 never a password prompt, never a credential, never an open port.
 
+## Your glias
+
+A glia is an always-on agent you deploy on one of your machines, with its own repository for its instructions,
+schedule, inbox, results and heartbeat ([glia](glia.md)). List yours in `~/.neuroflow/user.yaml` as
+`glias: [{name: glia-nightly, repo: your-org/glia-nightly}]` (`/neuroflow:glia --new` makes one and adds it), and
+Home gets a **Glias** section: a card per glia that says whether it is alive or when it was last seen, on which
+machine, what it does now, how many tasks wait in its inbox and how many results need you, with *Send a task*. The
+command centre shows each glia's running task, its inbox and its results as *glia glia-nightly on lab-server*: you
+reply to a question or a blocked task there, and a result ready for review names its branch `glia/{id}` in that
+project on that machine, where you review and merge it. *Give to Claude* on a board card and the Claude panel's
+*Give a task* offer *Send to glia {name}* too, and the glia view lists your glias before the project's rules.
+
+Everything goes through git, never ssh: the app keeps a clone of each glia's repository on this machine, fetches it
+every 30 seconds while a window is open, and a task you send is one new file in the glia's inbox, pushed at once —
+the glia's repository is your own, like your flowie, so no push dialog asks first. A shared screen never shows a glia.
+
 ## What it shows
 
 | Opened in | Shows |

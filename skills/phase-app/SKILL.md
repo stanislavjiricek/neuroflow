@@ -24,7 +24,7 @@ All in `scripts/` of this skill, Python 3.10+, standard library only:
 | `app_server.py` | HTTP on `127.0.0.1`, sign-in, the API, server-sent events, the Claude jobs, the bridge |
 | `app_data.py` | Every read, through neuroflow's scripts — `tasks.py`, `projects.py`, `news.py`, `recall.py`, `glia.py`, `meeting_close.py`, `nf_check.py` — never a second parser; change signatures and the warm cache |
 | `app_sync.py` | The sync engine (below) |
-| `app_areas.py` | Loads the areas: each `app_area_<name>.py` (meetings, team, knowledge, lab, AI, machines) declares its own API routes, so an area never edits the server; two areas claiming one route stop the server at start. An area may declare `start(app)`, which the server calls once it listens (the machines' probe loop) |
+| `app_areas.py` | Loads the areas: each `app_area_<name>.py` (meetings, team, knowledge, lab, AI, machines, glias) declares its own API routes, so an area never edits the server; two areas claiming one route stop the server at start. An area may declare `start(app)`, which the server calls once it listens (the machines' probe loop, the glias' fetch loop) |
 
 The page itself is `assets/app/` (the committed build of `web/`). Its colours are `docs/stylesheets/nf.css`, served
 as `/nf.css` — never copied (neuroflow-develop → **Visual style**). Without a build, the server shows a short
@@ -41,7 +41,8 @@ placeholder page and the API still answers.
   `state.json` (process and port), `contexts.json` (the folders windows were opened from), `cache/` (the warm cache,
   rebuildable), `requests.jsonl` (the bridge), `sessions/` (the live sessions' heartbeats), `ai/` (the agent's queue,
   run ledger, logs and worktrees), `inbox.jsonl` (the agent's questions), `machines.json` (the last probe of each
-  other machine), `server.log`.
+  other machine), `server.log`. Beside it, `~/.neuroflow/glias/{name}/` holds a viewer clone of each glia's
+  repository (**Glias**).
 
 ## Security
 
@@ -87,14 +88,14 @@ JSON; errors are `{error, finding?}` with a 4xx or 5xx status. Levels are `proje
 | `GET /api/glia` | `glia.py status` and what needs attention |
 | `GET /api/reasoning?phase=` | the decision log |
 | `GET /api/commands`, `GET /api/news` | every command's name, description and phase; `news.py` |
-| `GET /api/settings`, `POST /api/settings` | `flowie/app/settings.json` and the `user.yaml` keys the app may write: `default_mode`, `task_finish`, `wiki_auto`, `app_live`, `app_presence` |
+| `GET /api/settings`, `POST /api/settings` | `flowie/app/settings.json` and the `user.yaml` keys the app may write: `default_mode`, `task_finish`, `wiki_auto`, `app_live`, `app_presence`; `glias` is in `user_keys` as `read-only` (a write is a 400), and the answer shows `machines` and `glias` (each `{name, repo}`, repo as org/repo) with what it ignores |
 | `GET /api/sync` | `{repos, offline}`; per repository: `state`, `ahead`, `behind`, `last`, `pending`, `conflict`, `everything` (a hive under the everything-live consent) and `paused` (the app is offline) |
-| `GET /api/events` | server-sent events: `ready` (with the window's `client` id), then `board`, `meeting`, `wiki`, `chat`, `project`, `glia`, `settings`, `sync`, `presence`, `job` — each naming its `level` and what changed |
+| `GET /api/events` | server-sent events: `ready` (with the window's `client` id), then `board`, `meeting`, `wiki`, `chat`, `project`, `glia`, `settings`, `sync`, `presence`, `job` — each naming its `level` and what changed; `machines` (a probe) and `glias` (a glia's repository moved, `glia` its name) |
 | `POST /api/claude/ask` `{context, prompt, thread?}` | a background `claude -p` job, read-only tools; `GET /api/jobs/{id}/stream` streams it; the thread is kept in `flowie/app/threads/`. A `context.object` is checked and named in the prompt (**The AI area** → Claude on any object) |
 | `POST /api/bridge` `{command}` | appends the command to `~/.neuroflow/app/requests.jsonl` for the mod to offer in the live session |
 | `GET /api/ai/sessions` | the live Claude Code sessions on this machine (the mod's heartbeats under 30 s old), one per project: `[{project, root_key, at}]` — the card id, the queue's key of its folder, the time; never a folder |
 | `POST /api/ai/give` `{project?, slug \| title+notes, object?, to?, tools?, limits?, data?}` | gives a task to Claude: `to: auto` (the default) routes it to the project's live session when its heartbeat is fresh, else to the background queue; `session`, `background` choose. A `title` makes a new project task first, through `tasks.py`; `object` (`{kind, id, level?, project?, title}`) goes into its notes. Answers `{route, slug, project, item}` |
-| `GET /api/ai/centre` | the command centre: every queue item on this machine, open or closed today, each `{key, project, project_name, machine?, slug, title, state, outcome?, started?, finished?, usd, turns, limits, log_tail, …}`; and `{spent_today, budget_today, held, parallel, sessions}` |
+| `GET /api/ai/centre` | the command centre: every queue item on this machine, open or closed today, each `{key, project, project_name, machine?, slug, title, state, outcome?, started?, finished?, usd, turns, limits, log_tail, …}`; every reachable machine's items (`machine`) and every glia's (`glia`, `glia_machine`: **Glias**); and `{spent_today, budget_today, held, parallel, sessions}` |
 | `POST /api/visibility` `{client, visible}` | the window is shown or hidden (the sync engine checks less often) |
 | `POST /api/sync/retry` `{level}` | after the person settled a conflict card, pull again |
 | `POST /api/sync/all` `{confirm: true, files: {level: [files]}}` | the header's Sync button: every repository the window shows, at once. `files` names, per level, exactly what is pending there in `GET /api/sync` (the project never sends, so it is never named); any mismatch is a 409 `pending-mismatch` and nothing leaves anywhere. Then each repository sends what waits (its pending files, the flowie's commits, live commits) and pulls. Answers `{results: [{level, pushed, files, state, error?}], sent, errors}`. 403 on a shared screen, 409 `offline` while offline |
@@ -103,6 +104,9 @@ JSON; errors are `{error, finding?}` with a 4xx or 5xx status. Levels are `proje
 | `POST /api/machines/check` `{label?}` | probe one machine or all now, in the background; the answer comes as a `machines` event |
 | `POST /api/machines/{label}/give` `{project, slug \| title+notes, object?}` | a task to Claude on that machine (`app.py machine give` there over ssh); `POST /api/ai/give` with `to: "machine", machine: label` comes here too. Answers `{route: "machine", machine, slug, project, item}`; an unreachable machine is a 503 `unreachable`, the machine's refusal (no `agent_remote`, no such project or task) a 409 `remote` |
 | `POST /api/machines/{label}/act` `{project, slug, action, comments?}` | `accept`, `changes` (with `comments`), `reject`, `cancel` or `retry` on that machine's queue item, there |
+| `GET /api/glias` | the person's glias (`glias:` in `user.yaml`) from their viewer clones, never a fetch in the request: `{glias: [{name, repo, description, cloned, fetched, error, alive, machine, state, task, last_seen, warning, version, inbox, queued, needs_you, done, waiting}], ignored, every, alive_within, offline}` (**Glias**) |
+| `POST /api/glias/{name}/send` `{title, body?, project?, object?, reply_to?}` | a task into the glia's inbox: `inbox/{id}.md` committed and pushed. Answers `{name, id, pushed, why?, task}`; `pushed: false` keeps the commit here until the next fetch sends it |
+| `POST /api/glias/{name}/reply` `{id, text}` | the answer to a result: a new inbox task with `reply_to` its id, in the result's project |
 | `GET /api/health` | without sign-in: `{ok, pid, port, version, clients}` |
 
 ## Sync
@@ -173,6 +177,39 @@ The person's other machines — a lab server with the data, reachable only with 
   accept, changes, reject, cancel and retry go through `act`; *Give to Claude* on a project that a reachable machine
   with `agent_remote` holds offers *on {label}*. Settings shows `machines` and this machine's `agent_remote`, read
   only.
+
+## Glias
+
+A glia is an always-on agent the person deploys on one of their machines, with its own repository: `glia.md`,
+`schedule.json`, `inbox/{id}.md`, `done/{id}.md`, `journal/`, `memory.md` and the heartbeat ref
+`refs/glia/heartbeat` (neuroflow-core → **glia** holds the contract). The person lists theirs in `user.yaml` as
+`glias: [{name, repo}]` — a name of `a-z`, `0-9` and `-` (at most 40), `repo` as org/repo or a git URL (https or ssh),
+never a folder; an entry that breaks this is ignored and shown with why. `scripts/app_area_glias.py` is the area; the
+app reaches a glia only through git — no ssh, no open port.
+
+- **Viewer clones:** `~/.neuroflow/glias/{name}/` (local tier), cloned on first need. While a window is open the
+  server fetches each one every 30 s — the branch and `refs/glia/heartbeat` — and fast-forwards; a GET only reads.
+  Offline (`POST /api/sync/offline`) nothing is fetched or pushed.
+- **Alive:** a heartbeat under 3 minutes old. `machine` is the heartbeat's label (never a path), `state` is `idle`,
+  `working`, `paused`, `stopped` or `error`, `task` what it runs now.
+- **A task** is one file, `inbox/{id}.md` with the id `YYYYMMDD-HHMMSS-{slug}` (UTC, the slug from the title) and the
+  frontmatter `id`, `title`, `from` (the person's handle), `at`, and `project`, `reply_to` and `object` when given; the
+  body is the instruction. It is committed (`glia: task {id}`, that one file) and pushed at once, without a dialog: the
+  glia's repository is the person's own private repository, set up explicitly, so it has the flowie's EGRESS-CONFIRM
+  exception. When the glia pushed meanwhile, the task goes on top and is pushed again; when the push cannot leave,
+  the commit stays in the viewer clone and the next fetch sends it. Nothing else is ever written there.
+- **Results:** `done/{id}.md` is read with the agent's `parse_report` (the frontmatter's `outcome` first, so the same
+  rules hold). A result **needs the person** until a later task answers it (`reply_to` its id): a `question` or a
+  `blocked` task for as long as it takes, any other result for seven days after it finished.
+- **In the app:** Home's **Glias** section has a card per glia (alive or *last seen 2 h ago*, its machine, what it
+  does now, its inbox, what needs the person, *Send a task*), or `/neuroflow:glia --new` when there is none. The
+  command centre lists each glia's running task (*running*), its inbox (*queued*, or *waiting* while the glia is not
+  alive) and the results that need the person (*review* with its outcome, or *blocked*), each marked *glia {name} on
+  {machine}*: a question or a blocked task gets *Reply* (`POST /api/glias/{name}/reply`); a review names its branch
+  `glia/{id}`, which sits in that project on the glia's machine and is reviewed and merged there. *Give to Claude* on a
+  board card and the Claude panel's *Give a task* offer *Send to glia {name}*. The glia view lists the glias before
+  the project's rules; Settings shows `glias` read only. Every route answers 403 on a shared screen, and no answer
+  carries a folder path.
 
 ## What the app never does
 
