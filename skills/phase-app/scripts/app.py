@@ -295,7 +295,14 @@ def cmd_session_end(args, home: Path) -> int:
     if not app_server.SESSION_ID_RE.match(args.session or ""):
         print("app: --session must be a session id (letters, digits, - and _)", file=sys.stderr)
         return 2
-    path = app_server.app_dir(home) / "sessions" / f"{args.session}.json"
+    folder = app_server.app_dir(home) / "sessions"
+    path = folder / f"{args.session}.json"
+    for other in folder.glob("*.json") if folder.is_dir() else []:  # heartbeats a crash left behind, a day old
+        try:
+            if other != path and time.time() - other.stat().st_mtime > 86400:
+                other.unlink()
+        except OSError:
+            pass
     try:
         path.unlink()
     except FileNotFoundError:
