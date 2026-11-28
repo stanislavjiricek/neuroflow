@@ -372,16 +372,18 @@ def is_repo(root: Path) -> bool:
     return shutil.which("git") is not None and git(root, "rev-parse", "--is-inside-work-tree").stdout.strip() == "true"
 
 
-def worktree_dir(home: Path, root: Path, slug: str) -> Path:
-    return ai_dir(home) / "worktrees" / root_id(root) / slug
+def worktree_dir(home: Path, root: Path, slug: str, prefix: str = "agent") -> Path:
+    """The run's folder; `prefix` is the branch family (`agent`, or `glia` for a glia's task: glia_agent.py)."""
+    return ai_dir(home) / "worktrees" / root_id(root) / (slug if prefix == "agent" else f"{prefix}-{slug}")
 
 
-def ensure_worktree(home: Path, root: Path, slug: str) -> tuple[Path, str, str]:
-    """(worktree, branch, base): the run's own folder on `agent/{slug}`, made from the person's HEAD the first time."""
+def ensure_worktree(home: Path, root: Path, slug: str, prefix: str = "agent") -> tuple[Path, str, str]:
+    """(worktree, branch, base): the run's own folder on `{prefix}/{slug}` (`agent/{slug}` for the app's agent),
+    made from the person's HEAD the first time."""
     if not is_repo(root):
         raise DataError(409, "the project is not a git repository: the agent works on a branch of one", "not-a-repo")
-    branch = f"agent/{slug}"
-    wt = worktree_dir(home, root, slug)
+    branch = f"{prefix}/{slug}"
+    wt = worktree_dir(home, root, slug, prefix)
     git(root, "worktree", "prune")
     exists = git(root, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}").returncode == 0
     base = ""
@@ -405,14 +407,14 @@ def ensure_worktree(home: Path, root: Path, slug: str) -> tuple[Path, str, str]:
     return wt, branch, base
 
 
-def remove_worktree(home: Path, root: Path, slug: str, delete_branch: str | None) -> None:
-    wt = worktree_dir(home, root, slug)
+def remove_worktree(home: Path, root: Path, slug: str, delete_branch: str | None, prefix: str = "agent") -> None:
+    wt = worktree_dir(home, root, slug, prefix)
     if wt.exists():
         git(root, "worktree", "remove", "--force", str(wt))
         shutil.rmtree(wt, ignore_errors=True)
     git(root, "worktree", "prune")
     if delete_branch:
-        git(root, "branch", delete_branch, f"agent/{slug}")
+        git(root, "branch", delete_branch, f"{prefix}/{slug}")
 
 
 def commit_worktree(wt: Path, message: str) -> str | None:
@@ -459,6 +461,26 @@ def raw_denials(root: Path, data: str) -> list[str]:
     return out
 
 
+# The closing sections every run ends with, in this order (parse_report reads them; glia_agent.py asks for them too).
+REPORT_SECTIONS = (
+    "End your answer with exactly these sections, in this order:",
+    "## Outcome",
+    "(one word: review — the work is ready for the person to review; meeting — it needs the team's next meeting; "
+    "followup — done, and it found new tasks; blocked — you could not go on; question — you need the person's "
+    "answer before it can be finished)",
+    "## Summary",
+    "(what you did, in a few lines)",
+    "## Open questions",
+    "- (one line per question the person must answer; `- none` when there is none)",
+    "## Follow-up tasks",
+    "- (one line per new task: its title, then ` — ` and a short note if it needs one; `- none` when there is none)",
+    "## For the meeting",
+    "(with the outcome meeting only: one line `update: …`, `tension: …` or `question: …`; else `none`)",
+    "## Blocked because",
+    "(with the outcome blocked only: one line, why you could not go on; else `none`)",
+)
+
+
 def agent_prompt(root: Path, wt: Path, slug: str, text: str, block: dict, run: int, comments: str | None,
                  previous: str | None) -> str:
     tk = script("tasks")
@@ -478,21 +500,7 @@ def agent_prompt(root: Path, wt: Path, slug: str, text: str, block: dict, run: i
         "file layout, as the neuroflow-core skill describes them.",
         "- Be honest about what you could not do.",
         "",
-        "End your answer with exactly these sections, in this order:",
-        "## Outcome",
-        "(one word: review — the work is ready for the person to review; meeting — it needs the team's next meeting; "
-        "followup — done, and it found new tasks; blocked — you could not go on; question — you need the person's "
-        "answer before it can be finished)",
-        "## Summary",
-        "(what you did, in a few lines)",
-        "## Open questions",
-        "- (one line per question the person must answer; `- none` when there is none)",
-        "## Follow-up tasks",
-        "- (one line per new task: its title, then ` — ` and a short note if it needs one; `- none` when there is none)",
-        "## For the meeting",
-        "(with the outcome meeting only: one line `update: …`, `tension: …` or `question: …`; else `none`)",
-        "## Blocked because",
-        "(with the outcome blocked only: one line, why you could not go on; else `none`)",
+        *REPORT_SECTIONS,
         "You never create tasks, meeting items or messages yourself: the app writes them from these sections, and "
         "nothing it writes leaves this machine.",
     ]
