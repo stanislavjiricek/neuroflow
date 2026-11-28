@@ -188,6 +188,18 @@
 :root[data-motion='reduce'] .ap-spike__frame { animation: none; }
 :root[data-motion='reduce'] .ap-spike__still { opacity: 1; }
 
+/* ── very narrow (a small phone): the header's tools sit tight, and the brand and the place give way first ── */
+@media (max-width: 400px) {
+  .ap-header { gap: var(--ap-2); padding: 0 var(--ap-3); }
+  .ap-header__tools { gap: var(--ap-1); }
+  .ap-brand { flex-shrink: 0; }
+  .ap-syncnow { padding: 0 var(--ap-2); min-height: 32px; }
+}
+@media (max-width: 360px) {
+  .ap-where { display: none; }
+  .ap-header__tools { margin-left: auto; }
+}
+
 /* ── narrow ─────────────────────────────────────────────────────────────────────────────── */
 @media (max-width: 760px) {
   .ap-header { gap: var(--ap-3); padding: 0 var(--ap-4); }
