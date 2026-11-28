@@ -51,6 +51,7 @@ DEFAULT_PORT = 47820
 EVENT_BUFFER = 500
 HEARTBEAT = 15.0
 BOARDS_EVERY = 600.0  # seconds between fetches of the card repositories' board caches, while a window is open
+PACE_EVERY = 10.0  # seconds between looks at which hive has a meeting running (App.meeting_pace)
 JOB_RE = re.compile(r"^j-[a-z0-9]{12}$")
 THREAD_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 PLACEHOLDER = b"""<!doctype html>
@@ -596,10 +597,25 @@ class App:
             self.hub.publish(event)
         return events
 
+    def meeting_pace(self) -> set[str]:
+        """The hives with a meeting running now are checked every 2 s instead of 5 (app_sync.MEETING_EVERY), so what
+        someone adds during the meeting reaches the projector within seconds."""
+        import app_area_meetings  # loaded by app_areas.Areas
+
+        fast = {self.sync_key(lv) for lv in self.all_levels() if lv.kind == "hive" and app_area_meetings.running(self, lv)}
+        self.engine.set_fast(fast)
+        return fast
+
     def sync_loop(self) -> None:
-        boards_due = 0.0
+        boards_due = pace_due = 0.0
         while not self.stopping.wait(0.5):
             clients, visible = self.hub.counts()
+            if clients > 0 and time.monotonic() >= pace_due:
+                pace_due = time.monotonic() + PACE_EVERY
+                try:
+                    self.meeting_pace()
+                except Exception:  # noqa: BLE001 - the pace is an optimisation: the 5 s check goes on
+                    pass
             try:
                 self.engine.tick(clients, visible)
             except Exception:  # noqa: BLE001

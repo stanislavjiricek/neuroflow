@@ -40,6 +40,7 @@ SCRIPTS = {
     "merge_task": CORE / "merge_task.py",
     "glia": PLUGIN / "skills" / "phase-glia" / "scripts" / "glia.py",
     "meeting_close": PLUGIN / "skills" / "phase-meeting" / "scripts" / "meeting_close.py",
+    "meeting_series": PLUGIN / "skills" / "phase-meeting" / "scripts" / "meeting_series.py",
 }
 
 # What each change category watches, relative to a level's root; a project also has its memory and glia.

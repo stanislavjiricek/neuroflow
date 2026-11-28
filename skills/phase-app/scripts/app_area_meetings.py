@@ -3,7 +3,15 @@
 Routes (app_areas.py loads them; the server's own /api/meetings and /api/meeting stay as they are):
 
     GET  /api/meetings/all                 every meeting this window may see (project, flowie, hives), each with its
-                                           state (now, next, upcoming, not-closed, closed) and the time it starts
+                                           state (now, next, upcoming, not-closed, closed) and the time it starts, and
+                                           the dates of every recurring series (meeting_series.py; 14 days back, 60
+                                           ahead) as rows without a file (`file: null`, `series`, `occurrence`; state
+                                           upcoming, next, now, cancelled or past). A date with a meeting file is that
+                                           file's row, which carries `series` and `occurrence`. `series` lists them.
+    POST /api/meetings/occurrence          one date of a series: {level, series, date, action: open|cancel|restore|set,
+                                           reason?, location?, time?}, through meeting_series.py; open writes the
+                                           date's meeting file from the template (once)
+    POST /api/meetings/series              a series added or updated in meetings/config.json (meeting_series.py define)
     GET  /api/meetings/detail?level=&file= one meeting: its agenda as stops (Updates and Tensions, the `[level:slug]`
                                            lines with each task's column now; the action items), notes, decisions
     GET  /api/meetings/live?level=&file=   a live hive meeting: everyone's events merged, who is in it now, the
@@ -19,6 +27,10 @@ Routes (app_areas.py loads them; the server's own /api/meetings and /api/meeting
                                            `confirm: true` (EGRESS-CONFIRM).
     GET  /api/presence                     who is online in each hive: refs/presence/{handle} as the sync engine last
                                            fetched them, newest per person; no history, no statistics
+
+Every write follows the sync rules (app_sync.py record): a project's stays in its working tree, the flowie's leaves
+on its own, a hive's waits for a confirmed push unless everything-live is on (live-meeting events and the person's
+own task moves leave under live sync).
 
 Live meetings are team meetings: the events live in the hive (neuroflow-core -> The app's folders), one append-only
 file per person, and only the person's own file is ever written. A shared screen (`--screen`) never sees the flowie,
@@ -52,6 +64,11 @@ TEXT_MAX = 1000
 DEFAULT_MINUTES = 60
 PRESENCE_FRESH = 180.0  # seconds: a presence older than this reads as offline
 SKIP_FILES = ("tensions.md", "flow.md", "readme.md")
+SERIES_BACK, SERIES_AHEAD = 14, 60  # days of a series' dates around today in the list
+PACE_BEFORE, PACE_AFTER = 10 * 60, 30 * 60  # a meeting counts as running from 10 min before its start to 30 after its end
+OCCURRENCE_ACTIONS = ("open", "cancel", "restore", "set")
+SERIES_FIELDS = ("slug", "name", "weekday", "time", "interval", "starts", "until", "duration", "location",
+                 "agenda_template", "tags")
 
 
 # ── small helpers ───────────────────────────────────────────────────────────────────────────────
@@ -151,13 +168,42 @@ def private(level: str | None, lv: app_data.Level) -> bool:
 
 # ── GET /api/meetings/all ───────────────────────────────────────────────────────────────────────
 
+def series_of(app, lv: app_data.Level) -> dict:
+    """The level's series and their dates around today (meeting_series.py), recomputed when meetings/ changes."""
+    ms = script("meeting_series")
+    today = now_local(app).date()
+
+    def compute() -> dict:
+        try:
+            return ms.occurrences(lv.root, today - timedelta(days=SERIES_BACK), today + timedelta(days=SERIES_AHEAD))
+        except ms.UsageError as exc:  # a config.json that cannot be read: the files still list
+            return {"series": [], "occurrences": [], "problems": [str(exc)]}
+
+    return json.loads(app.data.cached(f"series|{lv.root}|{today}", [(lv, "meeting")], compute).decode("utf-8"))
+
+
+def date_row(occ: dict, series: dict, key: str, lv: app_data.Level, now: datetime) -> dict:
+    """A series' date without a meeting file, in the list's row shape."""
+    start = parse_start(occ["start"])
+    end = start + timedelta(minutes=occ["duration"])
+    state = "cancelled" if occ["cancelled"] else "now" if start <= now < end else "upcoming" if start > now else "past"
+    return {"file": None, "title": occ["name"], "date": f"{occ['start']}:00", "duration": occ["duration"],
+            "location": occ["location"], "tags": [str(t) for t in series.get("default_tags") or []], "closed": None,
+            "template": occ["series"], "attendees": [], "live": False, "level": key, "level_kind": lv.kind,
+            "level_name": lv.name, "private": lv.kind == "flowie", "start": start.isoformat(timespec="minutes"),
+            "minutes": occ["duration"], "starts_in": int((start - now).total_seconds()) if state == "upcoming" else None,
+            "state": state, "series": occ["series"], "occurrence": occ["date"], "cancelled": occ["cancelled"],
+            "reason": occ["reason"]}
+
+
 def list_all(app, ctx, query, body) -> dict:
     now = now_local(app)
     levels = app.data.levels(ctx)
-    out, level_list = [], []
+    out, level_list, series_list = [], [], []
     for key, lv in levels.items():
         level_list.append({"key": key, "kind": lv.kind, "name": lv.name})
         listed = json.loads(app.data.meetings(ctx, key).decode("utf-8"))
+        files: dict[str, dict] = {}
         for row in listed.get("meetings", []):
             start = parse_start(row.get("date"))
             minutes = minutes_of(row.get("duration"))
@@ -172,20 +218,121 @@ def list_all(app, ctx, query, body) -> dict:
                 state = "upcoming"
             else:
                 state = "not-closed"
-            out.append({**row, "level": key, "level_kind": lv.kind, "level_name": lv.name, "private": lv.kind == "flowie",
-                        "start": start.isoformat(timespec="minutes") if start else None, "minutes": minutes,
-                        "starts_in": int((start - now).total_seconds()) if start and state == "upcoming" else None,
-                        "state": state})
+            files[row["file"]] = {**row, "level": key, "level_kind": lv.kind, "level_name": lv.name,
+                                  "private": lv.kind == "flowie",
+                                  "start": start.isoformat(timespec="minutes") if start else None, "minutes": minutes,
+                                  "starts_in": int((start - now).total_seconds()) if start and state == "upcoming" else None,
+                                  "state": state, "series": None, "occurrence": None, "cancelled": False, "reason": None}
+        out += files.values()
+        found = series_of(app, lv)
+        by_slug = {s["slug"]: s for s in found["series"]}
+        for occ in found["occurrences"]:
+            row = files.get(occ["file"]) if occ["file"] else None
+            if row is None:
+                out.append(date_row(occ, by_slug.get(occ["series"], {}), key, lv, now))
+                continue
+            row.update(series=occ["series"], occurrence=occ["date"])  # the file wins and names its series
+            if occ["cancelled"]:
+                row.update(state="cancelled", cancelled=True, reason=occ["reason"], starts_in=None)
+        for s in found["series"]:
+            series_list.append({"level": key, "level_kind": lv.kind, "level_name": lv.name, "private": lv.kind == "flowie",
+                                "slug": s["slug"], "name": s["name"], "duration": s["duration"],
+                                "location": s.get("location"), "agenda_template": s.get("agenda_template") or "",
+                                "tags": [str(t) for t in s.get("default_tags") or []], "schedule": s["schedule"]})
     upcoming = sorted((m for m in out if m["state"] in ("now", "upcoming")), key=lambda m: m["start"])
     nxt = upcoming[0] if upcoming else None
     if nxt is not None and nxt["state"] == "upcoming":
         nxt["state"] = "next"
-    # as /meeting --list: what runs now and the next one first, then the past ones not closed, then the rest by date
+    # as /meeting --list: what runs now and the next one first, then the past ones not closed, then the coming dates
+    # (soonest first), then the rest by date (newest first)
     order = {"now": 0, "next": 1, "not-closed": 2}
     head = sorted((m for m in out if m["state"] in order), key=lambda m: (order[m["state"]], m["start"] or ""))
-    rest = sorted((m for m in out if m["state"] not in order), key=lambda m: m["start"] or "", reverse=True)
-    return {"now": now.isoformat(timespec="seconds"), "levels": level_list, "meetings": head + rest,
-            "next": {k: nxt[k] for k in ("level", "file", "title", "start", "minutes", "state")} if nxt else None}
+    stamp = now.isoformat(timespec="minutes")
+    ahead = sorted((m for m in out if m["state"] not in order and (m["start"] or "") > stamp), key=lambda m: m["start"])
+    rest = sorted((m for m in out if m["state"] not in order and (m["start"] or "") <= stamp),
+                  key=lambda m: m["start"] or "", reverse=True)
+    keys = ("level", "file", "title", "start", "minutes", "state", "series", "occurrence")
+    return {"now": now.isoformat(timespec="seconds"), "levels": level_list, "meetings": head + ahead + rest,
+            "series": series_list, "next": {k: nxt[k] for k in keys} if nxt else None}
+
+
+def running(app, lv: app_data.Level) -> bool:
+    """Whether a meeting of this level runs now (from PACE_BEFORE before its start to PACE_AFTER after its end): a
+    meeting file not closed, or a series' date not cancelled. The sync engine then checks the level faster."""
+    now = now_local(app)
+    ctx = app_data.Context("pace", None, False)
+    spans = []
+    for row in json.loads(app.data.meetings(ctx, lv.key).decode("utf-8")).get("meetings", []):
+        start = parse_start(row.get("date"))
+        if start is not None and not row.get("closed"):
+            spans.append((start, minutes_of(row.get("duration"))))
+    for occ in series_of(app, lv)["occurrences"]:
+        if not occ["cancelled"]:
+            spans.append((parse_start(occ["start"]), occ["duration"]))
+    return any(start - timedelta(seconds=PACE_BEFORE) <= now <= start + timedelta(minutes=minutes, seconds=PACE_AFTER)
+               for start, minutes in spans if start is not None)
+
+
+# ── POST /api/meetings/occurrence and /api/meetings/series ─────────────────────────────────────
+
+def writable_level(app, ctx, key) -> app_data.Level:
+    lv = level_of(app, ctx, key)
+    if lv.kind not in ("project", "flowie", "hive"):
+        raise DataError(400, "a series lives at the project, the flowie or a hive")
+    return lv
+
+
+def series_call(app, lv: app_data.Level, message: str, call) -> dict:
+    """One meeting_series.py write under the level's lock, then its files through the sync rules."""
+    ms = script("meeting_series")
+    with app.engine.locked(app.sync_key(lv)):
+        try:
+            result = call(ms)
+        except ms.NotFound as exc:
+            raise DataError(404, str(exc)) from exc
+        except ms.Finding as exc:
+            raise DataError(409, str(exc), str(exc)) from exc
+        except ms.UsageError as exc:
+            raise DataError(400, str(exc)) from exc
+        sync = record(app, lv, result["written"], message, None) if result["written"] else {"sync": "none", "needs_push": False}
+    app.data.invalidate(lv)
+    app.poll([lv])
+    return {"level": lv.key, **result, **sync}
+
+
+def occurrence_write(app, ctx, query, body) -> dict:
+    action = body.get("action")
+    if action not in OCCURRENCE_ACTIONS:
+        raise DataError(400, f"action is one of {', '.join(OCCURRENCE_ACTIONS)}")
+    if ctx.screen and action != "open":
+        raise DataError(403, "not on a shared screen: change a date from your own window")
+    lv = writable_level(app, ctx, body.get("level"))
+    series, day = body.get("series"), body.get("date")
+    for name in ("reason", "location", "time"):
+        if body.get(name) is not None and not isinstance(body.get(name), str):
+            raise DataError(400, f"{name} must be text")
+
+    def call(ms):
+        if action == "open":
+            return ms.open_date(lv.root, series, day, lv.kind)
+        if action == "cancel":
+            return ms.cancel(lv.root, series, day, body.get("reason"))
+        if action == "restore":
+            return ms.restore(lv.root, series, day)
+        return ms.set_date(lv.root, series, day, body.get("location"), body.get("time"))
+
+    return series_call(app, lv, f"meeting: {action} {str(series)[:80]} {str(day)[:10]}", call)
+
+
+def series_write(app, ctx, query, body) -> dict:
+    if ctx.screen:
+        raise DataError(403, "not on a shared screen: define a series from your own window")
+    lv = writable_level(app, ctx, body.get("level"))
+    fields = {name: body.get(name) for name in SERIES_FIELDS}
+    fields["level"] = lv.kind
+    today = now_local(app).date()
+    return series_call(app, lv, f"meeting: series {str(body.get('slug') or body.get('name') or '')[:80]}",
+                       lambda ms: ms.define(lv.root, fields, today))
 
 
 # ── GET /api/meetings/detail ────────────────────────────────────────────────────────────────────
@@ -284,7 +431,21 @@ def detail(app, ctx, query, body) -> dict:
             block["lines"] = [x for x in block["lines"] if not x["private"]]
         linked = [ref for ref in linked if not str(ref).startswith("flowie:")]
     start = parse_start(base.get("date"))
+    series = occurrence = reason = None
+    cancelled = fm.get("cancelled") not in (None, "", False)
+    if cancelled and isinstance(fm.get("cancelled"), str) and fm["cancelled"] != "true":
+        reason = fm["cancelled"]
+    ms = script("meeting_series")
+    template = base.get("template")
+    if isinstance(template, str) and start is not None:
+        try:  # a meeting of a series on one of its dates: the room and the time are that date's to change
+            found = ms.find_series(lv.root, template)
+            if ms.is_date_of(found["schedule"], start.date()):
+                series, occurrence = template, start.date().isoformat()
+        except (ms.Finding, ms.UsageError):
+            pass
     return {
+        "series": series, "occurrence": occurrence, "cancelled": cancelled, "reason": reason,
         "level": lv.key, "level_kind": lv.kind, "level_name": lv.name, "file": base["file"], "title": base["title"],
         "date": base.get("date"), "start": start.isoformat(timespec="minutes") if start else None,
         "minutes": minutes_of(base.get("duration")), "location": base.get("location"),
@@ -796,5 +957,7 @@ ROUTES = {
     ("POST", "/api/meetings/live"): live_append,
     ("POST", "/api/meetings/task"): task_from_item,
     ("POST", "/api/meetings/close"): close,
+    ("POST", "/api/meetings/occurrence"): occurrence_write,
+    ("POST", "/api/meetings/series"): series_write,
     ("GET", "/api/presence"): presence,
 }

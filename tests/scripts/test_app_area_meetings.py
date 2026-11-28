@@ -326,6 +326,185 @@ class MeetingsAreaTest(unittest.TestCase):
         self.assertEqual(set(people["ana"]), {"level", "handle", "state", "at"}, "no counts, no history")
         self.assertEqual(self.get("/api/presence?level=hive:nope")[0], 404)
 
+    # ── recurring series ──
+
+    def define_monday(self, level: str = HIVE, **extra):
+        return self.post("/api/meetings/series", {
+            "level": level, "name": "Monday meeting", "weekday": "mon", "time": "10:00", "interval": 1, "duration": 60,
+            "location": "Room 301", "starts": "2026-11-28",
+            "agenda_template": "## Round of updates\n\n## Programme\n- Paper of the week\n\n## Action Items", **extra})
+
+    def date(self, action: str, day: str, level: str = HIVE, **extra):
+        return self.post("/api/meetings/occurrence", {"level": level, "series": "monday-meeting", "date": day,
+                                                      "action": action, **extra})
+
+    def monday_rows(self, client=None) -> dict:
+        data = (client or self.client).get("/api/meetings/all")[1]
+        return {m["occurrence"]: m for m in data["meetings"] if m["series"] == "monday-meeting"}
+
+    def pending(self) -> list[str]:
+        return {r["level"]: r for r in self.get("/api/sync")[1]["repos"]}[HIVE]["pending"]
+
+    def test_a_defined_series_shows_its_dates_on_its_own(self) -> None:
+        status, made = self.define_monday()
+        self.assertEqual(status, 200, made)
+        self.assertEqual((made["created"], made["written"], made["sync"], made["needs_push"]),
+                         (True, ["meetings/config.json"], "pending", True))
+        self.assertIn("meetings/config.json", self.pending(), "a hive change waits for a confirmed push")
+        status, data = self.get("/api/meetings/all")
+        self.assertEqual(status, 200, data)
+        rows = [m for m in data["meetings"] if m["series"] == "monday-meeting"]
+        self.assertEqual([m["occurrence"] for m in rows],
+                         ["2026-11-30", "2026-12-07", "2026-12-14", "2026-12-21", "2026-12-28", "2027-01-04",
+                          "2027-01-11", "2027-01-18", "2027-01-25"], "every Monday from the first one, 60 days ahead")
+        first = rows[0]
+        self.assertEqual((first["file"], first["state"], first["start"], first["location"], first["title"], first["level"]),
+                         (None, "upcoming", "2026-11-30T10:00", "Room 301", "Monday meeting", HIVE))
+        self.assertEqual(first["starts_in"], 2 * 86400 + 300)
+        self.assertEqual((first["cancelled"], first["reason"], first["minutes"]), (False, None, 60))
+        self.assertEqual(data["next"]["file"], LAB, "the lab meeting comes first")
+        lab = next(m for m in data["meetings"] if m["file"] == LAB)
+        self.assertEqual((lab["series"], lab["occurrence"], lab["cancelled"]), (None, None, False))
+        coming = [m["start"] for m in data["meetings"][2:] if m["state"] == "upcoming"]
+        self.assertEqual(coming, sorted(coming), "the coming dates soonest first")
+        series = data["series"][0]
+        self.assertEqual((series["slug"], series["level"], series["schedule"]["weekday"], series["schedule"]["time"]),
+                         ("monday-meeting", HIVE, "mon", "10:00"))
+        self.assertIn("## Programme", series["agenda_template"])
+        config = json.loads((self.world["hive"] / "meetings" / "config.json").read_text(encoding="utf-8"))
+        self.assertEqual(config["recurring"][0]["level"], "hive")
+        again = self.define_monday(slug="monday-meeting", time="09:30")[1]
+        self.assertFalse(again["created"])
+        self.assertEqual(self.monday_rows()["2026-11-30"]["start"], "2026-11-30T09:30")
+
+    def test_one_date_is_cancelled_restored_moved_and_given_another_room(self) -> None:
+        self.define_monday()
+        status, done = self.date("cancel", "2026-12-07", reason="Lab retreat")
+        self.assertEqual(status, 200, done)
+        self.assertEqual((done["written"], done["sync"]), (["meetings/series/monday-meeting/2026-12-07.json"], "pending"))
+        row = self.monday_rows()["2026-12-07"]
+        self.assertEqual((row["state"], row["cancelled"], row["reason"], row["starts_in"]), ("cancelled", True, "Lab retreat", None))
+        self.assertEqual(self.monday_rows()["2026-12-14"]["state"], "upcoming", "one date only")
+        self.assertEqual(self.date("restore", "2026-12-07")[0], 200)
+        self.assertEqual(self.monday_rows()["2026-12-07"]["state"], "upcoming")
+        status, done = self.date("set", "2026-12-14", location="Room 2.14", time="11:30")
+        self.assertEqual(status, 200, done)
+        rows = self.monday_rows()
+        self.assertEqual((rows["2026-12-14"]["location"], rows["2026-12-14"]["start"]), ("Room 2.14", "2026-12-14T11:30"))
+        self.assertEqual((rows["2026-12-21"]["location"], rows["2026-12-21"]["start"]), ("Room 301", "2026-12-21T10:00"))
+        self.assertEqual(self.date("cancel", "2026-12-08")[0], 409, "not one of its dates")
+        self.assertEqual(self.post("/api/meetings/occurrence", {"level": HIVE, "series": "nope", "date": "2026-12-07",
+                                                                "action": "cancel"})[0], 404)
+        self.assertEqual(self.date("explode", "2026-12-07")[0], 400)
+        self.assertEqual(self.date("set", "2026-12-07", time="25:00")[0], 400)
+        self.assertEqual(self.date("cancel", "2026-12-07", reason=5)[0], 400)
+        self.assertEqual(self.date("cancel", "2026-12-07", reason="two\nlines")[0], 400)
+        self.assertEqual(self.date("cancel", "../../x")[0], 400)
+        self.assertEqual(self.post("/api/meetings/series", {"level": HIVE, "name": "x", "weekday": "someday", "time": "10:00"})[0], 400)
+        self.assertEqual(self.post("/api/meetings/series", {"level": "hive:nope", "name": "x"})[0], 404)
+
+    def test_opening_a_date_writes_the_meeting_with_the_series_programme(self) -> None:
+        self.define_monday()
+        self.date("set", "2026-11-30", location="Room 2.14")
+        status, opened = self.date("open", "2026-11-30")
+        self.assertEqual(status, 200, opened)
+        self.assertEqual((opened["created"], opened["file"], opened["sync"]), (True, "2026-11-30-monday-meeting.md", "pending"))
+        path = self.world["hive"] / "meetings" / "2026-11-30-monday-meeting.md"
+        text = path.read_text(encoding="utf-8")
+        for line in ("title: Monday meeting", "date: 2026-11-30T10:00:00", "location: Room 2.14", "level: hive",
+                     "template: monday-meeting", "### Programme", "- Paper of the week", "## Action Items"):
+            self.assertIn(line, text)
+        again = self.date("open", "2026-11-30")[1]
+        self.assertEqual((again["created"], again["written"], again["file"]), (False, [], "2026-11-30-monday-meeting.md"))
+        data = self.get("/api/meetings/all")[1]
+        same_day = [m for m in data["meetings"] if (m["start"] or "").startswith("2026-11-30")]
+        self.assertEqual(len(same_day), 1, "the file is that date's row")
+        self.assertEqual((same_day[0]["file"], same_day[0]["series"], same_day[0]["occurrence"]),
+                         ("2026-11-30-monday-meeting.md", "monday-meeting", "2026-11-30"))
+        status, detail = self.get(f"/api/meetings/detail?level={HIVE}&file=2026-11-30-monday-meeting.md")
+        self.assertEqual(status, 200, detail)
+        self.assertEqual((detail["series"], detail["occurrence"], detail["location"], detail["cancelled"]),
+                         ("monday-meeting", "2026-11-30", "Room 2.14", False))
+        blocks = {b["heading"]: [x["text"] for x in b["lines"]] for b in detail["agenda"]}
+        self.assertEqual(blocks.get("Programme"), ["Paper of the week"])
+        self.assertIn("Round of updates", blocks)
+        # the room changed from the meeting itself reaches the file
+        self.assertEqual(self.date("set", "2026-11-30", location="Room 9")[0], 200)
+        self.assertIn("location: Room 9", path.read_text(encoding="utf-8"))
+        self.assertEqual(self.get(f"/api/meetings/detail?level={HIVE}&file=2026-11-30-monday-meeting.md")[1]["location"], "Room 9")
+        status, done = self.date("cancel", "2026-11-30", reason="Half the lab is ill")
+        self.assertIn("meetings/2026-11-30-monday-meeting.md", done["written"])
+        detail = self.get(f"/api/meetings/detail?level={HIVE}&file=2026-11-30-monday-meeting.md")[1]
+        self.assertEqual((detail["cancelled"], detail["reason"]), (True, "Half the lab is ill"))
+        self.assertEqual(self.monday_rows()["2026-11-30"]["state"], "cancelled")
+        self.assertEqual(self.date("open", "2026-12-07")[0], 200)
+        self.date("cancel", "2026-12-14")
+        self.assertEqual(self.date("open", "2026-12-14")[0], 409, "a cancelled date is not opened")
+
+    def test_series_writes_follow_the_sync_rules(self) -> None:
+        self.define_monday()
+        pending = self.pending()
+        self.assertEqual(self.post("/api/push", {"level": HIVE, "files": pending})[0], 400, "no confirm, no push")
+        self.assertEqual(self.post("/api/push", {"level": HIVE, "confirm": True, "files": pending})[0], 200)
+        self.assertIn("meetings/config.json", fx.git(self.world["hive_bare"], "ls-tree", "-r", "--name-only", "main"))
+        # everything live: the person's yes and the team's
+        user = self.home / ".neuroflow" / "user.yaml"
+        user.write_text(user.read_text(encoding="utf-8") + "app_live_all: [example-lab/hive]\n", encoding="utf-8")
+        fx.write(self.world["hive"] / "app" / "app.json", json.dumps({"live": "all"}) + "\n")
+        status, done = self.date("cancel", "2026-12-07", reason="Lab retreat")
+        self.assertEqual((status, done["sync"], done["needs_push"]), (200, "live", False))
+        self.app.engine.flush(HIVE, force=True)
+        self.assertIn("meetings/series/monday-meeting/2026-12-07.json",
+                      fx.git(self.world["hive_bare"], "ls-tree", "-r", "--name-only", "main"))
+        # a project's series stays in its working tree
+        status, made = self.define_monday("project")
+        self.assertEqual((status, made["sync"], made["needs_push"]), (200, "local", False))
+        self.assertTrue((self.world["project"] / ".neuroflow" / "meetings" / "config.json").is_file())
+        self.assertNotIn(str(self.world["project"]), json.dumps(made), "no folder path in the answer")
+
+    def test_a_shared_screen_shows_no_flowie_series_and_changes_no_date(self) -> None:
+        self.define_monday()
+        self.define_monday("flowie", name="My Monday", slug="my-monday")
+        own = self.get("/api/meetings/all")[1]
+        self.assertIn("my-monday", {m["series"] for m in own["meetings"]})
+        self.assertTrue(all(m["private"] for m in own["meetings"] if m["series"] == "my-monday"))
+        screen = fx.Client(self.app.port, self.app.token, app_server.register_context(self.home, self.world["project"], True))
+        data = screen.get("/api/meetings/all")[1]
+        self.assertNotIn("my-monday", {m["series"] for m in data["meetings"]})
+        self.assertEqual([s["slug"] for s in data["series"]], ["monday-meeting"])
+        body = {"level": HIVE, "series": "monday-meeting", "date": "2026-12-07"}
+        self.assertEqual(screen.post("/api/meetings/occurrence", {**body, "action": "cancel"})[0], 403)
+        self.assertEqual(screen.post("/api/meetings/series", {"level": HIVE, "name": "x", "weekday": "mon", "time": "10:00"})[0], 403)
+        self.assertEqual(screen.post("/api/meetings/occurrence", {**body, "level": "flowie", "action": "open"})[0], 403)
+        self.assertEqual(screen.post("/api/meetings/occurrence", {**body, "action": "open"})[0], 200, "the room opens its meeting")
+
+    def test_a_running_meeting_makes_its_hive_checked_every_two_seconds(self) -> None:
+        self.assertEqual(self.app.meeting_pace(), {HIVE}, "the lab meeting starts in five minutes")
+        self.assertEqual(self.app.engine.fast, {HIVE})
+        self.clock[0] = datetime(2026, 11, 29, 12, 0).timestamp()
+        self.assertEqual(self.app.meeting_pace(), set(), "nothing runs on Sunday noon")
+        self.define_monday()
+        self.clock[0] = datetime(2026, 11, 30, 10, 20).timestamp()
+        self.assertEqual(self.app.meeting_pace(), {HIVE}, "a series' date runs without a file")
+        self.date("cancel", "2026-11-30")
+        self.assertEqual(self.app.meeting_pace(), set(), "a cancelled date does not run")
+
+    def test_a_pulled_change_to_a_meeting_emits_a_meeting_event(self) -> None:
+        ben = fx.add_clone(self.base, self.world["hive_bare"], self.base / "ben" / "hive", None, "Ben")
+        path = ben / "meetings" / LAB
+        path.write_text(path.read_text(encoding="utf-8").replace(
+            "- Average or mastoid reference? — @ana\n", "- Average or mastoid reference? — @ana\n- Who books the room? — @ben\n"),
+            encoding="utf-8")
+        fx.git(ben, "commit", "-q", "-am", "a tension")
+        fx.git(ben, "push", "-q", "origin", "main")
+        self.app.poll()
+        self.assertEqual(self.app.engine.check(HIVE), "synced", "pulled")
+        self.app.poll()
+        events = [e for e in self.app.hub.since(0) if e.get("type") == "meeting" and e.get("level") == HIVE]
+        self.assertTrue(any(f"meetings/{LAB}" in e.get("changed", []) for e in events), events)
+        detail = self.get(f"/api/meetings/detail?level={HIVE}&file={LAB}")[1]
+        self.assertIn("Who books the room? — @ben", [s["text"] for s in detail["stops"]])
+
 
 if __name__ == "__main__":
     unittest.main()
