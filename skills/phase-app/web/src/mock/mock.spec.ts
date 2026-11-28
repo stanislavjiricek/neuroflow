@@ -67,7 +67,7 @@ describe('mock API: the server\'s read shapes', () => {
     expect(reasoningOf(json(m.handle('GET', '/api/reasoning?phase=data'))).entries[0]!.at).toBe('2026-11-18')
     const settings = settingsOf(json<WireSettings>(m.handle('GET', '/api/settings')))
     expect(settings.app.theme).toBe('system')
-    expect(Object.keys(settings.user)).toEqual(['default_mode', 'task_finish', 'wiki_auto', 'app_presence', 'app_live'])
+    expect(Object.keys(settings.user)).toEqual(['default_mode', 'task_finish', 'wiki_auto', 'app_presence', 'app_live', 'glias'])
   })
 
   it('answers /api/health without data', () => {

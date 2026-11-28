@@ -12,6 +12,7 @@ import type { WriteSync } from '../api/wire'
 import { AiMock } from './ai'
 import { CONTEXT_ID, makeFixtures, type Fixtures } from './fixtures'
 import { labRoute } from './lab'
+import { GliasMock } from './glias'
 import { MachinesMock } from './machines'
 
 import { KnowledgeMock } from './knowledge'
@@ -81,6 +82,8 @@ export class MockApi {
   ai!: AiMock
   /** the other machines over ssh (mock/machines.ts) */
   machines!: MachinesMock
+  /** the person's glias (mock/glias.ts) */
+  glias!: GliasMock
 
   constructor(options: MockOptions = {}) {
     this.today = options.today ?? new Date().toISOString().slice(0, 10)
@@ -95,6 +98,8 @@ export class MockApi {
     this.machines = new MachinesMock(event => this.emit(event), this.today)
     this.ai = new AiMock(() => this.fx, event => this.emit(event), this.today, this.agentDelayMs)
     this.ai.machines = this.machines
+    this.glias = new GliasMock(event => this.emit(event), this.today)
+    this.ai.glias = this.glias
     this.counter = 0
     this.lastContext = null
     resetTeam(this)
@@ -148,6 +153,8 @@ export class MockApi {
     if (knowledge) return knowledge
     const machines = this.machines.handle(method, path, data, screen)
     if (machines) return machines
+    const glias = this.glias.handle(method, path, data, screen)
+    if (glias) return glias
     switch (route) {
       case 'GET /api/health':
         return ok({ ok: true, pid: 4242, port: 47820, version: this.fx.context.version, clients: this.listenerCount })

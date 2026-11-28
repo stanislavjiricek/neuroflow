@@ -226,6 +226,8 @@ export function settingsOf(raw: unknown): Settings {
     machines: s.machines ?? [],
     machinesIgnored: s.machinesIgnored ?? s.machines_ignored ?? [],
     agentRemote: s.agentRemote ?? s.agent_remote ?? null,
+    glias: s.glias ?? [],
+    gliasIgnored: s.gliasIgnored ?? s.glias_ignored ?? [],
   }
 }
 

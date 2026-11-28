@@ -17,6 +17,7 @@ import { AskPanel } from './AskPanel'
 import { readAsk, type AskObject } from './ask-object'
 import { AssignDialog } from './AssignDialog'
 import { GiveMenu } from './GiveMenu'
+import { GliaSendDialog } from '../Glias'
 import { askOpen, assignOpen, giveMenuOpen } from './ai-store'
 
 /** Opens the ask panel about what is on the screen now, or about one object on it. */
@@ -97,6 +98,7 @@ export function AiLayer() {
       <AskPanel />
       <AssignDialog />
       <GiveMenu />
+      <GliaSendDialog />
     </>
   )
 }

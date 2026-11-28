@@ -157,6 +157,14 @@ def machines_module():
     return module
 
 
+def glias_module():
+    """app_area_glias, as the areas loaded it (the person's glias, read from their viewer clones)."""
+    module = sys.modules.get("app_area_glias")
+    if module is None:
+        import app_area_glias as module  # noqa: PLC0415
+    return module
+
+
 def server_module():
     """app_server, as the running server imported it (Job, append_request)."""
     module = sys.modules.get("app_server")
@@ -1663,6 +1671,7 @@ def get_centre(app, ctx, query, body) -> dict:
                 continue
         items.append(centre_item(app, item, live, known, names, runs))
     items += machines_module().centre_items(app)  # every reachable machine's, from its last probe: never ssh here
+    items += glias_module().centre_items(app)  # every glia's, from its viewer clone: never a fetch here
     return {"items": items, **budget_view(app, queue), "parallel": queue["parallel"],
             "sessions": live_sessions(app.home, app.clock(), known)}
 

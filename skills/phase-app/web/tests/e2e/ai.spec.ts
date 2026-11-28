@@ -114,7 +114,7 @@ test('the command centre: what needs you across the projects, with badges; a blo
   await expect(needs.locator('[data-agent="score-questionnaires"]')).toContainText('ready for review · asks you')
   await expect(needs.locator('[data-agent="score-questionnaires"]')).toContainText('12 / 40 turns · $0.41')
   await expect(app.getByRole('region', { name: 'Done today' })).toContainText('Rename the channels to 10-20 labels')
-  await expect(app.getByRole('region', { name: 'Running' }).locator('.ap-cc__row')).toHaveCount(1) // only lab-server's (machines.spec.ts)
+  await expect(app.getByRole('region', { name: 'Running' }).locator('.ap-cc__row')).toHaveCount(2) // lab-server's (machines.spec.ts) and glia-nightly's (glias.spec.ts)
   await expect(app.locator('.ap-cc__sessions')).toContainText('Live in Claude Code: Second Study')
   await expect(app.locator('#ap-main')).toContainText('$0.68 today')
   const head = blocked.getByRole('button', { name: /Epoch the sleep recordings/ })

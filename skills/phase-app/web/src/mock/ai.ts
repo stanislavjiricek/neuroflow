@@ -9,6 +9,7 @@ import type { AgentBlock, AgentItem, ThreadRow } from '../api/ai'
 import type { ApiError, Card } from '../api/types'
 import { askObjectProblem } from '../views/ai/ask-object'
 import type { Fixtures } from './fixtures'
+import type { GliasMock } from './glias'
 import type { MachinesMock } from './machines'
 
 export interface MockAnswer {
@@ -80,6 +81,8 @@ export class AiMock {
   liveSessions = new Set<string>()
   /** the other machines: their reachable items join the command centre, a give `to: machine` goes there */
   machines: MachinesMock | null = null
+  /** the person's glias: their running tasks, inboxes and results join the command centre */
+  glias: GliasMock | null = null
   private n = 0
 
   constructor(private readonly fx: () => Fixtures, private readonly emit: (event: Record<string, unknown>) => void,
@@ -239,6 +242,7 @@ export class AiMock {
           items: [
             ...this.items.filter(i => OPEN.includes(i.state) || (i.updated ?? '').startsWith(this.today)).map(i => this.centreItem(i)),
             ...(this.machines?.centreItems() ?? []),
+            ...(this.glias?.centreItems() ?? []),
           ],
           ...this.spend(), parallel: this.parallel, sessions: this.sessions,
         })

@@ -1,4 +1,6 @@
-// glia: the 24-hour dial of runs and schedule slots, the rules with their state on this machine, every
+// glia: first the person's glias (always-on agents, each with its own repository: alive or last seen, what each does,
+// its inbox and results, Send a task); then this project's rules as before — the 24-hour dial of runs and schedule
+// slots, the rules with their state on this machine, every
 // limit (any metric, period and scope) with what it used, the usage of the last day, and the person's
 // controls — pause, resume, approve and the kill switch — each through glia.py.
 
@@ -11,6 +13,7 @@ import { limitLine, runState } from './model'
 import { Ask, Confirm, Empty, PressAgain, State, type Tone } from './parts'
 import { GliaDial } from './rings'
 import { askAttr } from '../ai/ask-object'
+import { GliasSection } from '../Glias'
 
 const RULE_TONE: Record<string, Tone> = {
   active: 'ok', 'limit-wait': 'warn', paused: 'warn', disabled: 'info', 'other-host': 'info',
@@ -32,10 +35,12 @@ export function Glia(_: { peek?: boolean }) {
   const q = kapi.glia()
   return (
     <div class="ap-view kn-glia">
-      <PageHead title="glia" sub="Folder-watching automation on this machine: what ran, what is due, what it may spend">
+      <PageHead title="glia" sub="Always-on agents you deploy on your machines, each with its own repository; then this project's folder-watching rules">
         <Ask command="/neuroflow:glia" label="Open /neuroflow:glia in Claude Code" />
       </PageHead>
-      {!ctx?.project ? <Empty>glia runs in a project. Open the app from a project folder to see its rules.</Empty> : (
+      {ctx && !ctx.screen && <GliasSection label="Your glias" results={5} />}
+      <h2 class="ap-label kn-glia__rules">Rules in this project</h2>
+      {!ctx?.project ? <Empty>glia's rules run in a project. Open the app from a project folder to see its rules.</Empty> : (
         <Loading q={q} what="glia">
           {g => (g.set_up === false ? (
             <div class="ap-empty">

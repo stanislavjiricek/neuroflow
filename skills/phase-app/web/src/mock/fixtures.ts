@@ -256,15 +256,17 @@ export function makeFixtures(today: string, commands: CommandInfo[] = SAMPLE_COM
 
   const settings: WireSettings = {
     settings: { theme: 'system', density: 'comfortable', aliases: { ica: 'Run ICA for', qc: 'QC report for' }, inbox: { done: [], snoozed: {} } },
-    user: { default_mode: 'critic', task_finish: 'learn', wiki_auto: 'off', app_presence: 'off', app_live: [] },
+    user: { default_mode: 'critic', task_finish: 'learn', wiki_auto: 'off', app_presence: 'off', app_live: [], glias: ['glia-nightly', 'glia-lit'] },
     flowie: true,
     user_keys: {
       default_mode: ['teacher', 'executor', 'critic'], task_finish: ['learn', 'meeting', 'done', 'ask'],
-      wiki_auto: ['ask', 'off'], app_presence: ['on', 'off'], app_live: 'list',
+      wiki_auto: ['ask', 'off'], app_presence: ['on', 'off'], app_live: 'list', glias: 'read-only',
     },
     machines: [{ label: 'lab-server', ssh: 'labsrv' }, { label: 'hpc', ssh: 'hpc1' }],
     machines_ignored: [],
     agent_remote: null,
+    glias: [{ name: 'glia-nightly', repo: 'ana/glia-nightly' }, { name: 'glia-lit', repo: 'ana/glia-lit' }],
+    glias_ignored: [],
   }
 
   const inbox: InboxItem[] = [

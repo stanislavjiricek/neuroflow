@@ -2,10 +2,14 @@
 // here) or by the live Claude Code session (the request waits there for the person). The thread is
 // kept in the flowie; the AI view lists every thread. Opened about one object (Claude on any object),
 // it shows that object as a chip, sends it as `context.object`, and can give Claude a task about it
-// instead (Give a task → POST /api/ai/give), saying where the task went.
+// instead (Give a task → POST /api/ai/give), or send it into one of the person's glias' inbox (POST
+// /api/glias/{name}/send), saying where the task went.
 
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { aiApi, type GiveResult, type ThreadRow } from '../../api/ai'
+import { gliasApi, type GliaSent } from '../../api/glias'
+import { sendBody, sentWords } from '../glias-model'
+import { sendToGlia } from '../glias-store'
 import { Glyph } from '../../design/Glyph'
 import { when } from '../../lib/dates'
 import { Dialog } from '../../shell/Dialog'
@@ -113,8 +117,14 @@ function GiveForm({ context, object }: { context: Record<string, string>; object
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState<GiveResult | null>(null)
+  const [sent, setSent] = useState<GliaSent | null>(null)
+  const gliasQ = gliasApi.list()
+  useEffect(() => { void gliasQ.load() }, [])
+  const glias = gliasQ.data.value?.glias ?? []
   const itself = !!object && givesSlug(object)
   const body = giveBody(text, object, context)
+  // a glia gets the words as its title, or the task itself; the object goes along
+  const toGlia = sendBody(itself ? object!.title : text, itself ? `The project task ${object!.id}: its notes are in the task file.` : '', object)
   const send = async () => {
     if (!body || busy) return
     setBusy(true)
@@ -122,6 +132,17 @@ function GiveForm({ context, object }: { context: Record<string, string>; object
     setBusy(false)
     if (!result) return
     setDone(result)
+    setSent(null)
+    setText('')
+  }
+  const sendGlia = async (name: string) => {
+    if (!toGlia || busy) return
+    setBusy(true)
+    const result = await sendToGlia(name, toGlia)
+    setBusy(false)
+    if (!result) return
+    setSent(result)
+    setDone(null)
     setText('')
   }
   return (
@@ -156,8 +177,17 @@ function GiveForm({ context, object }: { context: Record<string, string>; object
           {itself ? 'Give this task to Claude' : 'Give the task to Claude'}{!itself && <> <Kbd keys="ctrl+enter" /></>}
         </button>
       </div>
+      {glias.length > 0 && (
+        <div class="ap-ask__foot ap-ask__glias">
+          <span class="ap-quiet">Or into a glia's inbox, on its machine:</span>
+          {glias.map(g => (
+            <button key={g.name} type="button" class="ap-btn is-quiet" disabled={!toGlia || busy} onClick={() => void sendGlia(g.name)}>Send to glia {g.name}</button>
+          ))}
+        </div>
+      )}
       <p class="ap-ask__where" role="status">
         {done && <><Glyph name="next" /> Given to Claude: {giveWords(done, projectName(done.project))}.</>}
+        {sent && <><Glyph name="next" /> {sentWords(sent.name, sent)}.</>}
       </p>
     </form>
   )
