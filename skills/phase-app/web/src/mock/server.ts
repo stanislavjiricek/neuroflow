@@ -35,7 +35,7 @@ export interface MockOptions {
 
 const MAX_BODY = 1024 * 1024
 /** user.yaml keys the server accepts (app_data.USER_KEYS); the app shows them and never writes them. */
-export const USER_KEYS = ['default_mode', 'task_finish', 'wiki_auto', 'app_presence', 'app_live']
+export const USER_KEYS = ['default_mode', 'task_finish', 'wiki_auto', 'app_presence', 'app_live', 'app_live_all']
 const EDITABLE = ['title', 'owner', 'due', 'tags', 'phase', 'meeting_item', 'meeting_note', 'blocked_by']
 
 function err(status: number, error: string, finding?: string): MockResponse {
@@ -209,7 +209,17 @@ export class MockApi {
       case 'POST /api/settings':
         return this.saveSettings(data)
       case 'GET /api/sync':
-        return ok({ repos: this.fx.sync.filter(r => !(screen && r.level === 'flowie')) })
+        return ok({ repos: this.fx.sync.filter(r => !(screen && r.level === 'flowie')), offline: this.fx.sync.some(r => r.paused) })
+      case 'POST /api/sync/offline': {
+        if (typeof data['on'] !== 'boolean') return err(400, 'on must be true or false')
+        for (const repo of this.fx.sync) {
+          repo.paused = data['on']
+          this.emit({ type: 'sync', ...repo })
+        }
+        return ok({ offline: data['on'] })
+      }
+      case 'POST /api/sync/all':
+        return this.syncAll(data, screen)
       case 'GET /api/inbox':
         return screen ? err(403, 'the inbox is private on a shared screen') : ok({ items: this.fx.inbox })
       case 'POST /api/bridge': {
@@ -390,6 +400,36 @@ export class MockApi {
     Object.assign(repo, { pending: [], ahead: 0, state: 'synced', last: new Date().toISOString() })
     this.emit({ type: 'sync', ...repo })
     return ok({ pushed, files })
+  }
+
+  /** POST /api/sync/all: every level's files must be exactly what is pending there; then all of it leaves. */
+  private syncAll(data: Record<string, unknown>, screen: boolean): MockResponse {
+    if (screen) return err(403, 'not on a shared screen')
+    if (data['confirm'] !== true) return err(400, 'sync needs confirm: true from the person', 'confirm')
+    if (this.fx.sync.some(r => r.paused)) return err(409, 'the app is offline: switch it online first', 'offline')
+    const given = (data['files'] ?? {}) as Record<string, unknown>
+    if (typeof given !== 'object' || Array.isArray(given)) return err(400, 'files maps each level to its pending files')
+    for (const level of Object.keys(given)) {
+      if (!this.fx.sync.some(r => r.level === level)) return err(409, `${level} is not a repository this window syncs`)
+    }
+    for (const repo of this.fx.sync) {
+      if (repo.level === 'project') continue
+      const files = Array.isArray(given[repo.level]) ? [...new Set((given[repo.level] as unknown[]).map(String))].sort() : []
+      if (JSON.stringify(files) !== JSON.stringify([...repo.pending].sort())) {
+        return err(409, `${repo.level}: the files do not match what is pending: ${repo.pending.join(', ')}`, 'pending-mismatch')
+      }
+    }
+    const results = []
+    let sent = 0
+    for (const repo of this.fx.sync) {
+      const files = repo.level === 'project' ? [] : [...repo.pending]
+      sent += files.length
+      const pushed = files.length ? (0xc0ffee + (++this.counter) * 7919).toString(16) : null
+      Object.assign(repo, { pending: [], ahead: repo.level === 'project' ? repo.ahead : 0, behind: 0, state: 'synced', last: new Date().toISOString() })
+      this.emit({ type: 'sync', ...repo })
+      results.push({ level: repo.level, pushed, files, state: 'synced' })
+    }
+    return ok({ results, sent, errors: [] })
   }
 
   private saveSettings(data: Record<string, unknown>): MockResponse {

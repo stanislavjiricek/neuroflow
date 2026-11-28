@@ -15,7 +15,7 @@ machine-local (~/.neuroflow/app/: token, state.json, contexts.json, cache/, requ
 
 Usage:
     python app.py open [--root DIR] [--screen] [--no-browser] [--port N] [--json]
-    python app.py serve [--root DIR] [--screen] [--port N] [--idle-hours H] [--no-sync]
+    python app.py serve [--root DIR] [--screen] [--port N] [--idle-hours H] [--offline] [--no-sync]
     python app.py stop [--json]
     python app.py status [--json]
     python app.py mark --id r-… --status taken|dismissed [--by mod] [--json]
@@ -76,13 +76,14 @@ def pid_alive(pid: int) -> bool:
     return True
 
 
-def request(port: int, method: str, path: str, token: str | None = None, timeout: float = 1.0) -> tuple[int, dict]:
+def request(port: int, method: str, path: str, token: str | None = None, timeout: float = 1.0,
+            data: dict | None = None) -> tuple[int, dict]:
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
     try:
         headers = {"Host": f"127.0.0.1:{port}"}
         if token:
             headers["Authorization"] = f"Bearer {token}"
-        body = b"{}" if method == "POST" else None
+        body = json.dumps(data or {}).encode("utf-8") if method == "POST" else None
         if body is not None:
             headers["Content-Type"] = "application/json"
         conn.request(method, path, body=body, headers=headers)
@@ -118,12 +119,15 @@ def running(home: Path) -> dict | None:
     return {**state, "clients": health.get("clients"), "version": health.get("version")}
 
 
-def start_detached(home: Path, root: Path | None, screen: bool, port: int, home_given: bool) -> None:
+def start_detached(home: Path, root: Path | None, screen: bool, port: int, home_given: bool,
+                   offline: bool = False) -> None:
     argv = [sys.executable, str(HERE / "app.py"), "serve", "--port", str(port)]
     if root is not None:
         argv += ["--root", str(root)]
     if screen:
         argv.append("--screen")
+    if offline:
+        argv.append("--offline")
     if home_given:
         argv += ["--home", str(home)]
     log_dir = app_server.app_dir(home)
@@ -198,12 +202,17 @@ def cmd_open(args, home: Path) -> int:
         stop_server(home, state)  # another neuroflow version's server: replace it
         state = None
     if state is None:
-        start_detached(home, root, args.screen, args.port, args.home is not None)
+        start_detached(home, root, args.screen, args.port, args.home is not None, args.offline)
         state = wait_for(home)
         fresh = True
         if state is None:
             print(f"app: the server did not start — see {app_server.app_dir(home) / 'server.log'}", file=sys.stderr)
             return 2
+    elif args.offline:  # a server that runs already goes offline too: nothing is pulled or sent from now on
+        try:
+            request(state["port"], "POST", "/api/sync/offline", token=token, timeout=2.0, data={"on": True})
+        except OSError:
+            pass
     url = f"http://127.0.0.1:{state['port']}/auth?t={token}&ctx={cid}"
     if not args.no_browser:
         try:
@@ -212,8 +221,9 @@ def cmd_open(args, home: Path) -> int:
             pass
     ms = round((time.perf_counter() - started) * 1000)
     emit(args, {"url": url, "port": state["port"], "pid": state["pid"], "started": fresh, "context": cid,
-                "project": str(root) if root else None, "screen": args.screen, "ms": ms},
-         f"neuroflow app on port {state['port']}" + (" (started)" if fresh else "") + f": {url}")
+                "project": str(root) if root else None, "screen": args.screen, "offline": args.offline, "ms": ms},
+         f"neuroflow app on port {state['port']}" + (" (started)" if fresh else "") + (", offline" if args.offline else "")
+         + f": {url}")
     return 0
 
 
@@ -245,7 +255,7 @@ def cmd_serve(args, home: Path) -> int:
     if args.root:
         root = app_data.find_project(Path(args.root).expanduser(), home)
     return app_server.run(home, port=args.port, root=root, screen=args.screen,
-                          idle_seconds=args.idle_hours * 3600, sync=not args.no_sync)
+                          idle_seconds=args.idle_hours * 3600, sync=not args.no_sync, offline=args.offline)
 
 
 def cmd_mark(args, home: Path) -> int:
@@ -271,6 +281,8 @@ def build_parser() -> argparse.ArgumentParser:
             p.add_argument("--root", help="the folder to open the app for (default: the current folder)")
             p.add_argument("--screen", action="store_true", help="a shared screen: never shows the flowie")
             p.add_argument("--port", type=int, default=app_server.DEFAULT_PORT, help="the port to try first")
+            p.add_argument("--offline", action="store_true",
+                           help="pull and send nothing until you switch it online in the app (try things with real data)")
     sub.choices["open"].add_argument("--no-browser", action="store_true", help="print the link, open no browser")
     sub.choices["serve"].add_argument("--idle-hours", type=float, default=2.0, help="stop this long after the last window closed")
     sub.choices["serve"].add_argument("--no-sync", action="store_true", help="no git sync (tests)")

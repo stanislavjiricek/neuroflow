@@ -130,6 +130,10 @@ export interface WireRepo {
   /** the newest commits (at most 5) on the remote not pulled yet, and here not pushed yet, newest first */
   incoming: WireCommit[]
   outgoing: WireCommit[]
+  /** a hive under the everything-live consent (the person's app_live_all and the team's live: all) */
+  everything?: boolean
+  /** the app is offline: nothing is checked, pulled or sent until it goes online */
+  paused?: boolean
 }
 
 export interface WireSettings {

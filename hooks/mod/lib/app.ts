@@ -1,6 +1,6 @@
 // The neuroflow app (commands/app.md) as the mod sees it: the instant /neuroflow:app and the bridge from the app to
 // the live session. Pure helpers and NfIo helpers only; features/app.ts and the band in features/views.tsx hold the `$`.
-//  - /neuroflow:app, --status, --stop and --screen run skills/phase-app/scripts/app.py (one executable home) and are
+//  - /neuroflow:app, --status, --stop, --screen and --offline run skills/phase-app/scripts/app.py (one executable home) and are
 //    answered with one line; --remote, and anything else, goes to the prose.
 //  - ~/.neuroflow/app/requests.jsonl is the bridge: app_server.py appends `{id, at, command, context, project,
 //    status: "pending"}` for each command the person sends from the app. The file is append-only and a request's state
@@ -24,20 +24,20 @@ export const APP_TIMEOUT_MS = { open: 45_000, status: 15_000, stop: 30_000, mark
 
 // ── /neuroflow:app in code ──────────────────────────────────────────────────────────────────────
 
-export type AppMode = 'open' | 'screen' | 'status' | 'stop'
+export type AppMode = 'open' | 'screen' | 'offline' | 'status' | 'stop'
 
-/** The modes the mod answers itself: no flag, --screen, --status, --stop. Null hands the command to the prose (--remote). */
+/** The modes the mod answers itself: no flag, --screen, --offline, --status, --stop. Null hands the command to the prose (--remote). */
 export const appMode = (args: string): AppMode | null => {
   const flag = args.trim()
   if (flag === '') return 'open'
-  const match = /^--(screen|status|stop)$/.exec(flag)
+  const match = /^--(screen|offline|status|stop)$/.exec(flag)
   return match === null ? null : (match[1] as AppMode)
 }
 
 /** app.py's arguments for a mode, run with the session's working folder as the context. */
 export const appArgs = (mode: AppMode, cwd: string): string[] => {
   if (mode === 'status' || mode === 'stop') return [mode, '--json']
-  return ['open', '--root', cwd, ...(mode === 'screen' ? ['--screen'] : []), '--json']
+  return ['open', '--root', cwd, ...(mode === 'screen' ? ['--screen'] : mode === 'offline' ? ['--offline'] : []), '--json']
 }
 
 /** What app.py --json prints, as far as the answer reads it. */
@@ -76,7 +76,8 @@ export const appAnswer = (mode: AppMode, run: ScriptRun): string => {
   const url = typeof data?.url === 'string' ? data.url : null
   const port = num(data?.port)
   if (run.exitCode === 0 && url !== null && port !== null) {
-    return `✔ app open${mode === 'screen' ? ' as a shared screen' : ''} (port ${port}${data?.started === true ? ', started' : ''}): ${url}`
+    const how = mode === 'screen' ? ' as a shared screen' : mode === 'offline' ? ' offline: nothing is pulled or sent until you go online' : ''
+    return `✔ app open${how} (port ${port}${data?.started === true ? ', started' : ''}): ${url}`
   }
   if (/did not start/.test(error)) {
     return `✖ app did not start: ${error} — its last lines say why; the usual causes are Python older than 3.10 or a home folder that cannot be written`

@@ -18,6 +18,7 @@ export const USER_KEYS: Record<string, { label: string; consent?: boolean; how: 
   wiki_auto: { label: 'Wiki cards from sessions', consent: true, how: '/neuroflow:wiki --auto' },
   app_presence: { label: 'Show that you are online', consent: true, how: '/neuroflow:app asks before presence is shared' },
   app_live: { label: 'Live sync with these hives', consent: true, how: '/neuroflow:app asks per hive; the team must turn it on too' },
+  app_live_all: { label: 'Everything live with these hives', consent: true, how: 'add the hive to app_live_all in ~/.neuroflow/user.yaml; the team sets live: all in its app/app.json' },
   name: { label: 'Name', how: '/neuroflow:flowie (profile)' },
   flowie_handle: { label: 'flowie handle', how: '/neuroflow:setup' },
   flowie_repo: { label: 'flowie repository', how: '/neuroflow:flowie --link' },

@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { boardOf, contextOf, homeOf, inboxOf, newsOf, projectOf, reasoningOf, settingsOf, syncOf } from '../api/normalize'
 import type { WireContext, WireProject, WireRepo, WireSettings, WireTask } from '../api/wire'
 import { PHASE_IDS } from '../design/phases'
+import { describeSync, isOffline, waiting, waitingCount } from '../store/syncnow'
 import { pendingFor } from '../views/PushDialog'
 import { MockApi, safePath } from './server'
 
@@ -98,6 +99,28 @@ describe('mock API: writes as the server makes them', () => {
     expect(pushed.files).toEqual(repo.pending)
     expect(pending(m, 'hive:example-lab').pending).toEqual([])
     expect(json(post(m, '/api/push', { level: 'hive:example-lab', confirm: true, files: [] }))).toMatchObject({ pushed: null, note: 'nothing is pending' })
+  })
+
+  it('the Sync button: every level at once, its files exactly what waits, nothing while offline', () => {
+    const m = api()
+    post(m, '/api/tasks/move', { level: 'hive:example-lab', slug: 'cap-sizes', to: 'done' })
+    const repos = syncOf(json(m.handle('GET', '/api/sync')))
+    const files = waiting(repos)
+    expect(files).toEqual({ 'hive:example-lab': ['tasks/active/cap-sizes.md', 'tasks/done/cap-sizes.md'] })
+    expect(waitingCount(repos)).toBe(2)
+    expect(describeSync(repos)).toBe('Sync now: pulls everything and sends 2 files: hive:example-lab: tasks/active/cap-sizes.md, hive:example-lab: tasks/done/cap-sizes.md')
+    expect(post(m, '/api/sync/all', { files }).status).toBe(400)
+    expect(json(post(m, '/api/sync/all', { confirm: true, files: {} }))).toMatchObject({ finding: 'pending-mismatch' })
+    expect(post(m, '/api/sync/all', { confirm: true, files: { 'hive:nowhere': [] } }).status).toBe(409)
+    expect(m.handle('POST', '/api/sync/all?screen=1', JSON.stringify({ confirm: true, files })).status).toBe(403)
+    expect(json(post(m, '/api/sync/offline', { on: true }))).toEqual({ offline: true })
+    expect(isOffline(syncOf(json(m.handle('GET', '/api/sync'))))).toBe(true)
+    expect(json(post(m, '/api/sync/all', { confirm: true, files }))).toMatchObject({ finding: 'offline' })
+    post(m, '/api/sync/offline', { on: false })
+    const done = json<{ sent: number; errors: unknown[] }>(post(m, '/api/sync/all', { confirm: true, files }))
+    expect(done).toMatchObject({ sent: 2, errors: [] })
+    expect(waitingCount(syncOf(json(m.handle('GET', '/api/sync'))))).toBe(0)
+    expect(describeSync(syncOf(json(m.handle('GET', '/api/sync'))))).toBe('Sync now: pulls everything; nothing waits to be sent')
   })
 
   it('moves the hive task first when a pointer moves', () => {

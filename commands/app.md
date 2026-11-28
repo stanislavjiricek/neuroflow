@@ -1,6 +1,6 @@
 ---
 name: app
-description: The neuroflow app — a local cockpit in your browser beside Claude Code, for the project you are in, its team hive and your flowie. Boards, meetings, wiki, search, glia and sync at a glance; moves and edits go through the same scripts as the commands. Starts in under a second, runs on 127.0.0.1 only, and stops on its own. --status, --stop, --remote (over an SSH tunnel), --screen (a shared screen that never shows your flowie).
+description: The neuroflow app — a local cockpit in your browser beside Claude Code, for the project you are in, its team hive and your flowie. Boards, meetings, wiki, search, glia and sync at a glance; moves and edits go through the same scripts as the commands. Starts in under a second, runs on 127.0.0.1 only, and stops on its own. --status, --stop, --remote (over an SSH tunnel), --screen (a shared screen that never shows your flowie), --offline (pull and send nothing: try it with real data).
 phase: utility
 reads:
   - .neuroflow/project_config.md
@@ -16,7 +16,7 @@ writes:
   - ~/.neuroflow/hives/{org-repo}/app/      # lounge/, live/ — your own files only
   - .neuroflow/sessions/YYYY-MM-DD.md
 lifecycle: light
-argument-hint: "[--status | --stop | --remote | --screen | --ask {thread}]"
+argument-hint: "[--status | --stop | --remote | --screen | --offline | --ask {thread}]"
 next:
   - tasks
   - meeting
@@ -28,7 +28,7 @@ The app is a local web page beside Claude Code, never instead of it: the app sho
 the conversation and does the work. Read the `neuroflow:phase-app` skill for what the app shows, how it syncs and what
 it never does; neuroflow-core → **Sharing tiers** → **Live sync** holds the one consent the app adds.
 
-**With the neuroflow mod**, `/neuroflow:app`, `--status`, `--stop` and `--screen` are answered in code, without a
+**With the neuroflow mod**, `/neuroflow:app`, `--status`, `--stop`, `--screen` and `--offline` are answered in code, without a
 model turn: the mod runs the same `app.py` mode as below, from the session's working folder, and says the one line its
 step names. `--remote` comes to you. The mod also brings the app's requests into this session (**The bridge**, below).
 
@@ -95,6 +95,14 @@ command closes the tunnel.
 For a projector or a screen share: `app.py open --screen --json`. The window it opens never shows the flowie, your
 settings, session logs or a Claude thread, and its search never reaches the flowie. Exit codes and lines as in `/app`,
 the first one *"✔ app open as a shared screen (port {port}): {url}"*.
+
+### `/app --offline` — try it with real data, send nothing
+
+`app.py open --offline --json`: the app opens as in `/app`, but nothing is checked, pulled or pushed — not the flowie,
+not a hive, not live sync — until the person presses *Go online* in the app's header. What they change meanwhile is
+written on this machine and leaves afterwards under the usual rules. A server that runs already goes offline too; a
+later plain `/app` never switches it back online. The first line: *"✔ app open offline: nothing is pulled or sent until
+you go online (port {port}): {url}"*.
 
 ## The bridge — the app's requests in this session
 

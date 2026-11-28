@@ -22,6 +22,7 @@ two hours after you close the last window.
 | `--stop` | Stops it now |
 | `--remote` | The app of a lab server, in your own browser, through an SSH tunnel |
 | `--screen` | A window for a projector or a screen share: it never shows your flowie, settings, session logs or Claude threads |
+| `--offline` | The app with your real data, sending nothing: no pull and no push anywhere until you press *Go online* |
 
 Without Claude Code, the same from a terminal:
 
@@ -48,7 +49,17 @@ and pulls them in.
 - **Live sync** is the one exception, and you switch it on: for a hive whose team turned it on too, your own task
   moves and edits, chat, live-meeting events and (if you want) your presence go out on their own, a couple of seconds
   after you make them. Nothing else does.
+- **Everything live** goes further, when you and the team both want it: add the hive to `app_live_all` in your
+  `~/.neuroflow/user.yaml` and the team sets `"live": "all"` in the hive's `app/app.json`. Then every change you make
+  there in the app — new tasks, tasks out of a meeting's tension, the wiki, meeting notes and the close — leaves on its
+  own within seconds, with no dialog.
 - **The project** stays in your working tree: committing and pushing it is yours, with [`/git`](git.md).
+
+**The Sync button** in the header (`Shift+S`) pulls everything at once and sends everything that waits in your
+flowie and your hives. It shows how many files wait and names each of them (point at it, or read it with a screen
+reader); pressing it is your yes for exactly those files. **Offline** (`/neuroflow:app --offline`, or *Go offline* in
+`Ctrl+K`) stops every pull and push until you press *Go online*: the way to try the app on your real data while
+nothing leaves.
 
 When two people change the same thing, the data's shape settles most of it — everyone appends to their own files,
 and a task's fields merge one by one, the later edit winning where both changed the same field. What is left goes to

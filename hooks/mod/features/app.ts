@@ -1,5 +1,5 @@
 // The neuroflow app in the live session (commands/app.md, skills/phase-app).
-//  - /neuroflow:app is answered in code: app.py open (or status, stop, open --screen) runs with the session's working
+//  - /neuroflow:app is answered in code: app.py open (or status, stop, open --screen, open --offline) runs with the session's working
 //    folder as the context, and one line answers — the URL it opened, or the error with its fix. No model turn.
 //    --remote, and any other argument, goes to the prose.
 //  - The bridge: the app appends each command the person sends to the live session to ~/.neuroflow/app/requests.jsonl.

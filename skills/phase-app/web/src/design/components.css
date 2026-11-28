@@ -28,6 +28,9 @@
 .ap-search:hover { border-color: var(--ap-rule-strong); color: var(--ap-quiet); }
 .ap-syncbtn { display: flex; align-items: center; gap: var(--ap-2); padding: var(--ap-1) var(--ap-2); border-radius: var(--ap-r-pill); text-decoration: none; color: var(--ap-quiet); font: 400 var(--ap-t-small) / 1 var(--ap-mono); }
 .ap-syncbtn:hover { color: var(--ap-ink); }
+.ap-syncbtn.is-offline .ap-syncbtn__word { color: var(--ap-warn, var(--ap-ink)); }
+.ap-syncnow { display: inline-flex; align-items: center; gap: var(--ap-1); }
+.ap-syncnow.is-offline { border-style: dashed; }
 
 .ap-body { display: grid; grid-template-columns: 208px minmax(0, 1fr); flex: 1; }
 .ap-nav { position: sticky; top: 56px; align-self: start; height: calc(100vh - 56px); overflow-y: auto; padding: var(--ap-6) var(--ap-4) var(--ap-6) var(--ap-6); border-right: 1px solid var(--ap-rule); }

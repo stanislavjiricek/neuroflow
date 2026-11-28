@@ -12,6 +12,7 @@ import { captureOpen, dialogOpen, paletteOpen, shortcutsOpen } from './shell/ui'
 import { sendToClaude } from './shell/bridge'
 import { api } from './store/data'
 import { appSettings, saveApp } from './store/settings'
+import { syncNow } from './store/syncnow'
 import { runLatestAction } from './store/toasts'
 import { PushDialog } from './views/PushDialog'
 import { TaskDrawer } from './views/TaskDrawer'
@@ -33,6 +34,7 @@ export function globalBindings() {
         void saveApp({ theme: scheme === 'dark' ? 'light' : 'dark' })
       },
     },
+    { id: 'sync', keys: 'shift+s', label: 'Sync everything now: pull, and send what waits', group: 'Everywhere' as const, when: free, run: () => void syncNow() },
     {
       id: 'next', keys: 'shift+n', label: 'Send the suggested next step to Claude Code', group: 'Project' as const,
       when: () => free() && route.value.name === 'project' && !!api.project().data.value?.next,

@@ -183,6 +183,8 @@ export function repoOf(raw: WireRepo | RepoSync): RepoSync {
     remote: r.remote,
     incoming: r.incoming ?? [],
     outgoing: r.outgoing ?? [],
+    everything: r.everything ?? false,
+    paused: r.paused ?? false,
   }
 }
 

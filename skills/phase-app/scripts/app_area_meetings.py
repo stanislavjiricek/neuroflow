@@ -333,10 +333,12 @@ def read_live(lv: app_data.Level, path: Path) -> list[dict]:
 
 def consent(app, lv: app_data.Level) -> dict:
     if lv.kind != "hive":
-        return {"person": False, "team": False, "live": False, "presence": False}
+        return {"person": False, "team": False, "live": False, "everything": False, "presence": False}
     person = app_sync.person_allows(app.home, lv.org_repo)
     team = app_sync.team_allows(lv.repo)
-    return {"person": person, "team": team, "live": person and team, "presence": app_sync.person_presence(app.home)}
+    everything = app_sync.person_allows_all(app.home, lv.org_repo) and app_sync.team_mode(lv.repo) == "all"
+    return {"person": person, "team": team, "live": person and team, "everything": everything,
+            "presence": app_sync.person_presence(app.home)}
 
 
 def merge_live(events: list[dict]) -> dict:

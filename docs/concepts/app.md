@@ -42,14 +42,18 @@ checks for changes every few seconds while you look at it, pulls what changed, a
 - **Your flowie** is committed and synced on its own: it is yours alone.
 - **A hive** waits for your yes before anything leaves — one dialog that names the files. The one exception is
   **live sync**, which you switch on for a hive whose team switched it on too: then your presence, live-meeting
-  lines, your own task moves and chat leave on their own.
+  lines, your own task moves and chat leave on their own — or, with **everything live** (your `app_live_all` and the
+  team's `live: all`), every change you make there.
+- **The Sync button** in the header pulls everything and sends everything that waits, in one press; it names every
+  file it sends. **Offline** (`/app --offline`) sends and pulls nothing until you go online.
 
 Conflicts are rare by design: each person writes their own files, task files merge field by field, and what is left
 goes first to Claude and only then, as a card, to you.
 
 ## What the app never does
 
-- It never pushes to a hive without your yes, outside live sync.
+- It never pushes to a hive without your yes (a push dialog or the Sync button, each naming the files), outside
+  live sync.
 - It never sends participant data to a model unless the project's `ai_processing` allows it, and the link between a
   participant code and a person never enters git.
 - It never counts people: no statistics or rankings per person, anywhere.

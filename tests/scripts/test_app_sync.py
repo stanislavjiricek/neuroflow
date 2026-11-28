@@ -31,11 +31,12 @@ KEY = "hive:example-lab-hive"
 COLUMNS = ["inbox", "ready", "active", "review", "meeting", "done"]
 
 
-def hive_files(people: list[str], live: bool = True) -> dict[str, str]:
+def hive_files(people: list[str], live: bool | str = True) -> dict[str, str]:
+    mode = live if isinstance(live, str) else ("on" if live else "off")
     files = {
         "hive.md": "# Example Lab\n\nline one\nline two\n",
         ".gitattributes": "tasks/**/*.md merge=neuroflow-task\napp/**/*.jsonl merge=union\n",
-        "app/app.json": json.dumps({"live": "on" if live else "off"}) + "\n",
+        "app/app.json": json.dumps({"live": mode}) + "\n",
         "tasks/inbox/shared-plan.md": fx.task_text("Shared plan", "inbox"),
     }
     for person in people:
@@ -47,7 +48,8 @@ def hive_files(people: list[str], live: bool = True) -> dict[str, str]:
 class Team:
     """A hive remote and one clone, home and sync engine per person."""
 
-    def __init__(self, base: Path, people: list[str], live: bool = True, consent: bool = True, agent=None) -> None:
+    def __init__(self, base: Path, people: list[str], live: bool | str = True, consent: bool | str = True,
+                 agent=None) -> None:
         self.base = base
         self.people = people
         seed_home = base / people[0]
@@ -60,7 +62,8 @@ class Team:
             if person != people[0]:
                 fx.add_clone(base, self.bare, path, HIVE_URL, person)
             fx.write(home / ".neuroflow" / "user.yaml", f"flowie_handle: {person}\n"
-                     + ("app_live: [example-lab/hive]\napp_presence: on\n" if consent else ""))
+                     + ("app_live_all: [example-lab/hive]\n" if consent == "all" else "")
+                     + ("app_live: [example-lab/hive]\napp_presence: on\n" if consent is True else ""))
             merge_task.install(path)
             engine = app_sync.SyncEngine(home, agent=agent, debounce=0.0, handle=(lambda p=person: p))
             engine.set_repos([(KEY, "hive", path, "example-lab/hive")])
@@ -152,6 +155,80 @@ class EngineTest(unittest.TestCase):
         fx.git(clone, "commit", "-q", "-am", "hive: by hand")
         team3.engines["ana"].append(KEY, "app/lounge/general/2026-11/ana.jsonl", {"text": "hi"}, "chat")
         self.assertIsNone(team3.engines["ana"].flush(KEY)["pushed"], "a commit nobody confirmed sits below: the chat waits")
+
+    def test_everything_live_needs_both_yeses_and_then_sends_every_change(self) -> None:
+        # someone else's task is no live category: it leaves on its own only when both said yes to everything
+        half = Team(self.base / "half", ["ana", "ben"], live="on", consent="all")
+        self.assertEqual(half.move("ana", "ben-1", "active")["sync"], "pending", "the team said live, not all")
+        self.assertFalse(half.engines["ana"].snapshot()[0]["everything"])
+        mine = Team(self.base / "mine", ["ana", "ben"], live="all", consent=True)
+        self.assertEqual(mine.move("ana", "ben-1", "active")["sync"], "pending", "the person said live, not all")
+        self.assertEqual(mine.move("ana", "ana-1", "active")["sync"], "live", "live: all includes live: on")
+        both = Team(self.base / "both", ["ana", "ben"], live="all", consent="all")
+        engine = both.engines["ana"]
+        engine.check(KEY)
+        self.assertTrue(engine.snapshot()[0]["everything"])
+        self.assertEqual(both.move("ana", "ben-1", "active")["sync"], "live")
+        fx.write(both.clones["ana"] / "wiki" / "methods.md", "# Methods\n")
+        self.assertEqual(engine.record(KEY, ["wiki/methods.md"], "wiki: methods", None)["sync"], "live")
+        self.assertEqual(engine.snapshot()[0]["pending"], [], "nothing waits for a dialog")
+        self.assertTrue(engine.flush(KEY)["pushed"])
+        remote = fx.git(both.bare, "ls-tree", "-r", "--name-only", "main")
+        self.assertIn("tasks/active/ben-1.md", remote)
+        self.assertIn("wiki/methods.md", remote)
+        body = fx.git(both.clones["ana"], "log", "-1", "--format=%B")
+        self.assertIn("Neuroflow-Live: change", body, "a change of no live category is marked as such")
+
+    def test_sync_all_sends_exactly_what_waits_everywhere_then_pulls(self) -> None:
+        team = Team(self.base, ["ana", "ben"], live=False)
+        ana, ben = team.engines["ana"], team.engines["ben"]
+        self.assertEqual(team.move("ana", "ana-1", "active")["sync"], "pending")
+        self.assertEqual(team.move("ben", "ben-1", "review")["sync"], "pending")
+        with self.assertRaises(PermissionError):
+            ana.sync_all({KEY: ana.snapshot()[0]["pending"]}, confirm=False)
+        before = fx.git(team.bare, "rev-parse", "main").strip()
+        with self.assertRaises(ValueError, msg="a list that is not what waits sends nothing"):
+            ana.sync_all({KEY: ana.snapshot()[0]["pending"][:1]}, confirm=True)
+        self.assertEqual(fx.git(team.bare, "rev-parse", "main").strip(), before)
+        result = ana.sync_all({KEY: ana.snapshot()[0]["pending"]}, confirm=True)
+        self.assertTrue(result[0]["pushed"], result)
+        self.assertEqual(result[0]["state"], "synced")
+        result = ben.sync_all({KEY: ben.snapshot()[0]["pending"]}, confirm=True)
+        self.assertTrue(result[0]["pushed"], result)
+        self.assertEqual(team.column_of("ben", "ana-1"), "active", "ben's sync pulled ana's move")
+        ana.sync_all({}, confirm=True)
+        self.assertEqual(team.column_of("ana", "ben-1"), "review", "a sync with nothing to send still pulls")
+        self.assertEqual(ana.snapshot()[0]["pending"], [])
+
+    def test_offline_checks_pulls_and_sends_nothing_until_online(self) -> None:
+        team = Team(self.base, ["ana", "ben"])
+        ana = team.engines["ana"]
+        calls = []
+
+        def counting(repo, *args, timeout=60):
+            calls.append(args[0])
+            return app_sync.default_git(repo, *args, timeout=timeout)
+        ana.git = counting
+        ana.set_offline(True)
+        self.assertTrue(ana.snapshot()[0]["paused"])
+        before = fx.git(team.bare, "rev-parse", "main").strip()
+        self.assertEqual(team.move("ana", "ana-1", "active")["sync"], "live", "committed and queued as usual")
+        calls.clear()
+        ana.tick(clients=1, visible=True)
+        ana.check(KEY)
+        self.assertNotIn("ls-remote", calls)
+        self.assertNotIn("push", calls)
+        self.assertNotIn("pull", calls)
+        self.assertEqual(fx.git(team.bare, "rev-parse", "main").strip(), before, "nothing left while offline")
+        with self.assertRaises(PermissionError):
+            ana.push(KEY, [], True)
+        with self.assertRaises(PermissionError):
+            ana.sync_all({}, True)
+        ana.set_offline(False)
+        self.assertFalse(ana.snapshot()[0]["paused"])
+        ana.tick(clients=1, visible=True)
+        self.assertIn("tasks/active/ana-1.md", fx.git(team.bare, "ls-tree", "-r", "--name-only", "main"),
+                      "the queued move left once online")
 
     def test_a_commit_with_a_staged_rename_source_keeps_every_new_file(self) -> None:
         # tasks.py moves a task with git mv: the old path is gone from the disk and the index. A commit naming it and a

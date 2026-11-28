@@ -86,12 +86,14 @@ JSON; errors are `{error, finding?}` with a 4xx or 5xx status. Levels are `proje
 | `GET /api/reasoning?phase=` | the decision log |
 | `GET /api/commands`, `GET /api/news` | every command's name, description and phase; `news.py` |
 | `GET /api/settings`, `POST /api/settings` | `flowie/app/settings.json` and the `user.yaml` keys the app may write: `default_mode`, `task_finish`, `wiki_auto`, `app_live`, `app_presence` |
-| `GET /api/sync` | per repository: `state`, `ahead`, `behind`, `last`, `pending`, `conflict` |
+| `GET /api/sync` | `{repos, offline}`; per repository: `state`, `ahead`, `behind`, `last`, `pending`, `conflict`, `everything` (a hive under the everything-live consent) and `paused` (the app is offline) |
 | `GET /api/events` | server-sent events: `ready` (with the window's `client` id), then `board`, `meeting`, `wiki`, `chat`, `project`, `glia`, `settings`, `sync`, `presence`, `job` — each naming its `level` and what changed |
 | `POST /api/claude/ask` `{context, prompt, thread?}` | a background `claude -p` job, read-only tools; `GET /api/jobs/{id}/stream` streams it; the thread is kept in `flowie/app/threads/` |
 | `POST /api/bridge` `{command}` | appends the command to `~/.neuroflow/app/requests.jsonl` for the mod to offer in the live session |
 | `POST /api/visibility` `{client, visible}` | the window is shown or hidden (the sync engine checks less often) |
 | `POST /api/sync/retry` `{level}` | after the person settled a conflict card, pull again |
+| `POST /api/sync/all` `{confirm: true, files: {level: [files]}}` | the header's Sync button: every repository the window shows, at once. `files` names, per level, exactly what is pending there in `GET /api/sync` (the project never sends, so it is never named); any mismatch is a 409 `pending-mismatch` and nothing leaves anywhere. Then each repository sends what waits (its pending files, the flowie's commits, live commits) and pulls. Answers `{results: [{level, pushed, files, state, error?}], sent, errors}`. 403 on a shared screen, 409 `offline` while offline |
+| `POST /api/sync/offline` `{on}` | offline on or off: while on, nothing is checked, pulled or pushed (the flowie and live sync included); what the app writes meanwhile leaves once it is off. `app.py open --offline` starts offline and turns a running server offline |
 | `GET /api/health` | without sign-in: `{ok, pid, port, version, clients}` |
 
 ## Sync
@@ -103,11 +105,18 @@ JSON; errors are `{error, finding?}` with a 4xx or 5xx status. Levels are `proje
   the project only fast-forwards, and only when its working tree is clean and nothing waits to be pushed. The project
   is the person's code: the app never rebases it.
 - **What leaves on its own** (a 2 s debounce): the flowie's changes (the person's private repository — the EGRESS-CONFIRM
-  exception for the flowie) and, in a hive, only what the live-sync consent covers (neuroflow-core → **Live sync**).
-  A live commit carries a `Neuroflow-Live: {category}` trailer, and only an unbroken run of them right above the
-  upstream is pushed — a commit nobody confirmed below them holds them back.
+  exception for the flowie) and, in a hive, only what the live-sync consent covers (neuroflow-core → **Live sync**):
+  the narrow categories, or every change the app writes there under **everything live** (the person's `app_live_all`
+  and the team's `live: all`; a write of no live category is marked `change`). A live commit carries a
+  `Neuroflow-Live: {category}` trailer, and only an unbroken run of them right above the upstream is pushed — a commit
+  nobody confirmed below them holds them back.
 - **Everything else waits** in `pending` — a hive change the consent does not cover stays uncommitted, a project change
-  stays in the working tree for `/git` — until the person confirms the push in the app (`POST /api/push`).
+  stays in the working tree for `/git` — until the person confirms the push in the app (`POST /api/push`) or presses
+  the header's **Sync** button (`POST /api/sync/all`), which names every waiting file and sends exactly those, then
+  pulls every repository.
+- **Offline** (`app.py open --offline`, `POST /api/sync/offline`): no check, no pull, no push — the flowie and live
+  sync included — until the person goes online; each repository's `paused` says so and the header shows *offline* with
+  a *Go online* button.
 - **States:** `synced`, `syncing`, `behind`, `resolving`, `needs-you`, `offline`, `auth`; each change is a `sync` event.
 
 ## Conflicts
@@ -123,7 +132,8 @@ JSON; errors are `{error, finding?}` with a 4xx or 5xx status. Levels are `proje
 
 ## What the app never does
 
-- Push to a hive or a project without the person's confirmation, beyond the live-sync consent.
+- Push to a hive or a project without the person's confirmation (a push dialog or the Sync button, each naming the
+  files), beyond the live-sync consent.
 - Read or show the flowie on a shared screen.
 - Write a task file except through `tasks.py`, or another person's lounge or live file.
 - Keep productivity statistics: presence (`refs/presence/{handle}`, opt-in with `app_presence: on`) is one commit

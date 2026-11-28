@@ -411,7 +411,8 @@ class App:
     def __init__(self, home: Path, plugin: Path = PLUGIN, root: Path | None = None, screen: bool = False,
                  runner: Callable = default_runner, agent: Callable | None = app_sync.default_agent,
                  git: Callable = app_sync.default_git, idle_seconds: float = IDLE_SECONDS, sync: bool = True,
-                 clock: Callable[[], float] = time.time, sig_ttl: float = 1.0, claude: str | None = None) -> None:
+                 clock: Callable[[], float] = time.time, sig_ttl: float = 1.0, claude: str | None = None,
+                 offline: bool = False) -> None:
         self.home = home
         self.plugin = plugin
         self.token = read_token(home)
@@ -427,7 +428,7 @@ class App:
         self.idle_seconds = idle_seconds
         self.sync_enabled = sync
         self.engine = app_sync.SyncEngine(home, emit=self.hub.publish, git=git, agent=agent, clock=clock,
-                                          handle=self.data.handle)
+                                          handle=self.data.handle, offline=offline)
         self.contexts: dict[str, Context] = {}
         self.default_ctx = self.context_for(register_context(home, root, screen))
         self.port = 0
@@ -992,7 +993,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(data.settings(ctx))
         if path == "/api/sync":
             repos = [app.public_repo(r, ctx) for r in app.engine.snapshot() if app.visible_to({"level": r["key"]}, ctx)]
-            return self.send_json({"repos": repos})
+            return self.send_json({"repos": repos, "offline": app.engine.offline})
         if path == "/api/events":
             return self.events(ctx, query)
         match = re.match(r"^/api/jobs/([^/]+)/stream$", path)
@@ -1023,6 +1024,13 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/visibility":
             known = app.hub.set_visible(str(body.get("client") or ""), bool(body.get("visible")))
             return self.send_json({"ok": known})
+        if path == "/api/sync/all":
+            return self.send_json(self.sync_all(ctx, body))
+        if path == "/api/sync/offline":
+            if not isinstance(body.get("on"), bool):
+                raise DataError(400, "on must be true or false")
+            app.engine.set_offline(body["on"])
+            return self.send_json({"offline": app.engine.offline})
         if path == "/api/sync/retry":
             key = self.sync_key(ctx, body.get("level"))
             threading.Thread(target=app.engine.clear_conflict, args=(key,), daemon=True).start()
@@ -1158,6 +1166,43 @@ class Handler(BaseHTTPRequestHandler):
         except (PermissionError, RuntimeError) as exc:
             raise DataError(400, str(exc)) from exc
         return self.send_json(result)
+
+    def sync_all(self, ctx: Context, body: dict) -> dict:
+        """The Sync button: every repository this window shows, at once. `files` maps each level to exactly what is
+        pending there (GET /api/sync), as the button named it: the click is the confirmation (EGRESS-CONFIRM)."""
+        app = self.app
+        if ctx.screen:
+            raise DataError(403, "not on a shared screen")
+        if body.get("confirm") is not True:
+            raise DataError(400, "sync needs confirm: true, after the person saw what leaves")
+        if app.engine.offline:
+            raise DataError(409, "the app is offline: switch it online first", "offline")
+        given = body.get("files") if body.get("files") is not None else {}
+        if not isinstance(given, dict) or any(not isinstance(v, list) or any(not isinstance(f, str) for f in v)
+                                              for v in given.values()):
+            raise DataError(400, "files maps each level to the list of its pending files (GET /api/sync)")
+        app.refresh_repos()
+        keys = [r["key"] for r in app.engine.snapshot() if app.visible_to({"level": r["key"]}, ctx)]
+        public = {app.public_repo({"key": k}, ctx)["level"]: k for k in keys}
+        files = {}
+        for level, names in given.items():
+            if level not in public:
+                raise DataError(409, f"{level} is not a repository this window syncs")
+            files[public[level]] = names
+        try:
+            results = app.engine.sync_all(files, True, keys)
+        except ValueError as exc:  # "{key}: the files do not match …": name the level as the window knows it
+            key, _, rest = str(exc).partition(": ")
+            name = next((level for level, k in public.items() if k == key), key)
+            raise DataError(409, f"{name}: {rest}", "pending-mismatch") from exc
+        except PermissionError as exc:
+            raise DataError(409, str(exc), "offline") from exc
+        out = []
+        for row in results:
+            shown = app.public_event({**row, "level": row["level"]}, ctx)
+            out.append(shown)
+        sent = sum(len(r.get("files") or []) for r in out)
+        return {"results": out, "sent": sent, "errors": [r for r in out if r.get("error")]}
 
     # ── Claude: jobs, threads, the bridge ──
 
@@ -1326,9 +1371,9 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def run(home: Path, port: int = DEFAULT_PORT, root: Path | None = None, screen: bool = False,
-        idle_seconds: float = IDLE_SECONDS, sync: bool = True) -> int:
+        idle_seconds: float = IDLE_SECONDS, sync: bool = True, offline: bool = False) -> int:
     """Serve in the foreground until stopped (app.py serve)."""
-    app = App(home, root=root, screen=screen, idle_seconds=idle_seconds, sync=sync)
+    app = App(home, root=root, screen=screen, idle_seconds=idle_seconds, sync=sync, offline=offline)
     app.start(port, background=False)
     try:
         assert app.server is not None

@@ -26,7 +26,8 @@ const ran = (over: Partial<ScriptRun>): ScriptRun => ({ ok: false, exitCode: 0, 
 
 describe('/neuroflow:app in code', () => {
   test('no flag, --screen, --status and --stop are answered in code; --remote and anything else go to the prose', () => {
-    expect(['', '  ', '--screen', '--status', '--stop', '--remote', '--status --stop', 'open'].map(appMode)).toEqual(['open', 'open', 'screen', 'status', 'stop', null, null, null])
+    expect(['', '  ', '--screen', '--status', '--stop', '--remote', '--status --stop', 'open', '--offline'].map(appMode)).toEqual(['open', 'open', 'screen', 'status', 'stop', null, null, null, 'offline'])
+    expect(appArgs('offline', '/work/proj')).toEqual(['open', '--root', '/work/proj', '--offline', '--json'])
     expect(appArgs('open', 'C:/Work/Proj')).toEqual(['open', '--root', 'C:/Work/Proj', '--json'])
     expect(appArgs('screen', '/work/proj')).toEqual(['open', '--root', '/work/proj', '--screen', '--json'])
     expect(appArgs('status', '/x')).toEqual(['status', '--json'])
@@ -38,6 +39,7 @@ describe('/neuroflow:app in code', () => {
     expect(appAnswer('open', ran({ exitCode: 0, stdout: JSON.stringify({ url, port: 47820, started: true }) }))).toBe(`✔ app open (port 47820, started): ${url}`)
     expect(appAnswer('open', ran({ exitCode: 0, stdout: JSON.stringify({ url, port: 47821, started: false }) }))).toBe(`✔ app open (port 47821): ${url}`)
     expect(appAnswer('screen', ran({ exitCode: 0, stdout: JSON.stringify({ url, port: 47820, started: false }) }))).toBe(`✔ app open as a shared screen (port 47820): ${url}`)
+    expect(appAnswer('offline', ran({ exitCode: 0, stdout: JSON.stringify({ url, port: 47820, started: true }) }))).toBe(`✔ app open offline: nothing is pulled or sent until you go online (port 47820, started): ${url}`)
     expect(appAnswer('open', ran({ exitCode: 2, stderr: 'app: the server did not start — see /home/me/.neuroflow/app/server.log\n' })))
       .toBe('✖ app did not start: the server did not start — see /home/me/.neuroflow/app/server.log — its last lines say why; the usual causes are Python older than 3.10 or a home folder that cannot be written')
     expect(appAnswer('open', ran({ exitCode: 2, stderr: 'app: [Errno 13] Permission denied' }))).toBe('✖ app did not open: [Errno 13] Permission denied — /neuroflow:app --status says whether a server runs')

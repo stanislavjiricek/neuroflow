@@ -7,6 +7,7 @@ import { ROUTES, href, route } from '../router'
 import { api } from '../store/data'
 import { inboxCount } from '../views/inbox-model'
 import { NotifyButton } from '../views/team/NotifyButton'
+import { SyncNow } from './SyncNow'
 import { Kbd, Link } from './Link'
 import { captureOpen, paletteOpen } from './ui'
 
@@ -40,6 +41,8 @@ export function Header() {
   const ctx = api.context().data.value
   const repos = api.sync().data.value ?? []
   const state = overallSync(repos)
+  const offline = repos.some(r => r.paused)
+  const word = offline ? 'offline' : SYNC_WORD[state]
   const where = ctx?.project ? ctx.project.name : ctx ? 'no project: your flowie and hives' : ''
   return (
     <header class="ap-header">
@@ -61,10 +64,11 @@ export function Header() {
           Capture <Kbd keys="c" />
         </button>
         <NotifyButton />
-        <Link to="/health" class="ap-syncbtn" aria-label={`Sync: ${SYNC_WORD[state]}. Open Health`} title={`Sync: ${SYNC_WORD[state]} (G then Y)`}>
+        <Link to="/health" class={`ap-syncbtn${offline ? ' is-offline' : ''}`} aria-label={`Sync: ${word}. Open Health`} title={`Sync: ${word} (G then Y)`}>
           <SyncRing repos={repos} />
-          <span class="ap-syncbtn__word">{repos.length ? SYNC_WORD[state] : ''}</span>
+          <span class="ap-syncbtn__word">{repos.length ? word : ''}</span>
         </Link>
+        <SyncNow repos={repos} />
       </div>
     </header>
   )

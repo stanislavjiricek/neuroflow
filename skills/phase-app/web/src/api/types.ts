@@ -256,6 +256,10 @@ export interface RepoSync {
   /** the newest commits waiting to be pulled and to be pushed, newest first */
   incoming?: { sha: string; subject: string; author: string; at: string }[]
   outgoing?: { sha: string; subject: string; author: string; at: string }[]
+  /** a hive under the everything-live consent: every change leaves on its own */
+  everything?: boolean
+  /** the app is offline: nothing is checked, pulled or sent */
+  paused?: boolean
 }
 
 // ── GET /api/news (news.py --json) ────────────────────────────────────────────────────────────

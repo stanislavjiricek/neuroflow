@@ -252,6 +252,40 @@ class ServerTest(unittest.TestCase):
         remote = fx.git(self.world["hive_bare"], "ls-tree", "-r", "--name-only", "main")
         self.assertIn("tasks/ready/shared-pipeline.md", remote)
 
+    def test_the_sync_button_sends_what_waits_everywhere_and_offline_stops_it(self) -> None:
+        status, moved = self.post("/api/tasks/move", {"level": "hive:example-lab-hive", "slug": "shared-pipeline", "to": "review"})
+        self.assertEqual((status, moved["sync"]), (200, "pending"), moved)
+        status, sync = self.get("/api/sync")
+        self.assertFalse(sync["offline"])
+        repos = {r["level"]: r for r in sync["repos"]}
+        files = {level: r["pending"] for level, r in repos.items() if r["pending"]}
+        self.assertIn("hive:example-lab-hive", files)
+        self.assertEqual(self.post("/api/sync/all", {"files": files})[0], 400, "no confirm, nothing leaves")
+        wrong = {**files, "hive:example-lab-hive": files["hive:example-lab-hive"][:1]}
+        status, refused = self.post("/api/sync/all", {"confirm": True, "files": wrong})
+        self.assertEqual((status, refused["finding"]), (409, "pending-mismatch"))
+        self.assertTrue(refused["error"].startswith("hive:example-lab-hive: "), "the level, never a folder")
+        self.assertEqual(self.post("/api/sync/all", {"confirm": True, "files": {"hive:nowhere": []}})[0], 409)
+        self.assertEqual(self.post("/api/sync/offline", {"on": "yes"})[0], 400)
+        self.assertEqual(self.post("/api/sync/offline", {"on": True}), (200, {"offline": True}))
+        try:
+            status, sync = self.get("/api/sync")
+            self.assertTrue(sync["offline"])
+            self.assertTrue(all(r["paused"] for r in sync["repos"]))
+            status, refused = self.post("/api/sync/all", {"confirm": True, "files": files})
+            self.assertEqual((status, refused["finding"]), (409, "offline"))
+        finally:
+            self.post("/api/sync/offline", {"on": False})
+        status, done = self.post("/api/sync/all", {"confirm": True, "files": files})
+        self.assertEqual(status, 200, done)
+        self.assertEqual(done["errors"], [])
+        self.assertGreaterEqual(done["sent"], 2)
+        self.assertTrue(all("/" not in r["level"] or r["level"].startswith("hive:") for r in done["results"]))
+        remote = fx.git(self.world["hive_bare"], "ls-tree", "-r", "--name-only", "main")
+        self.assertIn("tasks/review/shared-pipeline.md", remote)
+        screen = fx.Client(self.port, self.token, app_server.register_context(self.home, self.world["project"], True))
+        self.assertEqual(screen.post("/api/sync/all", {"confirm": True, "files": {}})[0], 403)
+
     def test_a_flowie_write_syncs_privately_and_take_makes_a_pointer(self) -> None:
         status, taken = self.post("/api/tasks/take", {"hive": "hive:example-lab-hive", "slug": "rerun-ica"})
         self.assertEqual(status, 200, taken)

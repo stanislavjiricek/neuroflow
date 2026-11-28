@@ -13,11 +13,17 @@ Per repository (the project, the flowie, each hive clone):
               app wrote there;
       hive    only under the live-sync consent (the person's `app_live` in user.yaml AND `live: on` in the hive's
               app/app.json): presence, live-meeting events, the person's own task moves and edits, and chat —
-              each commit marked with a `Neuroflow-Live: {category}` trailer. Only an unbroken run of such
-              commits right above the upstream is pushed; anything else waits for a confirmed push;
+              each commit marked with a `Neuroflow-Live: {category}` trailer. Under the everything-live consent
+              (the person's `app_live_all` AND `live: all`) every change the app writes there goes the same way.
+              Only an unbroken run of such commits right above the upstream is pushed; anything else waits for a
+              confirmed push;
       project never on its own.
     Everything else waits in `pending` until `push(key, files, confirm=True)`, whose files must be exactly what is
-    pending.
+    pending — or `sync_all(files, confirm=True)`, the app's Sync button: every repository at once, each one's files
+    exactly what is pending there.
+
+Offline (`set_offline(True)`): nothing is checked, pulled or pushed — not even the flowie or a live commit — until it
+is switched off; what the app writes meanwhile is committed or kept pending as usual and leaves afterwards.
 
 States: synced, syncing, behind, resolving, needs-you, offline, auth. Every change emits a `sync` event.
 
@@ -116,6 +122,8 @@ class Repo:
     error: str | None = None
     conflict: dict | None = None
     pending: list[str] = field(default_factory=list)  # files that wait for a confirmed push
+    everything: bool = False  # a hive under the everything-live consent: every change leaves on its own
+    paused: bool = False  # the app is offline: nothing is checked, pulled or pushed
     uncommitted: set[str] = field(default_factory=set)  # app-written paths left uncommitted (pending)
     incoming: list[dict] = field(default_factory=list)  # the newest commits on the upstream not here yet
     outgoing: list[dict] = field(default_factory=list)  # the newest commits here not on the upstream yet
@@ -128,7 +136,8 @@ class Repo:
         return {"key": self.key, "kind": self.kind, "repo": self.org_repo, "state": self.state, "ahead": self.ahead,
                 "behind": self.behind, "last": self.last, "remote": self.remote if self.checked else None, "branch": self.branch,
                 "error": self.error, "conflict": self.conflict, "pending": sorted(self.pending),
-                "queued": self.push_due is not None, "incoming": list(self.incoming), "outgoing": list(self.outgoing)}
+                "queued": self.push_due is not None, "incoming": list(self.incoming), "outgoing": list(self.outgoing),
+                "everything": self.everything, "paused": self.paused}
 
 
 class SyncEngine:
@@ -136,7 +145,8 @@ class SyncEngine:
                  git: Callable[..., subprocess.CompletedProcess] = default_git,
                  agent: Callable[[Path, list[str], str], bool] | None = default_agent,
                  clock: Callable[[], float] = time.time, live_consent: Callable[[Repo], bool] | None = None,
-                 handle: Callable[[], str | None] | None = None, debounce: float = DEBOUNCE) -> None:
+                 handle: Callable[[], str | None] | None = None, debounce: float = DEBOUNCE,
+                 everything_consent: Callable[[Repo], bool] | None = None, offline: bool = False) -> None:
         self.home = home
         self.emit = emit
         self.git = git
@@ -145,7 +155,9 @@ class SyncEngine:
         self.debounce = debounce
         self.repos: dict[str, Repo] = {}
         self._live_consent = live_consent
+        self._everything_consent = everything_consent
         self._handle = handle
+        self.offline = offline
         self.lock = threading.RLock()
 
     # ── repositories ──
@@ -156,6 +168,8 @@ class SyncEngine:
             for key, kind, path, org_repo in repos:
                 old = self.repos.get(key)
                 keep[key] = old if old is not None and old.path == path else Repo(key, kind, path, org_repo)
+                keep[key].paused = self.offline
+                keep[key].everything = self.everything_allowed(keep[key])
             self.repos = keep
 
     def repo(self, key: str) -> Repo:
@@ -199,7 +213,34 @@ class SyncEngine:
             return False
         if self._live_consent is not None:
             return self._live_consent(repo)
+        if self.everything_allowed(repo):
+            return True
         return person_allows(self.home, repo.org_repo) and team_allows(repo.path)
+
+    def everything_allowed(self, repo: Repo) -> bool:
+        """The everything-live consent: the person's (app_live_all in user.yaml) and the team's (app/app.json
+        live: all). Then every change the app writes in that hive leaves on its own, not only the live categories."""
+        if repo.kind != "hive":
+            return False
+        if self._everything_consent is not None:
+            return self._everything_consent(repo)
+        return person_allows_all(self.home, repo.org_repo) and team_mode(repo.path) == "all"
+
+    # ── offline ──
+
+    def set_offline(self, on: bool) -> None:
+        """Offline: nothing is checked, pulled or pushed until it is switched off; then every repository is checked at
+        the next tick and what waited in the queue leaves."""
+        with self.lock:
+            self.offline = bool(on)
+            repos = list(self.repos.values())
+        for repo in repos:
+            repo.paused = self.offline
+            if not self.offline:
+                repo.next_check = 0.0
+                if repo.ahead and repo.kind != "project":
+                    repo.push_due = self.clock()
+            self.emit({"type": "sync", "level": repo.key, **repo.view()})
 
     # ── git facts ──
 
@@ -263,6 +304,9 @@ class SyncEngine:
     def check(self, key: str) -> str:
         repo = self.repo(key)
         with repo.lock:
+            repo.everything = self.everything_allowed(repo)
+            if self.offline:
+                return repo.state
             branch, upstream = self.upstream(repo)
             repo.checked = True
             if upstream is None or not branch:
@@ -381,7 +425,8 @@ class SyncEngine:
         with repo.lock:
             repo.conflict = None
             self.set_state(repo, "behind")
-            self.pull(repo)
+            if not self.offline:
+                self.pull(repo)
 
     # ── writes and the push queue ──
 
@@ -420,9 +465,10 @@ class SyncEngine:
         with repo.lock:
             if repo.kind == "project":
                 return {"sync": "local", "needs_push": False, "committed": None}
-            live = (category in LIVE_CATEGORIES and (category != "task" or own) and self.live_allowed(repo))
+            live = (category in LIVE_CATEGORIES and (category != "task" or own) and self.live_allowed(repo)) \
+                or self.everything_allowed(repo)
             if repo.kind == "flowie" or live:
-                sha = self.commit(repo, paths, message, category if live else None)
+                sha = self.commit(repo, paths, message, (category or "change") if live else None)
                 repo.uncommitted.difference_update(paths)
                 repo.push_due = self.clock() + self.debounce
                 self.counts(repo)
@@ -456,6 +502,8 @@ class SyncEngine:
         with repo.lock:
             if repo.push_due is None and not force:
                 return {"pushed": None}
+            if self.offline:
+                return {"pushed": None}  # stays queued: it leaves once the app is online again
             repo.push_due = None
             if repo.kind == "project" or not repo.remote:
                 return {"pushed": None}
@@ -513,6 +561,8 @@ class SyncEngine:
         repo = self.repo(key)
         if confirm is not True:
             raise PermissionError("a push needs confirm: true, after the person saw what leaves")
+        if self.offline:
+            raise PermissionError("the app is offline: switch it online first")
         with repo.lock:
             self.counts(repo)
             self.refresh_pending(repo)
@@ -527,6 +577,48 @@ class SyncEngine:
             commits = self.ahead_commits(repo)
             result = self.push_ref(repo, commits[-1][0]) if commits else {"pushed": None}
             return {**result, "files": files}
+
+    def sync_all(self, files: dict[str, list[str]], confirm: bool, keys: list[str] | None = None) -> list[dict]:
+        """The Sync button: every repository at once. First each one's waiting files are checked against `files`
+        (exactly what is pending there, as the button showed them — a mismatch sends nothing anywhere); then each
+        sends what waits (a confirmed push for its pending files, the queue for the flowie and live commits) and
+        pulls. The project is only pulled: committing it stays the person's."""
+        if confirm is not True:
+            raise PermissionError("sync needs confirm: true, after the person saw what leaves")
+        if self.offline:
+            raise PermissionError("the app is offline: switch it online first")
+        with self.lock:
+            repos = [r for r in self.repos.values() if keys is None or r.key in keys]
+        for repo in repos:
+            with repo.lock:
+                if repo.kind == "project":
+                    continue
+                self.counts(repo)
+                self.refresh_pending(repo)
+                given = sorted(set(files.get(repo.key) or []))
+                if given != repo.pending:
+                    raise ValueError(f"{repo.key}: the files do not match what is pending: " + ", ".join(repo.pending))
+        out = []
+        for repo in repos:
+            result: dict = {"level": repo.key, "pushed": None, "files": []}
+            if repo.state == "needs-you":
+                result["error"] = "a conflict waits for you first"
+                out.append(result)
+                continue
+            try:
+                if repo.kind != "project" and repo.remote:
+                    if repo.pending:
+                        result.update(self.push(repo.key, list(repo.pending), True))
+                    else:
+                        result.update(self.flush(repo.key, force=True))
+                repo.next_check = 0.0
+                result["state"] = self.check(repo.key)
+            except (PermissionError, ValueError, RuntimeError) as exc:
+                result["error"] = str(exc)
+            if repo.error and "error" not in result:
+                result["error"] = repo.error
+            out.append(result)
+        return out
 
     # ── presence ──
 
@@ -578,6 +670,8 @@ class SyncEngine:
     def tick(self, clients: int, visible: bool) -> None:
         """One scheduler step: flush due pushes; check each repository when its interval passed (paused without a
         window); refresh presence while a window is open."""
+        if self.offline:
+            return
         now = self.clock()
         for repo in list(self.repos.values()):
             if repo.push_due is not None and now >= repo.push_due:
@@ -625,7 +719,13 @@ def user_list(home: Path, key: str) -> list[str]:
 
 
 def person_allows(home: Path, org_repo: str | None) -> bool:
-    return bool(org_repo) and org_repo.lower() in {v.lower() for v in user_list(home, "app_live")}
+    """The person's live-sync yes for a hive: in app_live, or in app_live_all (everything live includes live)."""
+    allowed = {v.lower() for v in user_list(home, "app_live") + user_list(home, "app_live_all")}
+    return bool(org_repo) and org_repo.lower() in allowed
+
+
+def person_allows_all(home: Path, org_repo: str | None) -> bool:
+    return bool(org_repo) and org_repo.lower() in {v.lower() for v in user_list(home, "app_live_all")}
 
 
 def person_presence(home: Path) -> bool:
@@ -633,9 +733,15 @@ def person_presence(home: Path) -> bool:
     return bool(match)
 
 
-def team_allows(hive: Path) -> bool:
+def team_mode(hive: Path) -> str:
+    """The team's switch in the hive's app/app.json: `off`, `on` (live sync) or `all` (everything live)."""
     try:
         data = json.loads((hive / "app" / "app.json").read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
-        return False
-    return isinstance(data, dict) and str(data.get("live", "")).lower() == "on"
+        return "off"
+    value = str(data.get("live", "")).lower() if isinstance(data, dict) else ""
+    return value if value in ("on", "all") else "off"
+
+
+def team_allows(hive: Path) -> bool:
+    return team_mode(hive) in ("on", "all")

@@ -106,6 +106,21 @@ class LifecycleTest(unittest.TestCase):
             self.assertEqual(code, 0, opened)
             self.assertNotEqual(opened["port"], taken)
 
+    def test_offline_starts_a_server_that_sends_nothing_and_turns_a_running_one_offline(self) -> None:
+        code, opened = self.open("--port", str(free_port()), "--offline")
+        self.assertEqual(code, 0, opened)
+        self.assertTrue(opened["offline"])
+        token = (self.home / ".neuroflow" / "app" / "token").read_text(encoding="utf-8").strip()
+        client = fx.Client(opened["port"], token, opened["context"])
+        self.assertTrue(client.get("/api/sync")[1]["offline"], "started offline")
+        self.assertEqual(client.post("/api/sync/offline", {"on": False})[1], {"offline": False})
+        code, again = self.open("--offline")
+        self.assertFalse(again["started"])
+        self.assertTrue(client.get("/api/sync")[1]["offline"], "a running server goes offline too")
+        code, plain = self.open()
+        self.assertFalse(plain["offline"])
+        self.assertTrue(client.get("/api/sync")[1]["offline"], "a plain open never switches it back online")
+
     def test_the_shared_screen_has_its_own_context(self) -> None:
         code, normal = self.open("--port", str(free_port()))
         code, screen = self.open("--screen")

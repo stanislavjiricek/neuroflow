@@ -66,6 +66,7 @@ USER_KEYS = {
     "wiki_auto": ("ask", "off"),
     "app_presence": ("on", "off"),
     "app_live": "list",  # the hives (org/repo) this person allows live sync for (neuroflow-core → Live sync)
+    "app_live_all": "list",  # the hives where everything this person changes leaves on its own (Live sync)
 }
 ORG_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 FILE_RE = re.compile(r"^[A-Za-z0-9][\w.-]{0,150}\.md$")

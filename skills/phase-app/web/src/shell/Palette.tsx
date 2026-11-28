@@ -6,6 +6,7 @@ import { useMemo, useState } from 'preact/hooks'
 import { ROUTES, href, navigate } from '../router'
 import { api } from '../store/data'
 import { appSettings, saveApp } from '../store/settings'
+import { isOffline, setOffline, syncNow } from '../store/syncnow'
 import { sendToClaude } from './bridge'
 import { Dialog } from './Dialog'
 import { Kbd } from './Link'
@@ -24,6 +25,10 @@ function baseItems(): PaletteItem[] {
     { id: 'act:capture', group: 'Actions', title: 'Capture a task', detail: 'one line: title, date, #tags, @owner', keys: 'c', run: () => (captureOpen.value = true) },
     { id: 'act:keys', group: 'Actions', title: 'Show the keyboard shortcuts', keys: '?', run: () => (shortcutsOpen.value = true) },
     { id: 'act:theme', group: 'Actions', title: `Theme: ${theme === 'dark' ? 'light' : 'dark'}`, detail: 'switch light and dark; Settings sets the system default back', keys: 'shift+t', run: () => void saveApp({ theme: theme === 'dark' ? 'light' : 'dark' }) },
+    { id: 'act:sync', group: 'Actions', title: 'Sync everything now', detail: 'pull every repository and send what waits in the flowie and the hives', keys: 'shift+s', run: () => void syncNow() },
+    isOffline(api.sync().data.value ?? [])
+      ? { id: 'act:online', group: 'Actions', title: 'Go online', detail: 'pull and send again', run: () => void setOffline(false) }
+      : { id: 'act:offline', group: 'Actions', title: 'Go offline', detail: 'pull and send nothing until you go online: try things with real data', run: () => void setOffline(true) },
     { id: 'act:density', group: 'Actions', title: `Density: ${density === 'compact' ? 'comfortable' : 'compact'}`, run: () => void saveApp({ density: density === 'compact' ? 'comfortable' : 'compact' }) },
   ]
   return [...nav, ...actions]
