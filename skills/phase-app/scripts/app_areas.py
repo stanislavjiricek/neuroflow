@@ -8,8 +8,9 @@ Each `app_area_<name>.py` beside this file is an area. It declares
     }
 
 and may declare `PATTERNS = [("GET", r"^/api/lounge/(?P<room>[a-z0-9-]+)$", fn)]` for paths with parameters (the
-match's groups come as keyword arguments). A handler raises app_data.DataError(status, message) for an error and
-returns the JSON body otherwise; `app.hub.publish({"type": ..., ...})` sends an SSE event, `app.engine.append(...)`
+match's groups come as keyword arguments), and may declare `start(app)`, which the server calls once it listens (a
+background loop of its own: it must return at once and stop when `app.stopping` is set). A handler raises
+app_data.DataError(status, message) for an error and returns the JSON body otherwise; `app.hub.publish({"type": ..., ...})` sends an SSE event, `app.engine.append(...)`
 writes a live-sync line, `app.data` reads levels, and every write goes through the existing scripts. The same rules
 as the core routes hold: GET reads only, POST checks nothing itself that the server already checked (token, Host,
 Origin, body size), and a handler never echoes markup it made.
@@ -39,6 +40,7 @@ class Areas:
         self.routes: dict[tuple[str, str], tuple[str, Handler]] = {}
         self.patterns: list[tuple[str, re.Pattern, str, Handler]] = []
         self.names: list[str] = []
+        self.modules: list = []
         for path in sorted(folder.glob("app_area_*.py")):
             name = path.stem
             spec = importlib.util.spec_from_file_location(name, path)
@@ -48,6 +50,7 @@ class Areas:
             sys.modules[name] = module
             spec.loader.exec_module(module)
             self.names.append(name)
+            self.modules.append(module)
             for key, handler in dict(getattr(module, "ROUTES", {})).items():
                 method, route = key
                 if method not in ("GET", "POST") or not route.startswith("/api/"):
@@ -57,6 +60,16 @@ class Areas:
                 self.routes[key] = (name, handler)
             for method, pattern, handler in list(getattr(module, "PATTERNS", [])):
                 self.patterns.append((method, re.compile(pattern), name, handler))
+
+    def start(self, app) -> None:
+        """Each area's `start(app)`, once the server listens; one that fails never stops the server."""
+        for module in self.modules:
+            begin = getattr(module, "start", None)
+            if callable(begin):
+                try:
+                    begin(app)
+                except Exception as exc:  # noqa: BLE001
+                    print(f"app: {module.__name__}.start failed: {exc}", file=sys.stderr)
 
     def find(self, method: str, path: str) -> tuple[Handler, dict] | None:
         """The handler for a request, and the keyword arguments a pattern route captured."""

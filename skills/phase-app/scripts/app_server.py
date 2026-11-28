@@ -554,6 +554,7 @@ class App:
         if self.sync_enabled:
             self.spawn(self.sync_loop, "sync")
             self.spawn(self.install_drivers, "drivers")
+        self.areas.start(self)  # the areas' own loops (the machines' probes)
         return self.port
 
     def spawn(self, target, name: str) -> None:
