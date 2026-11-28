@@ -18,6 +18,7 @@ import { openTask } from '../store/tasks'
 import { toast } from '../store/toasts'
 import { inboxItems, isPriority, snoozeUntil } from './inbox-model'
 import { Due, PageHead, Section } from './parts'
+import { TriageBar } from './ai/TriageBar'
 
 const KIND_WORD: Record<InboxKind, string> = { assignment: 'assigned', mention: 'mention', job: 'job', conflict: 'conflict' }
 
@@ -149,6 +150,7 @@ export function Inbox(_: { peek?: boolean }) {
         </div>
       ) : (
         <>
+          <TriageBar items={ordered} onDone={markDone} onSnooze={snooze} onOpen={openItem} />
           <Section label="Priority" aside={<span class="ap-num">{priority.length}</span>}>
             {priority.length ? list(priority, 'Priority') : <p class="ap-quiet">Nothing urgent.</p>}
           </Section>

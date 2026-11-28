@@ -58,6 +58,7 @@ export function applyEvent(event: AppEvent): void {
       api.settings().invalidate()
       break
     case 'job':
+      invalidate('/api/ai/') // the AI area: threads, the agent's queue, triage
       if (event.state === 'done') {
         const failed = (event.code ?? 0) !== 0
         jobItems.value = [

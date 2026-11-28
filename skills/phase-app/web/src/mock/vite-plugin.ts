@@ -99,6 +99,17 @@ export function mockApiPlugin(options: { repo: string; today?: string; latency?:
       })
       return
     }
+    const job = /^\/api\/jobs\/(j-[a-z0-9]{12})\/stream$/.exec(path)?.[1]
+    if (job) {
+      // as the server: one `line` event per stream-json row, then `end` (the AI area's jobs, mock/ai.ts)
+      const found = api.ai.stream(job)
+      if (!found) return send(res, 404, { error: 'no such job' })
+      res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'close' })
+      found.lines.forEach((row, i) => res.write(`id: ${i}\nevent: line\ndata: ${JSON.stringify(row)}\n\n`))
+      const last = [...found.lines].reverse().find(r => r['type'] === 'result')
+      res.end(`event: end\ndata: ${JSON.stringify({ type: 'end', job, code: found.code, result: last?.['result'] ?? null, thread: found.thread })}\n\n`)
+      return
+    }
     if (path.startsWith('/__mock/')) {
       void readBody(req).then(body => {
         if (path === '/__mock/reset') {

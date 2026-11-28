@@ -1,0 +1,200 @@
+// The AI area's state and writes: the ask panel, the assign dialog, the streams of running jobs, and
+// every POST of /api/ai/*. A question goes to a background `claude -p` run (its answer streams in) or
+// to the live Claude Code session through the bridge (the person starts it there). Nothing here pushes:
+// an agent's work stays on its branch until the person accepts it.
+
+import { signal } from '@preact/signals'
+import { apiUrl, describeError, postJson } from '../../api/client'
+import { aiApi, type AgentItem, type AssignResult, type JobStart, type SessionAsk } from '../../api/ai'
+import { api, boardUrl } from '../../store/data'
+import { invalidate, query } from '../../store/query'
+import { toast } from '../../store/toasts'
+import type { Board } from '../../api/types'
+import { blockFrom, type AssignForm } from './ai-model'
+
+// ── the ask panel ─────────────────────────────────────────────────────────────────────────────
+export interface AskState {
+  /** the thread the panel shows; null for a new question */
+  thread: string | null
+  context: Record<string, string>
+  /** a question to put in the field (a suggestion), never sent on its own */
+  draft?: string
+}
+
+export const askOpen = signal<AskState | null>(null)
+
+// ── job streams ───────────────────────────────────────────────────────────────────────────────
+/** Lines of each job this window watches, as they arrive; `done` once the stream ended. */
+export const jobs = signal<Record<string, { rows: Record<string, unknown>[]; done: boolean; code?: number | null }>>({})
+
+const watching = new Map<string, EventSource>()
+
+/** Follows /api/jobs/{id}/stream (server-sent events: `line` per row, then `end`). */
+export function watchJob(job: string, stream = `/api/jobs/${job}/stream`, onEnd?: () => void): void {
+  if (watching.has(job) || typeof EventSource === 'undefined') return
+  const source = new EventSource(apiUrl(stream))
+  watching.set(job, source)
+  const put = (rows: Record<string, unknown>[], done: boolean, code?: number | null) => {
+    const before = jobs.value[job]
+    jobs.value = { ...jobs.value, [job]: { rows: [...(before?.rows ?? []), ...rows], done, code } }
+  }
+  put([], false)
+  source.addEventListener('line', e => {
+    try {
+      put([JSON.parse((e as MessageEvent).data as string) as Record<string, unknown>], false)
+    } catch {
+      // a line the app does not understand adds nothing
+    }
+  })
+  source.addEventListener('end', e => {
+    let code: number | null = null
+    try {
+      code = (JSON.parse((e as MessageEvent).data as string) as { code?: number | null }).code ?? null
+    } catch {
+      // the end without a body still ends
+    }
+    put([], true, code)
+    source.close()
+    watching.delete(job)
+    onEnd?.()
+  })
+  source.onerror = () => {
+    if (source.readyState === EventSource.CLOSED) {
+      watching.delete(job)
+      put([], true, jobs.value[job]?.code ?? null)
+    }
+  }
+}
+
+// ── asking ────────────────────────────────────────────────────────────────────────────────────
+function threadsChanged(thread?: string | null): void {
+  aiApi.threads().invalidate()
+  if (thread) aiApi.thread(thread).invalidate()
+}
+
+/** A background run: the answer streams into the panel and is kept in the thread. */
+export async function askBackground(prompt: string, context: Record<string, string>, thread: string | null): Promise<JobStart | null> {
+  try {
+    const result = await postJson<JobStart>('/api/claude/ask', { prompt, context, ...(thread ? { thread } : {}) })
+    threadsChanged(result.thread)
+    watchJob(result.job, result.stream, () => threadsChanged(result.thread))
+    return result
+  } catch (error) {
+    toast(`Could not ask Claude: ${describeError(error)}`, { kind: 'error' })
+    return null
+  }
+}
+
+/** The live Claude Code session: the bridge offers `/neuroflow:app --ask {thread}` there. */
+export async function askSession(prompt: string, context: Record<string, string>, thread: string | null): Promise<SessionAsk | null> {
+  try {
+    const result = await postJson<SessionAsk>('/api/ai/session', { prompt, context, ...(thread ? { thread } : {}) })
+    threadsChanged(result.thread)
+    toast('Sent to Claude Code: start it there; the answer comes back to this thread')
+    return result
+  } catch (error) {
+    toast(`Could not send the question: ${describeError(error)}`, { kind: 'error' })
+    return null
+  }
+}
+
+/** "Fix this": a finding or a conflict, handed to the live session in one click. */
+export async function fixThis(finding: { kind: string; text: string; files?: string[]; level?: string }): Promise<boolean> {
+  try {
+    const result = await postJson<SessionAsk>('/api/ai/fix', finding)
+    threadsChanged(result.thread)
+    toast('Sent to Claude Code: start the fix there', { action: { label: 'Open the thread', run: () => (askOpen.value = { thread: result.thread, context: {} }) } })
+    return true
+  } catch (error) {
+    toast(`Could not hand it over: ${describeError(error)}`, { kind: 'error', action: { label: 'Retry', run: () => void fixThis(finding) } })
+    return false
+  }
+}
+
+export async function draftHealth(): Promise<void> {
+  try {
+    const result = await postJson<JobStart>('/api/ai/health-draft', {})
+    threadsChanged(result.thread)
+    watchJob(result.job, result.stream, () => threadsChanged(result.thread))
+    askOpen.value = { thread: result.thread, context: {} }
+  } catch (error) {
+    toast(`Could not draft the update: ${describeError(error)}`, { kind: 'error' })
+  }
+}
+
+export async function suggestTriage(items: { id: string; kind: string; title: string; detail?: string; due?: string | null; level?: string }[]): Promise<void> {
+  try {
+    const result = await postJson<JobStart>('/api/ai/triage', { items: items.slice(0, 100).map(i => ({ ...i, due: i.due ?? undefined })) })
+    aiApi.triage().invalidate()
+    watchJob(result.job, result.stream, () => aiApi.triage().invalidate())
+  } catch (error) {
+    toast(`Could not ask for suggestions: ${describeError(error)}`, { kind: 'error' })
+  }
+}
+
+// ── the agent ─────────────────────────────────────────────────────────────────────────────────
+/** The assign dialog: a card to give to Claude (slug), or a new task (title). */
+export const assignOpen = signal<{ slug?: string; title?: string; notes?: string; form?: AssignForm } | null>(null)
+
+function agentChanged(): void {
+  aiApi.agent().invalidate()
+  query<Board>(boardUrl('project')).invalidate()
+  api.home().invalidate(false)
+}
+
+export async function assign(target: { slug?: string; title?: string; notes?: string; due?: string | null; tags?: string[] }, form: AssignForm): Promise<AssignResult | null> {
+  try {
+    const body = { ...target, ...blockFrom(form) }
+    if (!body.due) delete body.due
+    if (!body.tags?.length) delete body.tags
+    const result = await postJson<AssignResult>('/api/ai/agent/assign', body)
+    agentChanged()
+    toast(result.mode === 'session'
+      ? `Given to Claude: start /neuroflow:tasks --agent ${result.slug} in Claude Code`
+      : `Given to Claude: ${result.state === 'running' ? 'working on it now' : 'queued'}`)
+    return result
+  } catch (error) {
+    toast(`Could not give it to Claude: ${describeError(error)}`, { kind: 'error' })
+    return null
+  }
+}
+
+async function agentAction(action: 'accept' | 'changes' | 'reject' | 'cancel' | 'retry', item: Pick<AgentItem, 'slug' | 'title'>, extra: Record<string, unknown> = {}): Promise<boolean> {
+  try {
+    const result = await postJson<{ state: string; merged_into?: string }>(`/api/ai/agent/${action}`, { slug: item.slug, ...extra })
+    agentChanged()
+    invalidate('/api/ai/agent/')
+    const said: Record<string, string> = {
+      accept: `Accepted “${item.title}”: merged into ${result.merged_into ?? 'your branch'}`,
+      changes: `Asked for changes to “${item.title}”: Claude runs again`,
+      reject: `Rejected “${item.title}”: the branch is gone and the task is yours again`,
+      cancel: `Took “${item.title}” back from Claude`,
+      retry: `“${item.title}” waits for Claude again`,
+    }
+    toast(said[action]!)
+    return true
+  } catch (error) {
+    toast(`Could not ${action === 'changes' ? 'ask for changes' : action}: ${describeError(error)}`, { kind: 'error' })
+    return false
+  }
+}
+
+export const accept = (item: AgentItem) => agentAction('accept', item)
+export const askChanges = (item: AgentItem, comments: string) => agentAction('changes', item, { comments })
+export const reject = (item: AgentItem) => agentAction('reject', item)
+export const cancelAgent = (item: AgentItem) => agentAction('cancel', item)
+export const retryAgent = (item: AgentItem) => agentAction('retry', item)
+
+export async function setParallel(parallel: number): Promise<void> {
+  try {
+    await postJson('/api/ai/agent/settings', { parallel })
+    aiApi.agent().invalidate()
+  } catch (error) {
+    toast(`Could not change it: ${describeError(error)}`, { kind: 'error' })
+  }
+}
+
+/** The queue entry of a project task, if the agent has it. */
+export function agentItem(slug: string): AgentItem | undefined {
+  return aiApi.agent().data.value?.items.find(i => i.slug === slug)
+}

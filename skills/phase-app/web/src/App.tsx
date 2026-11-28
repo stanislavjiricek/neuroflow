@@ -15,6 +15,7 @@ import { appSettings, saveApp } from './store/settings'
 import { runLatestAction } from './store/toasts'
 import { PushDialog } from './views/PushDialog'
 import { TaskDrawer } from './views/TaskDrawer'
+import { AiLayer } from './views/ai/AiLayer'
 import { ViewFor } from './views/ViewFor'
 
 export function globalBindings() {
@@ -66,6 +67,7 @@ export function App() {
       <Peek />
       <TaskDrawer />
       <PushDialog />
+      <AiLayer />
     </div>
   )
 }

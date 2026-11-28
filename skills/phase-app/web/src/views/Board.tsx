@@ -11,6 +11,7 @@ import { todayIso } from '../lib/dates'
 import { VirtualList } from '../lib/VirtualList'
 import { href, navigate, route } from '../router'
 import { register } from '../shell/keys'
+import { AgentChip } from './ai/AgentPanel'
 import { Kbd, Link } from '../shell/Link'
 import { dialogOpen, openPeek } from '../shell/ui'
 import { api, boardLevels } from '../store/data'
@@ -58,6 +59,7 @@ function CardView({ card, level, ctx, board, today, focused, onFocus }: {
         )}
         {card.due && <Due date={card.due} today={today} withWord />}
         {card.owner && <span class="ap-card__owner">@{card.owner}</span>}
+        {card.owner === 'agent' && level === 'project' && <AgentChip slug={card.slug} />}
         {card.meeting_item && card.column === 'meeting' && <span class={`ap-chip is-${card.meeting_item}`}>{card.meeting_item}</span>}
         {(card.tags ?? []).map(t => <span key={t} class="ap-card__tag">#{t}</span>)}
         {archive !== null && archive <= 14 && <span class="ap-card__archive">{archive <= 0 ? 'archives on the next sweep' : `archives in ${archive} d`}</span>}

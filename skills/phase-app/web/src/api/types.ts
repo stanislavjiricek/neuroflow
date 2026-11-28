@@ -4,6 +4,7 @@
 // "beyond v1" are optional extras the views use when a server sends them and do without otherwise.
 
 import type { PhaseState } from '../design/phases'
+import type { AgentBlock } from './ai'
 
 export type Level = 'project' | 'flowie' | `hive:${string}` | `repo:${string}`
 
@@ -160,6 +161,8 @@ export interface Card {
   updated?: string
   /** a hive task's team state, for `⬡` on the flowie board */
   team_state?: string
+  /** `owner: agent`: how Claude works on it (commands/tasks.md → The agent as an assignee) */
+  agent?: AgentBlock
 }
 
 export interface ColumnSpec {
