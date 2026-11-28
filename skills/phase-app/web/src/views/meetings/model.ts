@@ -3,6 +3,7 @@
 // follow-me.
 
 import type { GlyphName } from '../../design/Glyph'
+import { dateFormat } from '../../lib/dates'
 import type { AgendaItem } from '../../design/rings'
 import type { LiveState, MeetingRow, MeetingState, Stop } from './types'
 
@@ -42,7 +43,7 @@ export function countdownText(seconds: number): string {
 export function whenText(start: string | null, locale = 'en-GB'): string {
   const at = startOf(start)
   if (!at) return 'no date'
-  const day = new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'short' }).format(at)
+  const day = dateFormat(locale, { weekday: 'short', day: 'numeric', month: 'short' }).format(at)
   if (!/T\d{2}:\d{2}/.test(start ?? '')) return day
   return `${day}, ${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`
 }

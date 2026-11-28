@@ -15,6 +15,7 @@ import { api, boardLevels } from './store/data'
 import { connectEvents } from './store/events'
 import { startNotifications } from './views/team/notify'
 import { applyLook, applyStoredLook } from './store/settings'
+import { preloadWhenIdle } from './views/lazy'
 
 // The fonts load without blocking the first paint; the system fallbacks show until they arrive.
 export const FONTS = 'https://fonts.googleapis.com/css2?family=Albert+Sans:wght@200..600&family=DM+Mono:wght@300;400;500&display=swap'
@@ -59,6 +60,8 @@ void api.sync().load()
 void api.settings().load().then(settings => settings && applyLook(settings.app))
 connectEvents()
 startNotifications()
+// the areas' chunks, once the first view has painted and the browser is idle (views/lazy.tsx)
+window.addEventListener('load', () => preloadWhenIdle())
 
 if ('serviceWorker' in navigator && import.meta.env.PROD && !new URLSearchParams(location.search).has('nosw')) {
   window.addEventListener('load', () => {

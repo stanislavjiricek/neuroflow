@@ -69,5 +69,6 @@
 /* on a raised panel or the wash, the quieter ink would fall under AA contrast: one step up */
 .ap-thread__row .ap-label, .ap-threadlink .ap-quiet, .ap-queue__main .ap-quiet { color: var(--ap-quiet); }
 .ap-ai__threads .ap-section > .ap-btn { align-self: flex-start; }
-/* room under the last line of every view, so the bubble never covers it */
-body:has(.ap-askbubble) .ap-main { padding-bottom: var(--ap-16); }
+/* room under the last line of every view, so the bubble never covers it. A class AiLayer sets, never
+   body:has(): that makes the browser recheck the whole page's styles on every change (a view change took 2x) */
+:root.ap-has-askbubble .ap-main { padding-bottom: var(--ap-16); }

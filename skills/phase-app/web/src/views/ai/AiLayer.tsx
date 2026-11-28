@@ -41,6 +41,10 @@ export function AiLayer() {
       },
     ])
   }, [])
+  useEffect(() => {
+    document.documentElement.classList.toggle('ap-has-askbubble', !hidden)
+    return () => document.documentElement.classList.remove('ap-has-askbubble')
+  }, [hidden])
   if (hidden) return null
   return (
     <>

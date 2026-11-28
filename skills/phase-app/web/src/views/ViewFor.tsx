@@ -1,30 +1,59 @@
 // The view for a route, in the page or inside Peek; later milestones get a placeholder that says
 // what is coming and where to do it today.
 
-import type { Route } from '../router'
+import type { Route, RouteName } from '../router'
 import { routeInfo } from '../router'
 import { Mark } from '../shell/Frame'
-import { AiView } from './ai/AiView'
 import { Board } from './Board'
 import { Home } from './Home'
 import { Inbox } from './Inbox'
-import { Lab } from './lab/Lab'
-
-import { Glia } from './knowledge/Glia'
-import { Paper, Release } from './knowledge/Paper'
-import { Decisions, Figures, Finance, Integrity } from './knowledge/Records'
-import { Search } from './knowledge/Search'
-import { Wiki } from './knowledge/Wiki'
+import { lazy, routeChunk, type Loader } from './lazy'
 import { Health, News } from './NewsHealth'
 import { PageHead } from './parts'
 import { Project } from './Project'
 import { Settings } from './Settings'
-import { Meeting } from './meetings/Meeting'
-import { Meetings } from './meetings/Meetings'
-import { Projector } from './meetings/Projector'
-import { Lounge } from './team/Lounge'
-import { Notifications } from './team/Notifications'
-import { Team } from './team/Team'
+
+type ViewProps = { peek?: boolean }
+
+// One chunk per area (lazy.tsx): the first paint carries only the shell and the core views.
+const AI: Loader = () => import('./ai/AiView')
+const LAB: Loader = () => import('./lab/Lab')
+const KNOWLEDGE: Loader = () => import('./knowledge/views')
+const MEETINGS: Loader = () => import('./meetings/views')
+const TEAM: Loader = () => import('./team/views')
+
+/** Until its chunk is there (a few milliseconds, usually never seen): an empty, busy view. Never the view's
+ *  heading: a heading says the view is ready, and its keys would not be registered yet. */
+function placeholder(name: RouteName) {
+  return function AreaLoading() {
+    return <div class="ap-view" aria-busy="true" aria-label={`Opening ${routeInfo(name).label}`} />
+  }
+}
+
+const AREA: Partial<Record<RouteName, [Loader, string]>> = {
+  ai: [AI, 'AiView'],
+  lab: [LAB, 'Lab'],
+  wiki: [KNOWLEDGE, 'Wiki'],
+  search: [KNOWLEDGE, 'Search'],
+  glia: [KNOWLEDGE, 'Glia'],
+  decisions: [KNOWLEDGE, 'Decisions'],
+  paper: [KNOWLEDGE, 'Paper'],
+  figures: [KNOWLEDGE, 'Figures'],
+  integrity: [KNOWLEDGE, 'Integrity'],
+  finance: [KNOWLEDGE, 'Finance'],
+  release: [KNOWLEDGE, 'Release'],
+  meetings: [MEETINGS, 'Meetings'],
+  meeting: [MEETINGS, 'Meeting'],
+  projector: [MEETINGS, 'Projector'],
+  lounge: [TEAM, 'Lounge'],
+  team: [TEAM, 'Team'],
+  notifications: [TEAM, 'Notifications'],
+}
+
+const AREA_VIEWS = new Map(Object.entries(AREA).map(([name, [loader, exported]]) => {
+  routeChunk(name, loader)
+  return [name, lazy<ViewProps>(loader, exported, placeholder(name as RouteName))]
+}))
 
 const TODAY: Record<string, string> = {
   meetings: '/neuroflow:meeting',
@@ -59,25 +88,9 @@ export function ViewFor({ route, peek = false }: { route: Route; peek?: boolean 
     case 'news': return <News peek={peek} />
     case 'health': return <Health peek={peek} />
     case 'settings': return <Settings peek={peek} />
-    case 'lab': return <Lab peek={peek} />
-
-    case 'wiki': return <Wiki peek={peek} />
-    case 'search': return <Search peek={peek} />
-    case 'glia': return <Glia peek={peek} />
-    case 'decisions': return <Decisions peek={peek} />
-    case 'paper': return <Paper peek={peek} />
-    case 'figures': return <Figures peek={peek} />
-    case 'integrity': return <Integrity peek={peek} />
-    case 'finance': return <Finance peek={peek} />
-    case 'release': return <Release peek={peek} />
-
-    case 'meetings': return <Meetings peek={peek} />
-    case 'meeting': return <Meeting peek={peek} />
-    case 'projector': return <Projector peek={peek} />
-    case 'lounge': return <Lounge peek={peek} />
-    case 'team': return <Team peek={peek} />
-    case 'notifications': return <Notifications peek={peek} />
-    case 'ai': return <AiView peek={peek} />
-    default: return <Later name={route.name} />
+    default: {
+      const View = AREA_VIEWS.get(route.name)
+      return View ? <View peek={peek} /> : <Later name={route.name} />
+    }
   }
 }

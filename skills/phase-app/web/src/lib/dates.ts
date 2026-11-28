@@ -3,6 +3,24 @@
 
 import type { GlyphName } from '../design/Glyph'
 
+// Building an Intl formatter costs far more than using one (a Project view drew 10 ms of them): one per
+// locale and options, kept for the page's life.
+const dateFormats = new Map<string, Intl.DateTimeFormat>()
+const relativeFormats = new Map<string, Intl.RelativeTimeFormat>()
+
+export function dateFormat(locale: string | undefined, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  const key = `${locale ?? ''}|${JSON.stringify(options)}`
+  let f = dateFormats.get(key)
+  if (!f) dateFormats.set(key, (f = new Intl.DateTimeFormat(locale, options)))
+  return f
+}
+
+export function relativeFormat(locale: string): Intl.RelativeTimeFormat {
+  let f = relativeFormats.get(locale)
+  if (!f) relativeFormats.set(locale, (f = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' })))
+  return f
+}
+
 export function todayIso(now: Date = new Date()): string {
   const y = now.getFullYear()
   const m = String(now.getMonth() + 1).padStart(2, '0')
@@ -43,14 +61,14 @@ export function urgencyGlyph(u: Urgency): GlyphName {
 export function relativeDay(due: string, today: string = todayIso(), locale = 'en'): string {
   const days = daysBetween(today, due)
   if (Math.abs(days) <= 14) {
-    return new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }).format(days, 'day')
+    return relativeFormat(locale).format(days, 'day')
   }
   return shortDate(due, locale)
 }
 
 export function shortDate(iso: string, locale = 'en'): string {
   const [y, m, d] = iso.slice(0, 10).split('-').map(Number) as [number, number, number]
-  return new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(Date.UTC(y, m - 1, d)))
+  return dateFormat(locale, { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(Date.UTC(y, m - 1, d)))
 }
 
 /** "09:40" for today, "yesterday 15:10", or "24 Nov" for an ISO timestamp. */
@@ -60,6 +78,6 @@ export function when(isoTime: string, now: Date = new Date(), locale = 'en'): st
   const days = daysBetween(todayIso(t), todayIso(now))
   const hm = `${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`
   if (days === 0) return hm
-  if (days === 1) return `${new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }).format(-1, 'day')} ${hm}`
+  if (days === 1) return `${relativeFormat(locale).format(-1, 'day')} ${hm}`
   return shortDate(todayIso(t), locale)
 }

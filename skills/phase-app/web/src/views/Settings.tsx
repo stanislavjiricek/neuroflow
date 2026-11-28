@@ -9,7 +9,7 @@ import { Kbd } from '../shell/Link'
 import { api } from '../store/data'
 import { appSettings, saveApp } from '../store/settings'
 import { Loading, PageHead, Section } from './parts'
-import { NotificationSettings } from './team/NotificationSettings'
+import { NotificationSettings } from './team/parts'
 
 /** user.yaml keys the app knows: what each is, whether it is a consent, and how to change it. */
 export const USER_KEYS: Record<string, { label: string; consent?: boolean; how: string }> = {

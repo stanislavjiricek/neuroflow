@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { describeCapture, dayPhrases, parseCapture } from './capture'
-import { addDays, daysBetween, relativeDay, urgency, urgencyGlyph } from './dates'
+import { addDays, dateFormat, daysBetween, relativeDay, relativeFormat, shortDate, urgency, urgencyGlyph } from './dates'
 import { visibleRange } from './VirtualList'
 
 const today = '2026-11-27' // a Friday
@@ -67,5 +67,15 @@ describe('virtual list', () => {
     expect(visibleRange(0, 400, 40, 1000)).toEqual([0, 16])
     expect(visibleRange(4000, 400, 40, 1000)).toEqual([94, 116])
     expect(visibleRange(39_000, 1000, 40, 1000)).toEqual([969, 1000])
+  })
+})
+
+describe('Intl formatters are built once', () => {
+  it('returns the same formatter for the same locale and options, and still formats', () => {
+    expect(dateFormat('en', { day: 'numeric', month: 'short', timeZone: 'UTC' })).toBe(dateFormat('en', { day: 'numeric', month: 'short', timeZone: 'UTC' }))
+    expect(dateFormat('en', { month: 'long' })).not.toBe(dateFormat('en', { month: 'short' }))
+    expect(relativeFormat('en')).toBe(relativeFormat('en'))
+    expect(shortDate('2026-11-27')).toMatch(/^(Nov 27|27 Nov)$/)
+    expect(relativeDay('2026-11-28', '2026-11-27')).toBe('tomorrow')
   })
 })

@@ -15,7 +15,7 @@ import { appSettings, saveApp } from './store/settings'
 import { runLatestAction } from './store/toasts'
 import { PushDialog } from './views/PushDialog'
 import { TaskDrawer } from './views/TaskDrawer'
-import { AiLayer } from './views/ai/AiLayer'
+import { AiLayer } from './views/ai/parts'
 import { ViewFor } from './views/ViewFor'
 import { MeetingCountdown } from './views/meetings/Countdown'
 

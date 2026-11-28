@@ -18,7 +18,7 @@ import { openTask } from '../store/tasks'
 import { toast } from '../store/toasts'
 import { inboxItems, isPriority, snoozeUntil } from './inbox-model'
 import { Due, PageHead, Section } from './parts'
-import { TriageBar } from './ai/TriageBar'
+import { TriageBar } from './ai/parts'
 
 const KIND_WORD: Record<InboxKind, string> = { assignment: 'assigned', mention: 'mention', job: 'job', conflict: 'conflict' }
 

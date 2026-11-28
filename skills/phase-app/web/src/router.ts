@@ -6,6 +6,7 @@ import { signal } from '@preact/signals'
 import { AI } from './api/ai'
 import { api } from './store/data'
 import { prefetch } from './store/query'
+import { preloadRoute } from './views/lazy'
 import { kapi } from './views/knowledge/data'
 import { meetingsApi } from './views/meetings/data'
 import { teamRouteData } from './views/team/api'
@@ -112,6 +113,7 @@ export function prefetchRoute(to: string): void {
   const r = routeFor(url.pathname, url.search)
   const info = routeInfo(r.name)
   prefetch(info.data?.(r.query) ?? [])
+  preloadRoute(r.name) // the view's chunk, when it is an area's (views/lazy.tsx)
 }
 
 export function startRouter(): void {

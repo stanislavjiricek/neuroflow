@@ -6,7 +6,7 @@ import { expect, open, test } from './fixtures'
 
 const VIEWS: [string, string][] = [
   ['home', '/'], ['project', '/project'], ['board', '/board'], ['board-flowie', '/board?level=flowie'],
-  ['inbox', '/inbox'], ['news', '/news'], ['health', '/health'], ['settings', '/settings'], ['later', '/lab'],
+  ['inbox', '/inbox'], ['news', '/news'], ['health', '/health'], ['settings', '/settings'],
   ['meetings', '/meetings'], ['meetings-calendar', '/meetings?view=calendar'],
   ['meeting', '/meetings/view?level=hive:example-lab&file=2026-11-27-lab-meeting.md'],
   ['projector', '/meetings/projector?level=hive:example-lab&file=2026-11-27-lab-meeting.md'],

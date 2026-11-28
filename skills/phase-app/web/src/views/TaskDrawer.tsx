@@ -11,7 +11,7 @@ import { Kbd } from '../shell/Link'
 import { api } from '../store/data'
 import { editTask, moveCard, openTask, takeTask, type EditableField } from '../store/tasks'
 import { runLatestAction } from '../store/toasts'
-import { AgentPanel } from './ai/AgentPanel'
+import { AgentPanel } from './ai/parts'
 
 function TextField({ label, value, field, onSave, type = 'text', placeholder }: {
   label: string; value: string; field: EditableField; onSave: (field: EditableField, value: string) => void; type?: string; placeholder?: string

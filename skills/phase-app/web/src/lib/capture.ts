@@ -6,7 +6,7 @@
 // knows. Language-neutral forms always work: 2026-12-01, +3d, +2w, 14:00. `^flowie`, `^project` or
 // `^hive` (or `^hive:key`) picks the board; an alias at the start expands (Settings → Aliases).
 
-import { addDays, daysBetween } from './dates'
+import { addDays, daysBetween, relativeFormat } from './dates'
 
 export interface Captured {
   title: string
@@ -121,7 +121,7 @@ export function describeCapture(c: Captured, today: string, locale = 'en'): stri
   const parts: string[] = []
   if (c.due) {
     const days = daysBetween(today, c.due)
-    const day = Math.abs(days) <= 14 ? new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }).format(days, 'day') : c.due
+    const day = Math.abs(days) <= 14 ? relativeFormat(locale).format(days, 'day') : c.due
     parts.push(`due ${day}${c.time ? ` ${c.time}` : ''}`)
   } else if (c.time) {
     parts.push(`at ${c.time}`)

@@ -6,6 +6,7 @@
 import { useEffect, useState } from 'preact/hooks'
 import { postJson } from '../../api/client'
 import { Glyph } from '../../design/Glyph'
+import { dateFormat } from '../../lib/dates'
 import { AgendaRing, PeopleRing } from '../../design/rings'
 import { href, navigate, route } from '../../router'
 import { register } from '../../shell/keys'
@@ -81,7 +82,7 @@ function Calendar({ rows, month, onMonth }: { rows: MeetingRow[]; month: string;
   const firstNext = rows.find(r => r.state === 'next' || r.state === 'now')
   const [picked, setPicked] = useState<{ level: string; file: string } | null>(firstNext ? { level: firstNext.level, file: firstNext.file } : null)
   const chosen = rows.find(r => picked && r.level === picked.level && r.file === picked.file) ?? null
-  const label = new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric' }).format(new Date(y, m - 1, 1))
+  const label = dateFormat('en-GB', { month: 'long', year: 'numeric' }).format(new Date(y, m - 1, 1))
   return (
     <div class="ap-cal">
       <div class="ap-cal__month">

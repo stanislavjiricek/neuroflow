@@ -15,7 +15,7 @@ import { sendToClaude } from '../shell/bridge'
 import { api } from '../store/data'
 import { live } from '../store/events'
 import { Loading, PageHead, Section } from './parts'
-import { FixThis } from './ai/FixThis'
+import { FixThis } from './ai/parts'
 
 export function News(_: { peek?: boolean }) {
   const q = api.news()

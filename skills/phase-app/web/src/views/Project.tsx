@@ -12,7 +12,7 @@ import { sendToClaude } from '../shell/bridge'
 import { Kbd } from '../shell/Link'
 import { api } from '../store/data'
 import { Due, Loading, PageHead, Section } from './parts'
-import { FixThis } from './ai/FixThis'
+import { FixThis } from './ai/parts'
 
 const INTEGRITY_GLYPH = { ok: 'visited', warn: 'warn', fail: 'warn', info: 'none' } as const
 

@@ -20,6 +20,7 @@ import {
 import { when } from './time'
 import type { ChatEvent, ChatMessage, PostResult, Room } from './types'
 import './team.css'
+import { dateFormat } from '../../lib/dates'
 
 function MessageText({ text, handle }: { text: string; handle: string | null }) {
   return (
@@ -42,7 +43,7 @@ function Messages({ room, handle }: { room: Room; handle: string | null }) {
     return <p class="ap-empty">No messages in #{room.room} yet. Say hello: the first message starts the room.</p>
   }
   let lastDay = ''
-  const dayWord = new Intl.DateTimeFormat('en', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })
+  const dayWord = dateFormat('en', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' })
   return (
     <div class="ap-msgs" ref={list} role="log" aria-live="polite" aria-label={`Messages in #${room.room}`} tabIndex={0}>
       <ol class="ap-msgs__list">
