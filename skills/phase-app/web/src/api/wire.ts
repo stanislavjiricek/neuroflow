@@ -141,6 +141,9 @@ export interface WireSettings {
   user: Record<string, string | string[] | null>
   flowie: boolean
   user_keys: Record<string, string[] | 'list'>
+  machines?: { label: string; ssh: string }[]
+  machines_ignored?: { label: string; ssh: string; why: string }[]
+  agent_remote?: string | null
 }
 
 export interface WireNewsEntry {

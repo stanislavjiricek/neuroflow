@@ -130,7 +130,7 @@ export function describeContext(ctx: Record<string, string>): string {
 /** Where a given task went, as the panel and the toast say it. */
 export function giveWords(result: GiveResult, projectName: string): string {
   if (result.route === 'session') return `to your Claude Code session in ${projectName}`
-  if (result.route === 'machine') return `sent to ${result.item?.machine ?? 'another machine'}`
+  if (result.route === 'machine') return `sent to ${result.machine ?? result.item?.machine ?? 'another machine'}`
   return 'queued in the background'
 }
 

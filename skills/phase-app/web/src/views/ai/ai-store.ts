@@ -6,6 +6,7 @@
 import { signal } from '@preact/signals'
 import { apiUrl, describeError, postJson } from '../../api/client'
 import { aiApi, type AgentItem, type AssignResult, type GiveBody, type GiveResult, type JobStart, type SessionAsk } from '../../api/ai'
+import { MACHINES } from '../../api/machines'
 import { api, boardUrl } from '../../store/data'
 import { invalidate, query } from '../../store/query'
 import { toast } from '../../store/toasts'
@@ -144,6 +145,7 @@ function agentChanged(): void {
   aiApi.centre().invalidate()
   query<Board>(boardUrl('project')).invalidate()
   api.home().invalidate(false)
+  invalidate(MACHINES)
 }
 
 /** The card menu's give (right click, the context-menu key or Shift F10 on a project card). */
@@ -167,7 +169,7 @@ export async function give(
     const result = await postJson<GiveResult>('/api/ai/give', body)
     agentChanged()
     const name = result.item?.project_name ?? api.context().data.value?.project?.name ?? null
-    toast(`Given to Claude: ${routeText(result.route, name)}${result.route === 'session' ? ` — start /neuroflow:tasks --agent ${result.slug} there` : ''}`)
+    toast(`Given to Claude: ${routeText(result.route, name, result.machine ?? result.item?.machine)}${result.route === 'session' ? ` — start /neuroflow:tasks --agent ${result.slug} there` : ''}`)
     return result
   } catch (error) {
     toast(`Could not give it to Claude: ${describeError(error)}`, { kind: 'error' })
@@ -203,20 +205,24 @@ export async function assign(target: { slug?: string; title?: string; notes?: st
   }
 }
 
-async function agentAction(action: 'accept' | 'changes' | 'reject' | 'cancel' | 'retry', item: Pick<AgentItem, 'slug' | 'title' | 'project'>, extra: Record<string, unknown> = {}): Promise<boolean> {
+async function agentAction(action: 'accept' | 'changes' | 'reject' | 'cancel' | 'retry', item: Pick<AgentItem, 'slug' | 'title' | 'project' | 'machine'>, extra: Record<string, unknown> = {}): Promise<boolean> {
   try {
-    // an item of another project on this machine names its project (a card id); the window's own needs none
-    const result = await postJson<{ state: string; merged_into?: string }>(`/api/ai/agent/${action}`, { slug: item.slug, ...(item.project ? { project: item.project } : {}), ...extra })
+    // an item of another project on this machine names its project (a card id); the window's own needs none. An item
+    // of another machine goes there over ssh (app.py machine act), named by its project on that machine.
+    const result = item.machine
+      ? await postJson<{ state: string; merged_into?: string }>(`/api/machines/${encodeURIComponent(item.machine)}/act`, { project: item.project, slug: item.slug, action, ...extra })
+      : await postJson<{ state: string; merged_into?: string }>(`/api/ai/agent/${action}`, { slug: item.slug, ...(item.project ? { project: item.project } : {}), ...extra })
     agentChanged()
     invalidate('/api/ai/agent/')
+    const on = item.machine ? ` on ${item.machine}` : ''
     const said: Record<string, string> = {
-      accept: `Accepted “${item.title}”: merged into ${result.merged_into ?? 'your branch'}`,
+      accept: `Accepted “${item.title}”: merged into ${result.merged_into ?? 'your branch'}${on}`,
       changes: `Asked for changes to “${item.title}”: Claude runs again`,
       reject: `Rejected “${item.title}”: the branch is gone and the task is yours again`,
       cancel: `Took “${item.title}” back from Claude`,
       retry: `“${item.title}” waits for Claude again`,
     }
-    toast(said[action]!)
+    toast(said[action]! + (action === 'accept' ? '' : on))
     return true
   } catch (error) {
     toast(`Could not ${action === 'changes' ? 'ask for changes' : action}: ${describeError(error)}`, { kind: 'error' })
@@ -244,6 +250,32 @@ export async function giveObject(body: GiveBody): Promise<GiveResult | null> {
 export function projectName(card: string | null): string {
   if (!card) return api.context().data.value?.project?.name ?? 'this project'
   return api.home().data.value?.projects.find(p => p.card === card)?.name ?? card
+}
+
+/** "Give to Claude on {machine}": the task goes to the agent of that machine (POST /api/machines/{label}/give), which
+ *  runs it next to the data there, under that machine's own consent and limits. */
+export async function giveRemote(machine: string, target: { project: string; slug?: string; title?: string; notes?: string }): Promise<GiveResult | null> {
+  try {
+    const body: Record<string, unknown> = { ...target }
+    if (!body['notes']) delete body['notes']
+    const result = await postJson<GiveResult>(`/api/machines/${encodeURIComponent(machine)}/give`, body)
+    agentChanged()
+    toast(`Given to Claude: ${routeText('machine', null, machine)}`)
+    return result
+  } catch (error) {
+    toast(`Could not give it to Claude on ${machine}: ${describeError(error)}`, { kind: 'error' })
+    return null
+  }
+}
+
+/** Probe the other machines now (the answer comes as a `machines` event). */
+export async function checkMachines(label?: string): Promise<void> {
+  try {
+    await postJson('/api/machines/check', label ? { label } : {})
+    invalidate(MACHINES)
+  } catch (error) {
+    toast(`Could not check: ${describeError(error)}`, { kind: 'error' })
+  }
 }
 
 export const reject = (item: AgentItem) => agentAction('reject', item)

@@ -262,6 +262,9 @@ export function makeFixtures(today: string, commands: CommandInfo[] = SAMPLE_COM
       default_mode: ['teacher', 'executor', 'critic'], task_finish: ['learn', 'meeting', 'done', 'ask'],
       wiki_auto: ['ask', 'off'], app_presence: ['on', 'off'], app_live: 'list',
     },
+    machines: [{ label: 'lab-server', ssh: 'labsrv' }, { label: 'hpc', ssh: 'hpc1' }],
+    machines_ignored: [],
+    agent_remote: null,
   }
 
   const inbox: InboxItem[] = [

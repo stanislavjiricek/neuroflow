@@ -1,14 +1,20 @@
 // Home: the projects on this machine, each with its mini ring, phase, next deadline, open tasks and
-// glia state; then the flowie and the hives.
+// glia state; the person's other machines (machines: in user.yaml), each with whether it answers and, when not,
+// why (the VPN?), its projects with their git state and Claude's work there; then the flowie and the hives.
 
 import { useEffect } from 'preact/hooks'
+import { machinesApi, type Machine } from '../api/machines'
 import { CLOSED, columnsOf } from '../api/normalize'
 import type { Board, GliaState, HomeLevel, HomeProject } from '../api/types'
+import { Glyph } from '../design/Glyph'
 import { MiniRing } from '../design/rings'
 import { phaseIndex } from '../design/phases'
+import { when } from '../lib/dates'
 import { href } from '../router'
 import { Link } from '../shell/Link'
 import { api } from '../store/data'
+import { checkMachines } from './ai/ai-store'
+import { MACHINE_STATE, gitWords, machineWords, workWords } from './machines-model'
 import { Due, Loading, PageHead, Section } from './parts'
 
 const GLIA_WORD: Record<GliaState, string> = {
@@ -32,6 +38,61 @@ function ProjectCard({ p, peek }: { p: HomeProject; peek: boolean }) {
         <div><dt>glia</dt><dd class={`ap-glia is-${p.glia ?? 'none'}`}>{p.glia ? GLIA_WORD[p.glia] : <span class="ap-quiet">not set up</span>}</dd></div>
       </dl>
     </li>
+  )
+}
+
+function MachineCard({ m }: { m: Machine }) {
+  const s = MACHINE_STATE[m.state]
+  const stale = m.state !== 'ok' && m.projects.length > 0
+  const busy = m.running + m.needs > 0
+  return (
+    <li class={`ap-mcard is-${m.state}`} data-machine={m.label}>
+      <div class="ap-mcard__head">
+        <h3 class="ap-mcard__name">{m.label}</h3>
+        <span class={`ap-mcard__state is-${m.state}`}><Glyph name={s.glyph} /> {machineWords(m)}</span>
+      </div>
+      <p class="ap-mcard__meta">
+        <span class="ap-mono">ssh {m.ssh}</span>
+        <span>{m.last_seen ? `seen ${when(m.last_seen)}` : 'never reached'}</span>
+        {m.state === 'ok' && <span>{workWords(m)}</span>}
+        {m.state === 'ok' && busy && <Link to={href('/ai')} class="ap-mcard__link">In the command centre</Link>}
+      </p>
+      {m.state === 'ok' && !m.agent_remote && <p class="ap-mcard__note"><Glyph name="warn" /> agent_remote is off there: Claude takes no task from you on {m.label}.</p>}
+      {m.state === 'ok' && !m.claude && <p class="ap-mcard__note"><Glyph name="warn" /> Claude Code was not found there.</p>}
+      {m.projects.length > 0
+        ? (
+          <>
+            {stale && <p class="ap-mcard__stale">As last seen:</p>}
+            <ul class="ap-mcard__projects">
+              {m.projects.map(p => (
+                <li key={p.project} class="ap-mcard__project">
+                  <span class="ap-mcard__pname">{p.name}</span>
+                  <span class="ap-mcard__git ap-mono">{gitWords(p)}</span>
+                  <span class="ap-mcard__work"><span class="ap-num">{p.tasks_open}</span> open{p.running || p.needs || p.queued ? ` · ${workWords(p)}` : ''}</span>
+                </li>
+              ))}
+            </ul>
+          </>
+        )
+        : <p class="ap-mcard__stale">{m.state === 'ok' ? 'No project registered there (local-projects.json).' : m.state === 'unknown' ? 'It is checked while the app is open, every minute.' : 'No project seen there yet.'}</p>}
+      <div class="ap-mcard__acts">
+        <button type="button" class="ap-btn is-quiet is-small" disabled={m.probing} onClick={() => void checkMachines(m.label)}>{m.probing ? 'Checking…' : 'Check now'}</button>
+      </div>
+    </li>
+  )
+}
+
+/** The person's other machines: a card each, from the server's last probe (it never waits for ssh). */
+function Machines() {
+  const q = machinesApi.list()
+  useEffect(() => { void q.load() }, [])
+  const data = q.data.value
+  if (!data || (data.machines.length === 0 && data.ignored.length === 0)) return null
+  return (
+    <Section label="Machines" aside={<span class="ap-num">{data.machines.length}</span>}>
+      {data.machines.length > 0 && <ul class="ap-mcards">{data.machines.map(m => <MachineCard key={m.label} m={m} />)}</ul>}
+      {data.ignored.map(i => <p key={`${i.label}-${i.ssh}`} class="ap-mcard__note"><Glyph name="warn" /> machines: in user.yaml, “{i.label || i.ssh}” is ignored: {i.why}.</p>)}
+    </Section>
   )
 }
 
@@ -78,6 +139,7 @@ export function Home({ peek = false }: { peek?: boolean }) {
                 ? <p class="ap-empty">No project on this machine yet. Run /neuroflow:neuroflow in a project folder to start one.</p>
                 : <ul class="ap-pcards">{home.projects.map(p => <ProjectCard key={p.card} p={p} peek={peek} />)}</ul>}
             </Section>
+            {!ctx?.screen && <Machines />}
             <Section label="flowie and hives">
               <ul class="ap-lrows">
                 {(home.flowie ?? flowie) && !ctx?.screen && <LevelRow level={(home.flowie ?? flowie)!} levelKey="flowie" kind="flowie" />}

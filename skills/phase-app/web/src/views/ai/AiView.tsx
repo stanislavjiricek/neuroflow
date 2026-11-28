@@ -1,4 +1,5 @@
-// The Claude view is the command centre: every task Claude has on this machine, across its projects — what needs
+// The Claude view is the command centre: every task Claude has on this machine and on every reachable other machine
+// (from its last probe; an action on one goes there over ssh), across their projects — what needs
 // the person (a review, a question, a blocked run), what runs now (its last steps, turns and cost against its
 // limits), the queue and what was done today — with a badge for each project and machine, the day's spending
 // against the budget, and the live Claude Code sessions. Below it, every thread: questions answered in the
@@ -23,21 +24,20 @@ const KIND_WORD: Record<string, string> = { ask: 'question', fix: 'fix this', he
 const domId = (key: string) => `ap-cc-${key.replace(/[^A-Za-z0-9-]/g, '-')}`
 
 function CentreBody({ item, mine }: { item: CentreItem; mine: boolean }) {
-  const remote = !!item.machine
   const openIt = mine && (
     <button type="button" class="ap-btn is-quiet is-small" onClick={() => {
       navigate(href('/board', { level: 'project' }))
       openTask.value = { level: 'project', slug: item.slug }
     }}>Open the task</button>
   )
-  if ((item.state === 'review' || item.state === 'blocked') && !remote) return <>{<Review item={item} />}{openIt}</>
+  if (item.state === 'review' || item.state === 'blocked') return <>{<Review item={item} />}{openIt}</>
   if (item.state === 'running') {
     return (
       <div class="ap-agent__progress" aria-live="polite">
         {item.log_tail.length
           ? <ul class="ap-agent__steps">{item.log_tail.map((s, i) => <li key={i} class="ap-mono">{s}</li>)}</ul>
           : <p class="ap-quiet">Claude is starting on its branch.</p>}
-        {!remote && <div class="ap-agent__acts"><button type="button" class="ap-btn is-quiet is-small" onClick={() => void cancelAgent(item)}>Take it back</button>{openIt}</div>}
+        <div class="ap-agent__acts"><button type="button" class="ap-btn is-quiet is-small" onClick={() => void cancelAgent(item)}>Take it back</button>{openIt}</div>
       </div>
     )
   }
@@ -45,14 +45,12 @@ function CentreBody({ item, mine }: { item: CentreItem; mine: boolean }) {
     return (
       <div class="ap-agent__progress">
         {item.state === 'sent' && <p class="ap-quiet">Waiting in Claude Code: start /neuroflow:tasks --agent {item.slug} there.</p>}
-        {item.state === 'queued' && <p class="ap-quiet">Waiting for its turn in the background.</p>}
-        {!remote && (
-          <div class="ap-agent__acts">
-            {item.state === 'waiting' && <button type="button" class="ap-btn is-small" onClick={() => void retryAgent(item)}>Retry</button>}
-            <button type="button" class="ap-btn is-quiet is-small" onClick={() => void cancelAgent(item)}>Take it back</button>
-            {openIt}
-          </div>
-        )}
+        {item.state === 'queued' && <p class="ap-quiet">{item.machine ? `Waiting for its turn on ${item.machine}.` : 'Waiting for its turn in the background.'}</p>}
+        <div class="ap-agent__acts">
+          {item.state === 'waiting' && <button type="button" class="ap-btn is-small" onClick={() => void retryAgent(item)}>Retry</button>}
+          <button type="button" class="ap-btn is-quiet is-small" onClick={() => void cancelAgent(item)}>Take it back</button>
+          {openIt}
+        </div>
       </div>
     )
   }
@@ -75,8 +73,8 @@ function CentreRow({ item, mine }: { item: CentreItem; mine: boolean }) {
         <span class="ap-queue__meta">
           <span class={`ap-agent__state is-${item.state}`}><Glyph name={s.glyph} /> {stateWords(item)}</span>
           {item.project_name && <span class="ap-cc__badge" title="The project"><Glyph name="card" /> {item.project_name}</span>}
-          {item.machine && <span class="ap-cc__badge" title="The machine it runs on">on {item.machine}</span>}
-          <span class="ap-quiet">{item.mode === 'session' ? 'in Claude Code' : 'in the background'}</span>
+          {item.machine && <span class="ap-cc__badge is-machine" title="The machine it runs on">on {item.machine}</span>}
+          <span class="ap-quiet">{item.machine ? 'next to the data there' : item.mode === 'session' ? 'in Claude Code' : 'in the background'}</span>
           {item.run && item.run > 1 ? <span class="ap-quiet">run {item.run}</span> : null}
           {(item.state === 'running' || item.turns > 0 || item.usd > 0) && <span class="ap-quiet ap-mono">{usageText(item)}</span>}
           {(item.finished ?? item.updated) && <span class="ap-quiet">{when((item.finished ?? item.updated)!)}</span>}

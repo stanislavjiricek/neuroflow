@@ -1,22 +1,28 @@
 // The board card's menu (right click, the context-menu key or Shift F10 on a project card): give the task to
 // Claude where it fits now — the project's live Claude Code session when there is one, else the background — or
-// choose, or open the full dialog. Each choice says where the task goes before it is sent.
+// choose, or open the full dialog; or give it to Claude on another machine that holds this project and is reachable
+// now (app.py machine give there). Each choice says where the task goes before it is sent.
 
 import { useEffect } from 'preact/hooks'
 import { aiApi } from '../../api/ai'
+import { machinesApi } from '../../api/machines'
 import { Dialog } from '../../shell/Dialog'
 import { Kbd } from '../../shell/Link'
 import { api } from '../../store/data'
 import { openTask } from '../../store/tasks'
+import { machinesFor } from '../machines-model'
 import { AGENT, OPEN, autoRoute, routeText, stateWords } from './ai-model'
-import { assignOpen, give, giveMenuOpen } from './ai-store'
+import { assignOpen, give, giveMenuOpen, giveRemote } from './ai-store'
 
 function MenuBody({ slug, title }: { slug: string; title: string }) {
   const queue = aiApi.agent()
-  useEffect(() => { void queue.load() }, [])
+  const machines = machinesApi.list()
+  useEffect(() => { void queue.load(); void machines.load() }, [])
   const card = api.board('project').data.value?.cards.find(c => c.slug === slug)
   const item = queue.data.value?.items.find(i => i.slug === slug && OPEN.includes(i.state))
   const projectName = api.context().data.value?.project?.name ?? null
+  const projectCard = api.context().data.value?.project?.card ?? null
+  const elsewhere = machinesFor(projectCard, machines.data.value?.machines)
   const auto = autoRoute(queue.data.value?.live_session)
   const close = () => (giveMenuOpen.value = null)
   const send = async (to: 'auto' | 'session' | 'background') => {
@@ -33,6 +39,9 @@ function MenuBody({ slug, title }: { slug: string; title: string }) {
             <li><button type="button" class="ap-givemenu__item" onClick={() => void send('auto')}>Give to Claude <span class="ap-quiet">{routeText(auto, projectName)}</span></button></li>
             {auto !== 'background' && <li><button type="button" class="ap-givemenu__item" onClick={() => void send('background')}>Give to Claude <span class="ap-quiet">in the background</span></button></li>}
             {auto !== 'session' && <li><button type="button" class="ap-givemenu__item" onClick={() => void send('session')}>Give to Claude <span class="ap-quiet">in my Claude Code session</span></button></li>}
+            {projectCard && elsewhere.map(m => (
+              <li key={m.label}><button type="button" class="ap-givemenu__item" onClick={() => { close(); void giveRemote(m.label, { project: projectCard, slug }) }}>Give to Claude <span class="ap-quiet">{routeText('machine', null, m.label)}</span></button></li>
+            ))}
             <li><button type="button" class="ap-givemenu__item" onClick={() => { close(); assignOpen.value = { slug } }}>Choose how it runs… <Kbd keys="shift+a" /></button></li>
           </ul>
         )}

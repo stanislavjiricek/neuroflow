@@ -223,6 +223,9 @@ export function settingsOf(raw: unknown): Settings {
     app: (s.app ?? s.settings ?? {}) as Settings['app'],
     user: (s.user ?? {}) as Settings['user'],
     userKeys: s.userKeys ?? s.user_keys,
+    machines: s.machines ?? [],
+    machinesIgnored: s.machinesIgnored ?? s.machines_ignored ?? [],
+    agentRemote: s.agentRemote ?? s.agent_remote ?? null,
   }
 }
 
