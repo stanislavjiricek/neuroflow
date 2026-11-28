@@ -6,6 +6,7 @@
 // event, POST /__mock/sync changes a repository's sync state (and says so on the stream),
 // GET /__mock/clients counts the open event streams and reports their visibility and the last
 // X-NF-Context seen; POST /__mock/live appends a live-meeting event as another person ({as, level, file, kind, …}).
+// POST /__mock/session {project, live} says whether that project's Claude Code session is live (POST /api/ai/give).
 
 import { readFileSync, readdirSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -128,6 +129,14 @@ export function mockApiPlugin(options: { repo: string; today?: string; latency?:
           const event = JSON.parse(body || '{}') as Record<string, unknown>
           const answer = api.meetings.postLive(event, false, String(event['as'] ?? 'alex'))
           return send(res, answer.status, answer.json)
+        }
+        if (path === '/__mock/session') {
+          // a Claude Code session of a project opens or closes (the mod's heartbeat, in the real app)
+          const patch = JSON.parse(body || '{}') as { project?: string; live?: boolean }
+          if (!patch.project) return send(res, 400, { error: 'project is required' })
+          if (patch.live === false) api.ai.liveSessions.delete(patch.project)
+          else api.ai.liveSessions.add(patch.project)
+          return send(res, 200, { live: [...api.ai.liveSessions] })
         }
         if (path === '/__mock/sync') {
           // another machine's change: a repository's state as the sync engine would report it

@@ -5,6 +5,7 @@
 
 import type { AgentBlock, AgentItem, ThreadRow } from '../api/ai'
 import type { ApiError, Card } from '../api/types'
+import { askObjectProblem } from '../views/ai/ask-object'
 import type { Fixtures } from './fixtures'
 
 export interface MockAnswer {
@@ -34,6 +35,13 @@ function ok(json: unknown): MockAnswer {
   return { status: 200, json: JSON.parse(JSON.stringify(json)) as unknown }
 }
 
+/** A context whose `object` the server would refuse (app_area_ai.py → ask_object): its 400; null when it passes. */
+function objectRefused(context: unknown): MockAnswer | null {
+  if (!context || typeof context !== 'object' || !('object' in context)) return null
+  const problem = askObjectProblem((context as Record<string, unknown>)['object'])
+  return problem ? err(400, problem) : null
+}
+
 /** The lines `claude -p --output-format stream-json` prints for one answer. */
 export function streamLines(text: string, tool?: string): Record<string, unknown>[] {
   const content: Record<string, unknown>[] = [{ type: 'text', text: text.split('\n')[0] }]
@@ -53,6 +61,8 @@ export class AiMock {
   triage: { at: string | null; suggestions: { id: string; action: string; why: string }[]; running: string | null } = { at: null, suggestions: [], running: null }
   /** the bridge requests this mock queued, for the tests */
   requests: { id: string; command: string }[] = []
+  /** the projects (card ids) whose Claude Code session is live now: POST /__mock/session sets them */
+  liveSessions = new Set<string>()
   private n = 0
 
   constructor(private readonly fx: () => Fixtures, private readonly emit: (event: Record<string, unknown>) => void,
@@ -107,6 +117,8 @@ export class AiMock {
     if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 20000) return err(400, 'prompt must be 1-20000 characters')
     const given = data['thread']
     if (given !== undefined && (typeof given !== 'string' || !THREAD_RE.test(given))) return err(400, 'thread must be a thread id (a-z, 0-9, -)')
+    const bad = objectRefused(data['context'])
+    if (bad) return bad
     const thread = (given as string | undefined) ?? this.threadId()
     const answer = `From the project memory: ${prompt.trim().slice(0, 60)} — the board and the sessions say the ICA run comes first.`
     const job = this.job(streamLines(answer, '.neuroflow/tasks/active/ica-remaining.md'), thread)
@@ -142,6 +154,8 @@ export class AiMock {
         if (typeof text !== 'string' || !text.trim()) return err(400, `${fix ? 'text' : 'prompt'} must be 1-${fix ? 2000 : 20000} characters`)
         const given = data['thread']
         if (!fix && given !== undefined && (typeof given !== 'string' || !THREAD_RE.test(given))) return err(400, 'thread must be a thread id (a-z, 0-9, -)')
+        const bad = fix ? null : objectRefused(data['context'])
+        if (bad) return bad
         const thread = (!fix && typeof given === 'string' ? given : null) ?? this.threadId()
         const request = this.bridge(`/neuroflow:app --ask ${thread}`)
         const prompt = fix ? `Fix this (${String(data['kind'])}${data['level'] ? `, ${String(data['level'])}` : ''}): ${text}` : text
@@ -179,6 +193,8 @@ export class AiMock {
         return ok({ project: true, parallel: this.parallel, items: this.items.map(({ key: _key, ...item }) => item) })
       case 'POST /api/ai/agent/assign':
         return this.assign(data)
+      case 'POST /api/ai/give':
+        return this.give(data)
       case 'POST /api/ai/agent/settings': {
         const parallel = data['parallel']
         if (typeof parallel !== 'number' || !Number.isInteger(parallel) || parallel < 1 || parallel > 3) return err(400, 'parallel is 1-3')
@@ -264,6 +280,45 @@ export class AiMock {
     this.emit({ type: 'board', level: 'project', changed: [card.slug], removed: [] })
     this.pump()
     return ok({ slug: card.slug, state: item.state, mode, request: item.request ?? null, sync: 'local', needs_push: false })
+  }
+
+  /** POST /api/ai/give {project?, slug | title+notes, object?, to?}: the contract's routing. `auto` goes to the live
+   *  session of the project when the mock says one is live (POST /__mock/session), else to the background queue; a
+   *  title makes a new project task first. The mock keeps one project board: every registered project's tasks land
+   *  there. Answers {route, slug, project, item}. */
+  give(data: Record<string, unknown>): MockAnswer {
+    const fx = this.fx()
+    const here = fx.context.project?.card ?? null
+    const known = new Set(fx.home.projects.map(p => p.card).filter((c): c is string => !!c))
+    const given = data['project']
+    if (given !== undefined && (typeof given !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(given))) return err(400, "project must be a project's card id")
+    const project = (given as string | undefined) ?? here
+    if (!project) return err(404, 'no project here: name one (project) or open the app in a project')
+    if (!known.has(project)) return err(404, `no project ${project} registered on this machine`)
+    const to = data['to'] ?? 'auto'
+    if (!['auto', 'session', 'background'].includes(String(to))) return err(400, 'to is auto, session or background')
+    if (data['object'] !== undefined) {
+      const problem = askObjectProblem(data['object'])
+      if (problem) return err(400, problem)
+    }
+    const live = this.liveSessions.has(project)
+    if (to === 'session' && !live) return err(409, `no live Claude Code session in ${project} now`, 'no-session')
+    const route = to === 'session' || (to === 'auto' && live) ? 'session' : 'background'
+    let target: Record<string, unknown>
+    if (data['slug'] !== undefined) {
+      target = { slug: data['slug'] }
+    } else {
+      const title = data['title']
+      if (typeof title !== 'string' || !title.trim() || title.length > 200) return err(400, 'title must be 1-200 characters')
+      const notes = data['notes']
+      if (notes !== undefined && (typeof notes !== 'string' || notes.length > 4000)) return err(400, 'notes must be at most 4000 characters')
+      target = { title, ...(typeof notes === 'string' ? { notes } : {}) }
+    }
+    const answer = this.assign({ ...target, mode: route })
+    if (answer.status !== 200) return answer
+    const slug = (answer.json as { slug: string }).slug
+    const { key: _key, ...item } = this.items.find(i => i.slug === slug)!
+    return ok({ route, slug, project, item })
   }
 
   /** Starts queued background runs, up to `parallel` at a time. */

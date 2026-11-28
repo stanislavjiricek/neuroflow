@@ -112,6 +112,25 @@ export interface AssignResult {
   request?: string | null
 }
 
+/** POST /api/ai/give: a project task (its slug), or a new one (title and notes), to Claude, wherever Claude can take
+ *  it now: `auto` is the live Claude Code session of that project when one is fresh, else the background queue. */
+export interface GiveBody {
+  project?: string
+  slug?: string
+  title?: string
+  notes?: string
+  object?: { kind: string; id: string; title: string; level?: string; project?: string }
+  to?: 'auto' | 'session' | 'background'
+}
+
+export interface GiveResult {
+  route: 'session' | 'background' | 'machine'
+  slug: string
+  /** the project's card id, never a path */
+  project: string
+  item?: Partial<AgentItem> & { machine?: string }
+}
+
 const enc = encodeURIComponent
 
 export const AI = {
