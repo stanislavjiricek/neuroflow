@@ -148,7 +148,7 @@
 
 .ap-lanes { display: flex; flex-direction: column; gap: var(--ap-6); }
 .ap-lane__head { font: 400 var(--ap-t-data) / 1 var(--ap-mono); color: var(--ap-quiet); margin-bottom: var(--ap-2); }
-.ap-cols { display: grid; grid-template-columns: repeat(var(--ap-cols), minmax(176px, 1fr)); gap: var(--ap-3); overflow-x: auto; padding-bottom: var(--ap-2); }
+.ap-cols { position: relative; display: grid; grid-template-columns: repeat(var(--ap-cols), minmax(176px, 1fr)); gap: var(--ap-3); overflow-x: auto; padding-bottom: var(--ap-2); }
 .ap-col { display: flex; flex-direction: column; gap: var(--ap-2); min-height: 160px; padding: var(--ap-2); border-radius: var(--ap-r-panel); background: var(--ap-panel); border: 1px solid transparent; transition: border-color var(--ap-fast) var(--ap-ease); }
 .ap-col.is-over { border-color: var(--ap-ink); }
 .ap-col__head { display: flex; justify-content: space-between; align-items: center; padding: var(--ap-1) var(--ap-2); }

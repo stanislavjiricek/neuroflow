@@ -21,7 +21,7 @@
 .ap-where__phase { font: 400 var(--ap-t-small) / 1 var(--ap-mono); color: var(--ap-quieter); }
 .ap-header__tools { display: flex; align-items: center; gap: var(--ap-3); }
 .ap-search {
-  display: flex; align-items: center; gap: var(--ap-6); height: 34px; padding: 0 var(--ap-2) 0 var(--ap-3);
+  position: relative; display: flex; align-items: center; gap: var(--ap-6); height: 34px; padding: 0 var(--ap-2) 0 var(--ap-3);
   border: 1px solid var(--ap-rule); border-radius: var(--ap-r-field); background: var(--ap-field); color: var(--ap-quieter);
   font-size: var(--ap-t-data); cursor: pointer;
 }
@@ -54,7 +54,7 @@
 .ap-view { max-width: 1320px; display: flex; flex-direction: column; gap: var(--ap-8); }
 .ap-pagehead { display: flex; justify-content: space-between; align-items: flex-end; gap: var(--ap-4); flex-wrap: wrap; }
 .ap-pagehead__sub { margin-top: var(--ap-1); color: var(--ap-quiet); font-size: var(--ap-t-data); }
-.ap-pagehead__tools { display: flex; gap: var(--ap-2); }
+.ap-pagehead__tools { display: flex; flex-wrap: wrap; gap: var(--ap-2); min-width: 0; max-width: 100%; }
 .ap-section { display: flex; flex-direction: column; gap: var(--ap-3); }
 .ap-section__head { display: flex; align-items: center; justify-content: space-between; gap: var(--ap-3); padding-bottom: var(--ap-2); border-bottom: 1px solid var(--ap-rule); }
 .ap-legend { font-size: var(--ap-t-small); color: var(--ap-quieter); display: flex; flex-wrap: wrap; align-items: center; gap: var(--ap-1) var(--ap-2); }
@@ -196,8 +196,9 @@
   .ap-header__tools { gap: var(--ap-2); }
   .ap-syncnow { padding: 0 var(--ap-2); }
   .ap-search .ap-kbd { display: none; }
+  .ap-btn { white-space: normal; max-width: 100%; flex-shrink: 0; text-align: left; overflow-wrap: anywhere; }
   .ap-search { gap: var(--ap-2); }
-  .ap-search span { display: none; }
+  .ap-search span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .ap-body { grid-template-columns: minmax(0, 1fr); }
   .ap-nav { position: sticky; top: 56px; z-index: 9; height: auto; padding: 0 var(--ap-4); border-right: 0; border-bottom: 1px solid var(--ap-rule); background: var(--ap-stage); overflow-x: auto; overflow-y: hidden; display: flex; scrollbar-width: none; }
   .ap-nav__list { flex-direction: row; }
