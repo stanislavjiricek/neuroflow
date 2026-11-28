@@ -118,7 +118,8 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(ctx["project"]["name"], "Oddball EEG")
         self.assertEqual(ctx["project"]["card"], "oddball-eeg")
         self.assertTrue(ctx["flowie"])
-        self.assertEqual(ctx["hives"], [{"key": "hive:example-lab-hive", "name": "Example Lab", "repo": "example-lab/hive"}])
+        self.assertEqual(ctx["hives"], [{"key": "hive:example-lab-hive", "name": "Example Lab", "repo": "example-lab/hive",
+                                         "linked": True}])
         self.assertEqual((ctx["handle"], ctx["screen"]), ("ana", False))
 
     def test_home_lists_the_machines_projects(self) -> None:
