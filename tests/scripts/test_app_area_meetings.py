@@ -308,9 +308,9 @@ class MeetingsAreaTest(unittest.TestCase):
         self.assertFalse(self.get("/api/presence")[1]["opt_in"], "opt-in: off until the person says so")
         user = self.home / ".neuroflow" / "user.yaml"
         user.write_text(user.read_text(encoding="utf-8") + "app_presence: on\n", encoding="utf-8")
+        self.clock[0] = time.time()  # before publishing: a presence is fresh against the same clock it was stamped with
         self.assertTrue(self.app.engine.publish_presence(HIVE, "online"))
         self.app.engine.read_presence(HIVE)
-        self.clock[0] = time.time()
         self.app.hub.publish({"type": "presence", "level": HIVE, "handle": "ben", "status": "away",
                               "at": datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")})
         self.app.hub.publish({"type": "presence", "level": HIVE, "handle": "ben", "status": "online",
