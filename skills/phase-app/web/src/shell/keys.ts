@@ -72,9 +72,20 @@ export function isTyping(target: EventTarget | null): boolean {
 
 let pending: { key: string; at: number } | null = null
 const SEQUENCE_MS = 1000
+/** A key that matched nothing waits this long for a view that is still mounting (g b, then 3 at once). */
+const HOLD_MS = 500
+let held: { init: KeyboardEventInit; at: number }[] = []
+
+/** Called when the bindings change: a key typed a moment ago, before the view that answers it had registered, runs
+ *  now. Held keys never had a default prevented and never ran anything, so running them late changes nothing else. */
+export function replayHeld(now = Date.now()): void {
+  const keys = held.filter(h => now - h.at < HOLD_MS)
+  held = []
+  for (const h of keys) dispatch(new KeyboardEvent('keydown', h.init), bindings.value, now, false)
+}
 
 /** Finds and runs the binding for a key event; true when one ran. */
-export function dispatch(event: KeyboardEvent, list: Binding[] = bindings.value, now = Date.now()): boolean {
+export function dispatch(event: KeyboardEvent, list: Binding[] = bindings.value, now = Date.now(), hold = true): boolean {
   const key = eventKey(event)
   const typing = isTyping(event.target)
   const chord = key.startsWith('ctrl+') || key.startsWith('alt+')
@@ -102,6 +113,9 @@ export function dispatch(event: KeyboardEvent, list: Binding[] = bindings.value,
     event.preventDefault()
     return true
   }
+  if (hold && !typing && !chord && pending === null) {
+    held.push({ init: { key: event.key, shiftKey: event.shiftKey, ctrlKey: event.ctrlKey, metaKey: event.metaKey, altKey: event.altKey }, at: now })
+  }
   pending = null
   return false
 }
@@ -110,5 +124,10 @@ export function startKeys(): void {
   window.addEventListener('keydown', event => {
     if (event.defaultPrevented || event.isComposing) return
     dispatch(event)
+  })
+  let seen = bindings.value
+  bindings.subscribe(list => {
+    if (list !== seen && held.length) queueMicrotask(() => replayHeld())
+    seen = list
   })
 }

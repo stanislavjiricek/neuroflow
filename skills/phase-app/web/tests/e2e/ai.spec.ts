@@ -4,7 +4,7 @@
 
 import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
-import { expect, keys, open, settled, test } from './fixtures'
+import { expect, keys, open, settled, test, SLOW_REASON, SLOW_RUNNER } from './fixtures'
 
 async function axe(page: Page, label: string) {
   await settled(page)
@@ -155,6 +155,7 @@ for (const scheme of ['dark', 'light'] as const) {
 }
 
 test('the view change to Claude takes under 100 ms', async ({ page, request }) => {
+  test.skip(SLOW_RUNNER, SLOW_REASON)
   await request.post('/__mock/reset')
   await page.route(/fonts\.(googleapis|gstatic)\.com/, route => route.abort())
   await page.goto('/?nosw')

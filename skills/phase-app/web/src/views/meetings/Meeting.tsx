@@ -420,13 +420,15 @@ export function useStops(detail: MeetingDetail | undefined, live: LiveState | un
     if (!detail) return
     const next = step(stops, current, by)
     setOwnStop(detail.level, detail.file, next)
-    if (following.value && live?.presenter && live.presenter !== live.me) following.value = false
+    // moving on your own stops following, unless you present: also before the live state has arrived, so a
+    // presenter who shows up a moment later does not pull you back
+    if (following.value && !(live?.me && live.presenter === live.me)) following.value = false
     if (next && live?.me && live.presenter === live.me) shareStop(detail.level, detail.file, next)
   }
   const pick = (id: string) => {
     if (!detail) return
     setOwnStop(detail.level, detail.file, id)
-    if (following.value && live?.presenter !== live?.me) following.value = false
+    if (following.value && !(live?.me && live.presenter === live.me)) following.value = false
     if (live?.me && live.presenter === live.me) shareStop(detail.level, detail.file, id)
   }
   return { stops, current, following: followed.following, move, pick }

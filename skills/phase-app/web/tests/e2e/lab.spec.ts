@@ -4,7 +4,7 @@
 
 import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
-import { expect, keys, open, settled, test } from './fixtures'
+import { expect, keys, open, settled, test, SLOW_REASON, SLOW_RUNNER } from './fixtures'
 
 const RUN = '/lab?tab=run&run=20261126-sub-13-eeg-session'
 const VIEWS: [string, string][] = [
@@ -106,6 +106,7 @@ test('identities never show on a shared screen', async ({ app }) => {
 })
 
 test('the lab opens under 100 ms and a checked step paints within a frame', async ({ page, request }) => {
+  test.skip(SLOW_RUNNER, SLOW_REASON)
   await request.post('/__mock/reset')
   await page.route(/fonts\.(googleapis|gstatic)\.com/, route => route.abort())
   await page.goto('/?nosw')

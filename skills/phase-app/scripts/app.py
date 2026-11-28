@@ -67,6 +67,14 @@ def pid_alive(pid: int) -> bool:
             return bool(kernel.GetExitCodeProcess(handle, ctypes.byref(code))) and code.value == 259  # STILL_ACTIVE
         finally:
             kernel.CloseHandle(handle)
+    try:  # a child of this process that has exited is a zombie until it is reaped: kill(pid, 0) still finds it
+        done, _ = os.waitpid(pid, os.WNOHANG)
+        if done == pid:
+            return False
+    except ChildProcessError:
+        pass  # not this process's child (the usual case: the server outlives the open that started it)
+    except OSError:
+        pass
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -74,6 +82,15 @@ def pid_alive(pid: int) -> bool:
     except PermissionError:
         return True
     return True
+
+
+def log_tail(home: Path, lines: int = 20) -> str:
+    """The last lines of the server's log, for the message when it did not start."""
+    try:
+        text = (app_server.app_dir(home) / "server.log").read_bytes().decode("utf-8", "replace")
+    except OSError:
+        return ""
+    return "\n".join(text.strip().splitlines()[-lines:])
 
 
 def request(port: int, method: str, path: str, token: str | None = None, timeout: float = 1.0,
@@ -206,6 +223,8 @@ def cmd_open(args, home: Path) -> int:
         state = wait_for(home)
         fresh = True
         if state is None:
+            if args.json:
+                print(json.dumps({"started": False, "error": "the server did not start", "log": log_tail(home)}, indent=2))
             print(f"app: the server did not start — see {app_server.app_dir(home) / 'server.log'}", file=sys.stderr)
             return 2
     elif args.offline:  # a server that runs already goes offline too: nothing is pulled or sent from now on

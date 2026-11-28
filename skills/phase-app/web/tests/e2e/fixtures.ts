@@ -37,3 +37,8 @@ export async function settled(page: Page): Promise<void> {
     return a.playState !== 'running' || timing?.iterations === Infinity
   }), undefined, { timeout: 3000 }).catch(() => undefined)
 }
+
+/** The speed budgets hold on the Linux and Windows runners and on a person's computer; GitHub's macOS runners are shared
+ *  virtual machines whose timing swings by twice and more from run to run, so the budgets are not measured there. */
+export const SLOW_RUNNER = !!process.env['CI'] && process.platform === 'darwin'
+export const SLOW_REASON = 'speed budgets are not measured on the shared macOS runners'

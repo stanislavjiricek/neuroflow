@@ -4,7 +4,7 @@
 
 import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
-import { expect, keys, open, settled, test } from './fixtures'
+import { expect, keys, open, settled, test, SLOW_REASON, SLOW_RUNNER } from './fixtures'
 
 const LAB = '/meetings/view?level=hive:example-lab&file=2026-11-27-lab-meeting.md'
 const PROJECTOR = '/meetings/projector?level=hive:example-lab&file=2026-11-27-lab-meeting.md'
@@ -199,6 +199,7 @@ test('at phone width no meetings view scrolls sideways', async ({ app }) => {
 })
 
 test('the meetings view opens in under 100 ms, and a live line shows within one frame', async ({ page, request }) => {
+  test.skip(SLOW_RUNNER, SLOW_REASON)
   await request.post('/__mock/reset')
   await page.route(/fonts\.(googleapis|gstatic)\.com/, route => route.abort())
   await page.goto('/?nosw')

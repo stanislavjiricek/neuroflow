@@ -71,12 +71,13 @@
 .ap-stops { display: flex; flex-direction: column; }
 .ap-stop { display: flex; flex-direction: column; gap: 2px; padding: var(--ap-2) 0 var(--ap-2) var(--ap-3); border-left: 2px solid transparent; border-bottom: 1px solid var(--ap-rule); }
 .ap-stop.is-now { border-left-color: var(--ap-ink); background: var(--ap-panel); }
-.ap-stop__pick { display: flex; align-items: baseline; gap: var(--ap-2); background: none; border: 0; padding: 0; text-align: left; font: inherit; color: var(--ap-body); cursor: pointer; border-radius: var(--ap-r-field); }
+.ap-stop__pick { display: flex; align-items: baseline; gap: var(--ap-2); min-height: 24px; background: none; border: 0; padding: 0; text-align: left; font: inherit; color: var(--ap-body); cursor: pointer; border-radius: var(--ap-r-field); }
 .ap-stop__pick .ap-glyph { align-self: center; color: var(--ap-quieter); }
 .ap-stop.is-now .ap-stop__pick { color: var(--ap-ink); }
 .ap-stop.is-now .ap-stop__pick .ap-glyph { color: var(--ap-ink); }
 .ap-stop__kind { font: 400 var(--ap-t-micro) / 1 var(--ap-mono); letter-spacing: var(--ap-track-label); text-transform: uppercase; color: var(--ap-quieter); min-width: 72px; }
 .ap-stop.is-tension .ap-stop__kind { color: var(--ap-warn); }
+.ap-stop__meta .ap-btn { position: relative; z-index: 1; }
 .ap-stop__meta { display: flex; flex-wrap: wrap; gap: var(--ap-1) var(--ap-3); align-items: center; padding-left: calc(1em + 72px + var(--ap-4)); font-size: var(--ap-t-small); color: var(--ap-quiet); }
 .ap-stop__ref { font-size: var(--ap-t-small); }
 .ap-chip.is-private { color: var(--ap-team); border-color: currentColor; }

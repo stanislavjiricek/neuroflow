@@ -4,6 +4,7 @@
 // Performance API's timers), with the fonts blocked as everywhere else.
 
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
+import { SLOW_REASON, SLOW_RUNNER } from './fixtures'
 
 async function plain(page: Page, request: APIRequestContext): Promise<void> {
   await request.post('/__mock/reset')
@@ -11,6 +12,7 @@ async function plain(page: Page, request: APIRequestContext): Promise<void> {
 }
 
 test('first paint under 300 ms, and the first data under 300 ms too', async ({ page, request }) => {
+  test.skip(SLOW_RUNNER, SLOW_REASON)
   await plain(page, request)
   await page.addInitScript(() => {
     const w = window as unknown as { __nfData?: number }
@@ -38,6 +40,7 @@ test('first paint under 300 ms, and the first data under 300 ms too', async ({ p
 })
 
 test('a view change takes under 100 ms', async ({ page, request }) => {
+  test.skip(SLOW_RUNNER, SLOW_REASON)
   await plain(page, request)
   await page.goto('/?nosw')
   await expect(page.locator('.ap-pcard').first()).toBeVisible()
@@ -63,6 +66,7 @@ test('a view change takes under 100 ms', async ({ page, request }) => {
 })
 
 test('a key press becomes the updated screen within one frame', async ({ page, request }) => {
+  test.skip(SLOW_RUNNER, SLOW_REASON)
   await plain(page, request)
   await page.goto('/?nosw')
   await expect(page.locator('.ap-pcard').first()).toBeVisible()

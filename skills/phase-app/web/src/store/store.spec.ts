@@ -11,7 +11,7 @@ import { optimistic } from './optimistic'
 import { Query } from './query'
 import { moveLocal } from './tasks'
 import { toasts } from './toasts'
-import { dispatch, eventKey, keyLabel, type Binding } from '../shell/keys'
+import { bindings, dispatch, eventKey, keyLabel, register, replayHeld, type Binding } from '../shell/keys'
 import { rank, score } from '../shell/palette-items'
 import { parseTokens, themeRules } from '../design/theme'
 
@@ -177,6 +177,29 @@ describe('keys', () => {
     dispatch(ev('g'), list, 50)
     dispatch(ev('h'), list, 5000)
     expect(ran).toEqual(['c', 'gh', 'ctrl+k'])
+  })
+
+  it('holds a key typed before its view registered, and runs it once the view does, never later', () => {
+    const ran: string[] = []
+    const now = Date.now()
+    bindings.value = []
+    dispatch(ev('3'), bindings.value, now)
+    const unregister = register([{ id: 'tab3', keys: '3', label: 'level 3', group: 'Board', run: () => { ran.push('3') } }])
+    replayHeld(now + 100)
+    expect(ran).toEqual(['3'])
+    replayHeld(now + 200)
+    expect(ran).toEqual(['3'])
+    unregister()
+    dispatch(ev('4'), bindings.value, now)
+    register([{ id: 'tab4', keys: '4', label: 'level 4', group: 'Board', run: () => { ran.push('4') } }])
+    replayHeld(now + 900)
+    expect(ran).toEqual(['3'])
+    const input = document.createElement('input')
+    dispatch(ev('5', {}, input), bindings.value, now)
+    register([{ id: 'tab5', keys: '5', label: 'level 5', group: 'Board', run: () => { ran.push('5') } }])
+    replayHeld(now + 10)
+    expect(ran).toEqual(['3'])
+    bindings.value = []
   })
 })
 

@@ -4,7 +4,7 @@
 
 import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
-import { expect, keys, open, settled as animationsDone, test } from './fixtures'
+import { expect, keys, open, settled as animationsDone, test, SLOW_REASON, SLOW_RUNNER } from './fixtures'
 
 const VIEWS: [string, string, string][] = [
   ['wiki', '/wiki', 'Wiki'], ['search', '/search?q=ica', 'Search'], ['glia', '/glia', 'glia'], ['decisions', '/decisions', 'Decisions'],
@@ -78,6 +78,7 @@ test('search paints every key at once and opens a wiki hit', async ({ app }) => 
 })
 
 test('a key press in search reaches the screen within one frame', async ({ app }) => {
+  test.skip(SLOW_RUNNER, SLOW_REASON)
   await open(app, '/search')
   const field = app.getByRole('searchbox', { name: 'Search for' })
   await field.evaluate(el => {
@@ -170,6 +171,7 @@ for (const scheme of ['dark', 'light'] as const) {
 }
 
 test('a knowledge view change takes under 100 ms', async ({ page, request }) => {
+  test.skip(SLOW_RUNNER, SLOW_REASON)
   await request.post('/__mock/reset')
   await page.route(/fonts\.(googleapis|gstatic)\.com/, route => route.abort())
   await page.goto('/?nosw')

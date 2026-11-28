@@ -5,7 +5,7 @@
 
 import AxeBuilder from '@axe-core/playwright'
 import type { BrowserContext, Page } from '@playwright/test'
-import { TODAY, expect, keys, open, settled, test } from './fixtures'
+import { SLOW_REASON, SLOW_RUNNER, TODAY, expect, keys, open, settled, test } from './fixtures'
 
 const HIVE = 'hive:example-lab'
 
@@ -250,6 +250,7 @@ test('the keyboard alone: G L to the lounge, a message sent, G T to Team, G ! to
 })
 
 test('a change to a Team view takes under 100 ms', async ({ page, request }) => {
+  test.skip(SLOW_RUNNER, SLOW_REASON)
   await request.post('/__mock/reset')
   await page.route(/fonts\.(googleapis|gstatic)\.com/, route => route.abort())
   await page.goto('/?nosw')
