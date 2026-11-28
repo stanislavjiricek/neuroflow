@@ -18,6 +18,9 @@ import { Health, News } from './NewsHealth'
 import { PageHead } from './parts'
 import { Project } from './Project'
 import { Settings } from './Settings'
+import { Meeting } from './meetings/Meeting'
+import { Meetings } from './meetings/Meetings'
+import { Projector } from './meetings/Projector'
 
 const TODAY: Record<string, string> = {
   meetings: '/neuroflow:meeting',
@@ -64,6 +67,10 @@ export function ViewFor({ route, peek = false }: { route: Route; peek?: boolean 
     case 'integrity': return <Integrity peek={peek} />
     case 'finance': return <Finance peek={peek} />
     case 'release': return <Release peek={peek} />
+
+    case 'meetings': return <Meetings peek={peek} />
+    case 'meeting': return <Meeting peek={peek} />
+    case 'projector': return <Projector peek={peek} />
     default: return <Later name={route.name} />
   }
 }

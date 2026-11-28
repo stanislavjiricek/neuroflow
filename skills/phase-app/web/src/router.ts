@@ -6,11 +6,13 @@ import { signal } from '@preact/signals'
 import { api } from './store/data'
 import { prefetch } from './store/query'
 import { kapi } from './views/knowledge/data'
+import { meetingsApi } from './views/meetings/data'
 
 export type RouteName =
   | 'home' | 'project' | 'board' | 'inbox' | 'news' | 'health' | 'settings'
   | 'meetings' | 'wiki' | 'search' | 'glia' | 'lounge' | 'lab'
   | 'decisions' | 'paper' | 'figures' | 'integrity' | 'finance' | 'release'
+  | 'meeting' | 'projector'
 
 export interface RouteInfo {
   name: RouteName
@@ -22,7 +24,15 @@ export interface RouteInfo {
   later?: string
   /** hidden on a shared screen */
   private?: boolean
+  /** a page under another view (one meeting): not in the index or the palette */
+  hidden?: boolean
   data?: (query: URLSearchParams) => string[]
+}
+
+function meetingData(q: URLSearchParams): string[] {
+  const level = q.get('level')
+  const file = q.get('file')
+  return level && file ? [meetingsApi.detail(level, file).url, meetingsApi.live(level, file).url] : []
 }
 
 export const ROUTES: RouteInfo[] = [
@@ -30,7 +40,9 @@ export const ROUTES: RouteInfo[] = [
   { name: 'project', path: '/project', label: 'Project', keys: 'g p', data: q => [api.project().url, ...(q.get('phase') ? [api.reasoning(q.get('phase')!).url] : [])] },
   { name: 'board', path: '/board', label: 'Board', keys: 'g b', data: q => [api.board(q.get('level') ?? 'project').url] },
   { name: 'inbox', path: '/inbox', label: 'Inbox', keys: 'g i', private: true, data: () => [api.inbox().url, api.settings().url] },
-  { name: 'meetings', path: '/meetings', label: 'Meetings', keys: 'g m', later: 'Meetings, live mode and presence' },
+  { name: 'meetings', path: '/meetings', label: 'Meetings', keys: 'g m', data: () => [meetingsApi.all().url, meetingsApi.presence().url] },
+  { name: 'meeting', path: '/meetings/view', label: 'Meeting', keys: '', hidden: true, data: q => meetingData(q) },
+  { name: 'projector', path: '/meetings/projector', label: 'Projector', keys: '', hidden: true, data: q => meetingData(q) },
   { name: 'wiki', path: '/wiki', label: 'Wiki', keys: 'g w', data: q => [kapi.wiki(q.get('level') ?? (api.context().data.value?.project ? 'project' : 'flowie')).url] },
   { name: 'search', path: '/search', label: 'Search', keys: 'g /' },
   { name: 'glia', path: '/glia', label: 'glia', keys: 'g a', data: () => [kapi.glia().url, kapi.gliaDay().url] },

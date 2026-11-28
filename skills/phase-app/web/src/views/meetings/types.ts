@@ -1,0 +1,242 @@
+// What the meetings area of the server sends (skills/phase-app/scripts/app_area_meetings.py), key for
+// key. The mock (src/mock/meetings.ts) sends exactly these shapes.
+
+export type MeetingState = 'now' | 'next' | 'upcoming' | 'not-closed' | 'closed' | 'undated'
+export type LevelKind = 'project' | 'flowie' | 'hive'
+
+// ── GET /api/meetings/all ─────────────────────────────────────────────────────────────────────
+export interface MeetingRow {
+  file: string
+  title: string
+  date: string | null
+  duration?: number | string | null
+  location: string | null
+  tags: string[]
+  closed: string | null
+  template?: string | null
+  /** names only, never an email address */
+  attendees: string[]
+  /** a live folder exists (hive meetings) */
+  live: boolean
+  level: string
+  level_kind: LevelKind
+  level_name: string
+  /** a flowie meeting: the person's own */
+  private: boolean
+  /** local wall time, YYYY-MM-DDTHH:MM, no zone (meeting dates have none) */
+  start: string | null
+  minutes: number
+  starts_in: number | null
+  state: MeetingState
+}
+
+export interface MeetingsAll {
+  now: string
+  levels: { key: string; kind: LevelKind; name: string }[]
+  meetings: MeetingRow[]
+  next: Pick<MeetingRow, 'level' | 'file' | 'title' | 'start' | 'minutes' | 'state'> | null
+}
+
+// ── GET /api/meetings/detail ──────────────────────────────────────────────────────────────────
+export type StopKind = 'update' | 'tension' | 'action'
+
+/** One point of the agenda: an update, a tension or an open action item. */
+export interface Stop {
+  /** u{line}, t{line} or a{line}: stable while the file does not change */
+  id: string
+  kind: StopKind
+  line: number
+  text: string
+  owner: string | null
+  private: boolean
+  /** a line that names a task: `[level:slug]` */
+  ref?: string
+  task_level?: string | null
+  slug?: string
+  /** the task's column now; null when it was renamed or removed */
+  column?: string | null
+  note?: string | null
+  // action items
+  done?: boolean
+  title?: string
+  due?: string | null
+  problem?: string | null
+}
+
+export interface MeetingDetail {
+  level: string
+  level_kind: LevelKind
+  level_name: string
+  file: string
+  title: string
+  date: string | null
+  start: string | null
+  minutes: number
+  location: string | null
+  attendees: string[]
+  tags: string[]
+  closed: string | null
+  template?: string | null
+  live: boolean
+  private: boolean
+  stops: Stop[]
+  agenda: { heading: string; lines: { text: string; private: boolean }[] }[]
+  items: Stop[]
+  notes: string[]
+  decisions: string[]
+  open_tensions: { line: number; text: string }[]
+  linked_tasks: string[]
+  can_live: boolean
+  screen: boolean
+}
+
+// ── GET /api/meetings/live ────────────────────────────────────────────────────────────────────
+export type LiveKind = 'join' | 'leave' | 'note' | 'action' | 'decision' | 'tension' | 'goto' | 'present' | 'start' | 'end' | 'task'
+
+export interface LiveEvent {
+  /** {handle}:{line} of that person's file */
+  id: string
+  by: string
+  at: string
+  kind: LiveKind
+  text?: string
+  item?: string
+  of?: string
+  ref?: string
+  on?: boolean
+}
+
+export interface LiveLine {
+  id: string
+  by: string
+  at: string
+  text: string
+  /** actions: the task made from it, as level:slug */
+  task?: string | null
+}
+
+export interface Consent {
+  person: boolean
+  team: boolean
+  live: boolean
+  presence: boolean
+}
+
+export interface LiveState {
+  level: string
+  file: string
+  meeting?: string
+  available: boolean
+  me: string | null
+  consent: Consent
+  events: LiveEvent[]
+  here: string[]
+  presenter: string | null
+  position: { item: string; at: string } | null
+  positions: Record<string, { item: string; at: string }>
+  state: 'idle' | 'running' | 'ended'
+  started: string | null
+  ended: string | null
+  notes: LiveLine[]
+  actions: LiveLine[]
+  decisions: LiveLine[]
+  tensions: LiveLine[]
+  tasks: Record<string, string>
+}
+
+export interface LiveResult {
+  event: LiveEvent
+  sync: 'live' | 'pending' | 'private' | 'local'
+  needs_push: boolean
+}
+
+// ── POST /api/meetings/task ───────────────────────────────────────────────────────────────────
+export interface TaskFromItem {
+  level: string
+  file: string
+  item?: string
+  task_level: string
+  title: string
+  owner?: string
+  due?: string
+  column?: string
+  meeting_item?: 'update' | 'tension'
+  meeting_note?: string
+}
+
+export interface TaskResult {
+  ref: string
+  task_level: string
+  slug: string
+  path: string
+  column: string
+  sync: 'local' | 'private' | 'live' | 'pending'
+  needs_push: boolean
+}
+
+// ── POST /api/meetings/close ──────────────────────────────────────────────────────────────────
+export interface PlanItem {
+  line: number
+  text: string
+  title: string
+  level: string
+  column: string
+  owner: string | null
+  due: string | null
+  slug: string
+  path: string
+  action: 'create' | 'exists' | 'error'
+  message: string
+}
+
+export interface Reported {
+  section: string
+  line: number
+  level: string
+  slug: string
+  text: string
+  column: string | null
+  message: string
+}
+
+export interface ClosePlan {
+  meeting: string
+  meeting_level: string
+  items: PlanItem[]
+  reported: Reported[]
+  created: string[]
+  linked_tasks: string[]
+  warnings: string[]
+  project: string | null
+  project_source: string
+  errors: number
+}
+
+export interface CloseResult {
+  level: string
+  file: string
+  merge: { notes: number; decisions: number; actions: number; tensions: number }
+  decisions: string[]
+  written: boolean
+  can_log_decisions: boolean
+  /** levels with files waiting for the person's confirmed push */
+  push: string[]
+  moves: { ref: string; level?: string; to?: string; moved: boolean; sync?: string; needs_push?: boolean; note?: string }[]
+  logged: number
+  plan: ClosePlan
+}
+
+// ── GET /api/presence ─────────────────────────────────────────────────────────────────────────
+export interface PresencePerson {
+  level: string
+  handle: string
+  state: 'online' | 'away' | 'offline'
+  at: string
+}
+
+export interface Presence {
+  me: string | null
+  opt_in: boolean
+  hives: ({ level: string; name: string } & Consent)[]
+  people: PresencePerson[]
+}

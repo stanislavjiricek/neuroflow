@@ -1,0 +1,532 @@
+// One meeting: its agenda as stops on the agenda ring (Updates, Tensions, the open action items), the
+// file's notes and decisions, and, for a hive meeting, the live panel: who is in it, the merged
+// events of everyone, the shorthands of /meeting --live (a:, d:, t:, next), presenting and
+// follow-me. Any item becomes a task (tasks.py); Close runs meeting_close.py, dry run first.
+
+import { signal } from '@preact/signals'
+import { useEffect, useRef, useState } from 'preact/hooks'
+import { describeError } from '../../api/client'
+import { levelName } from '../../api/normalize'
+import { Glyph } from '../../design/Glyph'
+import { AgendaRing, PeopleRing, Spiking } from '../../design/rings'
+import { when } from '../../lib/dates'
+import { href, navigate, route } from '../../router'
+import { Dialog } from '../../shell/Dialog'
+import { register } from '../../shell/keys'
+import { Kbd, Link } from '../../shell/Link'
+import { dialogOpen } from '../../shell/ui'
+import { api } from '../../store/data'
+import { requestPush } from '../../store/tasks'
+import { toast } from '../../store/toasts'
+import { Loading, PageHead, Section } from '../parts'
+import { closeMeeting, following, meetingPath, meetingsApi, ownStop, sendLive, setOwnStop, shareStop, taskFromItem, type CloseChoice } from './data'
+import { StateMark, consentText, useNow } from './Meetings'
+import { agendaItems, countdownText, followedStop, parseAction, parseShorthand, secondsUntil, step, whenText } from './model'
+import type { CloseResult, LiveLine, LiveState, MeetingDetail, MeetingState, Stop } from './types'
+
+// ── what the view has open ────────────────────────────────────────────────────────────────────
+export interface TaskDraft {
+  item?: string
+  title: string
+  task_level: string
+  owner: string
+  due: string
+  meeting_item: '' | 'update' | 'tension'
+  meeting_note: string
+}
+export const taskDraft = signal<TaskDraft | null>(null)
+export const closing = signal(false)
+/** True while this area's own dialogs hold the keys. */
+export const meetingDialog = () => dialogOpen.value || taskDraft.value !== null || closing.value
+
+function stateOf(detail: MeetingDetail, now: Date): MeetingState {
+  if (detail.closed) return 'closed'
+  const s = secondsUntil(detail.start, now)
+  if (s === null) return 'undated'
+  if (s > 0) return 'upcoming'
+  return -s < detail.minutes * 60 ? 'now' : 'not-closed'
+}
+
+/** The levels a task from this meeting can go to: this window's, never the flowie on a shared screen. */
+export function taskLevels(): string[] {
+  const ctx = api.context().data.value
+  const out: string[] = []
+  if (ctx?.project) out.push('project')
+  if (ctx?.flowie && !ctx.screen) out.push('flowie')
+  for (const h of ctx?.hives ?? []) out.push(`hive:${h.key}`)
+  return out
+}
+
+/** A task draft from a stop or a live line, its level the item's own when it names one. */
+export function draftFrom(detail: MeetingDetail, source: { id?: string; kind?: string; text: string }): TaskDraft {
+  const levels = taskLevels()
+  const parsed = source.kind === 'action' || !source.kind ? parseAction(source.text) : null
+  const text = parsed?.title ?? source.text.replace(/\s[—-]\s*@[\w.-]+.*$/, '').replace(/^\[[a-z]+:[a-z0-9-]+\]\s*/, '')
+  const wanted = parsed?.level
+  const level = wanted === 'hive' ? (detail.level_kind === 'hive' ? detail.level : levels.find(l => l.startsWith('hive:')))
+    : wanted && levels.includes(wanted) ? wanted : detail.level
+  return {
+    item: source.id, title: text.trim(), task_level: level && levels.includes(level) ? level : levels[0] ?? detail.level,
+    owner: parsed?.owner ?? '', due: parsed?.due ?? '', meeting_item: source.kind === 'tension' ? 'tension' : '', meeting_note: '',
+  }
+}
+
+// ── pieces ────────────────────────────────────────────────────────────────────────────────────
+const KIND_WORD = { update: 'update', tension: 'tension', action: 'action item' } as const
+
+function StopRow({ stop, current, onPick, onTask, canTask }: { stop: Stop; current: boolean; onPick: () => void; onTask: () => void; canTask: boolean }) {
+  return (
+    <li class={`ap-stop is-${stop.kind}${current ? ' is-now' : ''}`} data-stop={stop.id}>
+      <button type="button" class="ap-stop__pick" aria-current={current ? 'step' : undefined} onClick={onPick}>
+        <Glyph name={current ? 'current' : 'not-started'} />
+        <span class="ap-stop__kind">{KIND_WORD[stop.kind]}</span>
+        <span class="ap-stop__text">{stop.kind === 'action' ? stop.title ?? stop.text : stop.text}</span>
+      </button>
+      <span class="ap-stop__meta">
+        {stop.ref && <span class="ap-mono ap-stop__ref">{stop.ref}</span>}
+        {stop.ref && (stop.column ? <span class="ap-chip">in {stop.column}</span> : <span class="ap-chip is-tension"><Glyph name="warn" /> {stop.note ?? 'not found'}</span>)}
+        {stop.owner && <span class="ap-stop__owner">@{stop.owner}</span>}
+        {stop.due && <span class="ap-mono">due {stop.due}</span>}
+        {stop.private && <span class="ap-chip is-private">only you</span>}
+        {stop.problem && <span class="ap-error">{stop.problem}</span>}
+        {canTask && !stop.ref && <button type="button" class="ap-btn is-quiet is-small" onClick={onTask}>Make a task</button>}
+      </span>
+    </li>
+  )
+}
+
+function Timer({ detail, live, now }: { detail: MeetingDetail; live: LiveState | undefined; now: Date }) {
+  const state = stateOf(detail, now)
+  if (state === 'upcoming') {
+    const s = secondsUntil(detail.start, now)!
+    return <span class="ap-mtimer" role="timer" aria-live="off"><Glyph name={s <= 600 ? 'warn' : 'soon'} /> starts {countdownText(s)}</span>
+  }
+  const since = live?.started ? new Date(live.started) : null
+  if (state === 'now' || live?.state === 'running') {
+    const from = since ?? new Date(now.getTime() - (-(secondsUntil(detail.start, now) ?? 0)) * 1000)
+    const passed = Math.max(0, Math.floor((now.getTime() - from.getTime()) / 60000))
+    return <span class="ap-mtimer is-now" role="timer" aria-live="off"><Glyph name="current" /> {passed} min in · {Math.max(0, detail.minutes - passed)} min left</span>
+  }
+  return null
+}
+
+function LiveStream({ live, onTask }: { live: LiveState; onTask: (line: LiveLine) => void }) {
+  const lines = [
+    ...live.notes.map(l => ({ ...l, kind: 'note' as const })),
+    ...live.actions.map(l => ({ ...l, kind: 'action' as const })),
+    ...live.decisions.map(l => ({ ...l, kind: 'decision' as const })),
+    ...live.tensions.map(l => ({ ...l, kind: 'tension' as const })),
+  ].sort((a, b) => a.at.localeCompare(b.at))
+  if (!lines.length) return <p class="ap-quiet">Nothing said yet. Type a line: a note, or a: an action item, d: a decision, t: a tension.</p>
+  return (
+    <ol class="ap-livestream" aria-label="Everyone’s lines">
+      {lines.map(l => (
+        <li key={l.id} class={`is-${l.kind}${l.id.startsWith('pending-') ? ' is-pending' : ''}`}>
+          <span class="ap-livestream__at ap-mono">{when(l.at)}</span>
+          <span class="ap-livestream__kind">{l.kind === 'action' ? 'action' : l.kind}</span>
+          <span class="ap-livestream__text">{l.text}</span>
+          <span class="ap-livestream__by">@{l.by}</span>
+          {l.kind === 'action' && (l.task
+            ? <span class="ap-chip"><Glyph name="visited" /> task {l.task}</span>
+            : !l.id.startsWith('pending-') && <button type="button" class="ap-btn is-quiet is-small" onClick={() => onTask(l)}>Make a task</button>)}
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+function LivePanel({ detail, live, stops, current, onStep }: {
+  detail: MeetingDetail; live: LiveState; stops: Stop[]; current: string | null; onStep: (by: 1 | -1) => void
+}) {
+  const [text, setText] = useState('')
+  const me = live.me
+  const joined = !!me && live.here.includes(me)
+  const presenting = !!me && live.presenter === me
+  const submit = (e: Event) => {
+    e.preventDefault()
+    const parsed = parseShorthand(text)
+    if (!parsed) return
+    setText('')
+    if (!('text' in parsed)) return onStep(parsed.kind === 'next' ? 1 : -1)
+    void sendLive(detail.level, detail.file, parsed.kind, { text: parsed.text }).then(r => {
+      if (r && r.sync === 'pending') toast('Saved here: live sync is off, so it waits for a push you confirm', { action: { label: 'Push now', run: () => requestPush(detail.level) } })
+    })
+  }
+  const people = [...new Set([...live.here, ...live.events.map(e => e.by)])].sort()
+  return (
+    <Section label="Live" class="ap-live" aside={<span class={`ap-mstate is-${live.state}`}><Glyph name={live.state === 'running' ? 'current' : live.state === 'ended' ? 'visited' : 'not-started'} /> {live.state === 'running' ? 'running' : live.state === 'ended' ? 'ended' : 'not started'}</span>}>
+      <p class="ap-quiet ap-live__consent">{consentText(live.consent)}</p>
+      <div class="ap-live__people">
+        <PeopleRing people={people.map(h => ({ handle: h, present: live.here.includes(h) }))} size={84} label="Who is in the meeting" />
+        <div>
+          <p class="ap-live__here">{live.here.length ? <>In the meeting now: {live.here.map(h => <span key={h} class="ap-live__who">@{h}{h === live.presenter ? ' (presenting)' : ''}</span>)}</> : 'Nobody has joined yet.'}</p>
+          <div class="ap-live__buttons">
+            {!joined
+              ? <button type="button" class="ap-btn is-small" onClick={() => void sendLive(detail.level, detail.file, 'join')}>Join</button>
+              : <button type="button" class="ap-btn is-quiet is-small" onClick={() => void sendLive(detail.level, detail.file, 'leave')}>Leave</button>}
+            {live.state === 'idle' && joined && <button type="button" class="ap-btn is-quiet is-small" onClick={() => void sendLive(detail.level, detail.file, 'start')}>Start the meeting</button>}
+            <button type="button" class="ap-btn is-quiet is-small" aria-pressed={presenting}
+              onClick={() => {
+                void sendLive(detail.level, detail.file, 'present', { on: !presenting })
+                if (!presenting && current) shareStop(detail.level, detail.file, current, 0)
+              }}>{presenting ? 'Stop presenting' : 'Present'}</button>
+            {live.presenter && live.presenter !== me && (
+              <button type="button" class="ap-btn is-quiet is-small" aria-pressed={following.value} onClick={() => (following.value = !following.value)}>
+                {following.value ? `Following @${live.presenter}` : `Follow @${live.presenter}`} <Kbd keys="f" />
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+      <form class="ap-live__form" onSubmit={submit}>
+        <label class="ap-field ap-live__field">
+          <span class="ap-label">Say it <Kbd keys="i" /> · a: action · d: decision · t: tension · next</span>
+          <input id="ap-live-input" type="text" value={text} maxLength={1000} autoComplete="off"
+            placeholder={`a: Book the room → @${me ?? 'handle'} due:${new Date().getFullYear()}-12-05`}
+            onInput={e => setText((e.currentTarget as HTMLInputElement).value)}
+            onKeyDown={e => { if (e.key === 'Escape') (e.currentTarget as HTMLInputElement).blur() }} />
+        </label>
+        <button type="submit" class="ap-btn is-small" disabled={!text.trim()}>Add <Kbd keys="enter" /></button>
+      </form>
+      <LiveStream live={live} onTask={line => (taskDraft.value = { ...draftFrom(detail, { id: line.id, kind: 'action', text: line.text }) })} />
+      {stops.length > 0 && <p class="ap-quiet">{presenting ? 'You present: your position is shared as you move.' : live.presenter ? `@${live.presenter} presents.` : 'Nobody presents.'}</p>}
+    </Section>
+  )
+}
+
+// ── the task form ─────────────────────────────────────────────────────────────────────────────
+function TaskForm({ detail }: { detail: MeetingDetail }) {
+  const draft = taskDraft.value
+  const ctx = api.context().data.value
+  const [busy, setBusy] = useState(false)
+  const close = () => (taskDraft.value = null)
+  const set = (patch: Partial<TaskDraft>) => (taskDraft.value = { ...draft!, ...patch })
+  const submit = async (e: Event) => {
+    e.preventDefault()
+    if (!draft || !draft.title.trim()) return
+    setBusy(true)
+    const done = await taskFromItem({
+      level: detail.level, file: detail.file, task_level: draft.task_level, title: draft.title.trim(),
+      ...(draft.item ? { item: draft.item } : {}), ...(draft.owner ? { owner: draft.owner.replace(/^@/, '') } : {}),
+      ...(draft.due ? { due: draft.due } : {}), ...(draft.meeting_item ? { meeting_item: draft.meeting_item } : {}),
+      ...(draft.meeting_note.trim() ? { meeting_note: draft.meeting_note.trim() } : {}),
+    })
+    setBusy(false)
+    if (done) close()
+  }
+  return (
+    <Dialog open={draft !== null} onClose={close} label="A task from this meeting" class="ap-mtask" focus="#ap-mtask-title">
+      {draft && (
+        <form class="ap-mtask__body" onSubmit={e => void submit(e)}>
+          <h2 class="ap-h2">A task from this meeting</h2>
+          <label class="ap-field"><span class="ap-label">Title</span>
+            <input id="ap-mtask-title" type="text" required maxLength={200} value={draft.title} onInput={e => set({ title: (e.currentTarget as HTMLInputElement).value })} />
+          </label>
+          <div class="ap-mtask__row">
+            <label class="ap-field"><span class="ap-label">Board</span>
+              <select value={draft.task_level} onChange={e => set({ task_level: (e.currentTarget as HTMLSelectElement).value })}>
+                {taskLevels().map(l => <option key={l} value={l}>{levelName(l, ctx?.hives)}</option>)}
+              </select>
+            </label>
+            <label class="ap-field"><span class="ap-label">Owner</span>
+              <input type="text" value={draft.owner} placeholder="handle" onInput={e => set({ owner: (e.currentTarget as HTMLInputElement).value })} />
+            </label>
+            <label class="ap-field"><span class="ap-label">Due</span>
+              <input type="date" value={draft.due} onInput={e => set({ due: (e.currentTarget as HTMLInputElement).value })} />
+            </label>
+          </div>
+          <div class="ap-mtask__row">
+            <label class="ap-field"><span class="ap-label">At the next meeting</span>
+              <select value={draft.meeting_item} onChange={e => set({ meeting_item: (e.currentTarget as HTMLSelectElement).value as TaskDraft['meeting_item'] })}>
+                <option value="">nothing to report</option>
+                <option value="update">an update to report</option>
+                <option value="tension">a tension to discuss</option>
+              </select>
+            </label>
+            <label class="ap-field ap-mtask__note"><span class="ap-label">Meeting note</span>
+              <input type="text" maxLength={300} value={draft.meeting_note} placeholder="one line for the agenda" onInput={e => set({ meeting_note: (e.currentTarget as HTMLInputElement).value })} />
+            </label>
+          </div>
+          {draft.task_level.startsWith('hive:') && <p class="ap-quiet">A team task is committed here and waits: the push happens once, when the meeting closes, after you confirm the files.</p>}
+          <div class="ap-push__foot">
+            <button type="button" class="ap-btn is-quiet" onClick={close}>Not now <Kbd keys="escape" /></button>
+            <button type="submit" class="ap-btn is-strong" disabled={busy || !draft.title.trim()}>{busy ? 'Adding…' : 'Add the task'}</button>
+          </div>
+        </form>
+      )}
+    </Dialog>
+  )
+}
+
+// ── the close ─────────────────────────────────────────────────────────────────────────────────
+function CloseDialog({ detail }: { detail: MeetingDetail }) {
+  return (
+    <Dialog open={closing.value} onClose={() => (closing.value = false)} label="Close the meeting" class="ap-mclose" focus=".ap-mclose__later">
+      {closing.value && <CloseBody detail={detail} />}
+    </Dialog>
+  )
+}
+
+function CloseBody({ detail }: { detail: MeetingDetail }) {
+  const [plan, setPlan] = useState<CloseResult | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [choice, setChoice] = useState<Record<string, 'stay' | 'done' | 'back'>>({})
+  const [log, setLog] = useState(detail.level_kind === 'project')
+  useEffect(() => {
+    closeMeeting(detail.level, detail.file, { write: false }).then(setPlan, e => setError(describeError(e)))
+  }, [])
+  const write = async () => {
+    if (!plan) return
+    setBusy(true)
+    const refs = (want: string) => Object.entries(choice).filter(([, v]) => v === want).map(([k]) => k)
+    const body: CloseChoice = { write: true, done: refs('done'), back: refs('back'), decisions: log && plan.can_log_decisions }
+    try {
+      const result = await closeMeeting(detail.level, detail.file, body)
+      if (!result.written) {
+        setPlan(result)
+        setError('Something changed since the dry run: read the plan again.')
+        setBusy(false)
+        return
+      }
+      closing.value = false
+      const made = result.plan.created.length
+      toast(`Closed “${detail.title}”: ${made} ${made === 1 ? 'task' : 'tasks'} written${result.logged ? `, ${result.logged} decisions logged` : ''}${result.push.length ? '; confirm the push' : ''}`)
+    } catch (e) {
+      setError(describeError(e))
+      setBusy(false)
+    }
+  }
+  const items = plan?.plan.items ?? []
+  const reported = (plan?.plan.reported ?? []).filter(r => r.column)
+  const merge = plan?.merge
+  return (
+    <div class="ap-mclose__body">
+      <h2 class="ap-h2">Close “{detail.title}”?</h2>
+      <p class="ap-push__lead">meeting_close.py writes the open action items as tasks and stamps the meeting closed. Nothing is pushed here: what a shared repository would receive is listed afterwards, for your yes.</p>
+      {!plan && !error && <div class="ap-loading"><Spiking label="Reading the plan" /> Reading the plan (dry run)…</div>}
+      {merge && (merge.notes + merge.decisions + merge.actions + merge.tensions > 0) && (
+        <p>From the live meeting into the file: {merge.notes} notes, {merge.decisions} decisions, {merge.actions} action items, {merge.tensions} tensions.</p>
+      )}
+      {plan && (
+        <>
+          <h3 class="ap-label">Action items</h3>
+          {items.length ? (
+            <ul class="ap-mclose__items">
+              {items.map(i => (
+                <li key={i.line} class={`is-${i.action}`}>
+                  <Glyph name={i.action === 'error' ? 'warn' : i.action === 'exists' ? 'visited' : 'next'} />
+                  <span class="ap-mclose__what">{i.action === 'create' ? 'new task' : i.action === 'exists' ? 'already a task' : 'needs you'}</span>
+                  <span>{i.title || i.text}</span>
+                  {i.action !== 'error' ? <span class="ap-mono">{i.level}/{i.column}{i.owner ? ` @${i.owner}` : ''}</span> : <span class="ap-error">{i.message}</span>}
+                </li>
+              ))}
+            </ul>
+          ) : <p class="ap-quiet">No open action items.</p>}
+          {reported.length > 0 && (
+            <>
+              <h3 class="ap-label">Reported tasks: done?</h3>
+              <ul class="ap-mclose__reported">
+                {reported.map(r => {
+                  const ref = `${r.level}:${r.slug}`
+                  return (
+                    <li key={ref}>
+                      <span class="ap-mono">{ref}</span>
+                      <span>{r.text}</span>
+                      <label class="ap-field ap-mclose__pick"><span class="ap-sr">{r.text}: </span>
+                        <select value={choice[ref] ?? 'stay'} onChange={e => setChoice({ ...choice, [ref]: (e.currentTarget as HTMLSelectElement).value as 'stay' | 'done' | 'back' })}>
+                          <option value="stay">stays in {r.column}</option>
+                          <option value="done">done</option>
+                          <option value="back">back to active</option>
+                        </select>
+                      </label>
+                    </li>
+                  )
+                })}
+              </ul>
+            </>
+          )}
+          {plan.decisions.length > 0 && (
+            <>
+              <h3 class="ap-label">Decisions</h3>
+              <ul class="ap-mclose__decisions">{plan.decisions.map(d => <li key={d}>{d}</li>)}</ul>
+              {plan.can_log_decisions
+                ? (
+                  <label class="ap-check">
+                    <input type="checkbox" checked={log} onChange={e => setLog((e.currentTarget as HTMLInputElement).checked)} />
+                    <span>{detail.level_kind === 'project' ? 'Write them to this project’s reasoning/general.jsonl' : 'They concern this project: write them to its reasoning/general.jsonl'}</span>
+                  </label>
+                )
+                : <p class="ap-quiet">No project here: the decisions stay in the meeting file.</p>}
+            </>
+          )}
+          {plan.plan.warnings.map(w => <p key={w} class="ap-quiet"><Glyph name="warn" /> {w}</p>)}
+          {plan.plan.errors > 0 && <p class="ap-error" role="alert">{plan.plan.errors} {plan.plan.errors === 1 ? 'item needs' : 'items need'} you: fix the meeting note (or /neuroflow:meeting --close in Claude Code) and close again.</p>}
+        </>
+      )}
+      {error && <p class="ap-error" role="alert">{error}</p>}
+      <div class="ap-push__foot">
+        <button type="button" class="ap-btn is-quiet ap-mclose__later" onClick={() => (closing.value = false)}>Not now <Kbd keys="escape" /></button>
+        <button type="button" class="ap-btn is-strong" disabled={!plan || busy || plan.plan.errors > 0} onClick={() => void write()}>{busy ? 'Closing…' : 'Close the meeting'}</button>
+      </div>
+    </div>
+  )
+}
+
+// ── the view ──────────────────────────────────────────────────────────────────────────────────
+export function useMeeting() {
+  const params = route.value.query
+  const level = params.get('level') ?? ''
+  const file = params.get('file') ?? ''
+  const q = meetingsApi.detail(level, file)
+  const lq = meetingsApi.live(level, file)
+  useEffect(() => {
+    void q.load()
+  }, [q.url])
+  const detail = q.data.value
+  useEffect(() => {
+    if (detail?.can_live) void lq.load()
+  }, [lq.url, detail?.can_live])
+  const live = detail?.can_live ? lq.data.value : undefined
+  return { level, file, q, detail, live }
+}
+
+/** The stops shown, the current one (own or followed) and a step that shares it while presenting. */
+export function useStops(detail: MeetingDetail | undefined, live: LiveState | undefined, curtain: boolean) {
+  const stops = (detail?.stops ?? []).filter(s => !(curtain && s.private))
+  const key = detail ? `${detail.level}|${detail.file}` : ''
+  const own = ownStop.value[key] ?? null
+  const followed = followedStop(live, following.value, own, stops)
+  const current = followed.stop ?? null
+  const move = (by: 1 | -1) => {
+    if (!detail) return
+    const next = step(stops, current, by)
+    setOwnStop(detail.level, detail.file, next)
+    if (following.value && live?.presenter && live.presenter !== live.me) following.value = false
+    if (next && live?.me && live.presenter === live.me) shareStop(detail.level, detail.file, next)
+  }
+  const pick = (id: string) => {
+    if (!detail) return
+    setOwnStop(detail.level, detail.file, id)
+    if (following.value && live?.presenter !== live?.me) following.value = false
+    if (live?.me && live.presenter === live.me) shareStop(detail.level, detail.file, id)
+  }
+  return { stops, current, following: followed.following, move, pick }
+}
+
+export function Meeting({ peek = false }: { peek?: boolean }) {
+  const { level, file, q, detail, live } = useMeeting()
+  const ctx = api.context().data.value
+  const now = useNow(1000)
+  const { stops, current, following: isFollowing, move, pick } = useStops(detail, live, false)
+  const latest = useRef({ detail, stops, current, move })
+  latest.current = { detail, stops, current, move }
+
+  useEffect(() => {
+    if (peek) return
+    const active = () => !meetingDialog() && route.value.name === 'meeting'
+    const task = () => {
+      const { detail: d, stops: s, current: c } = latest.current
+      const stop = s.find(x => x.id === c)
+      if (!d || !stop || stop.ref || d.closed) return false
+      taskDraft.value = draftFrom(d, { id: stop.id, kind: stop.kind, text: stop.kind === 'action' ? stop.text : stop.text })
+      return true
+    }
+    return register([
+      { id: 'meeting.j', keys: 'j', label: 'Next agenda item', group: 'Meetings', when: active, run: () => latest.current.move(1) },
+      { id: 'meeting.k', keys: 'k', label: 'Previous agenda item', group: 'Meetings', when: active, run: () => latest.current.move(-1) },
+      { id: 'meeting.t', keys: 't', label: 'Make a task from the current item', group: 'Meetings', when: active, run: task },
+      { id: 'meeting.i', keys: 'i', label: 'Type a live line', group: 'Meetings', when: () => active() && !!document.getElementById('ap-live-input'), run: () => document.getElementById('ap-live-input')?.focus() },
+      { id: 'meeting.f', keys: 'f', label: 'Follow the presenter', group: 'Meetings', when: active, run: () => { following.value = !following.value } },
+      { id: 'meeting.P', keys: 'shift+p', label: 'Open the projector', group: 'Meetings', when: active, run: () => { const d = latest.current.detail; if (d) navigate(href(meetingPath(d.level, d.file, true))) } },
+      { id: 'meeting.C', keys: 'shift+c', label: 'Close the meeting', group: 'Meetings', when: () => active() && !!latest.current.detail && !latest.current.detail.closed && !latest.current.detail.screen, run: () => { closing.value = true } },
+      { id: 'meeting.back', keys: 'u', label: 'Back to all meetings', group: 'Meetings', when: active, run: () => navigate(href('/meetings')) },
+    ])
+  }, [])
+
+  if (!level || !file) {
+    return (
+      <div class="ap-view ap-meeting">
+        <PageHead title="Meeting" />
+        <p class="ap-quiet">No meeting named. <Link to={href('/meetings')}>All meetings</Link></p>
+      </div>
+    )
+  }
+  const items = detail ? agendaItems(stops, detail.minutes, current) : []
+  const startedAt = live?.started ? new Date(live.started) : null
+  const elapsed = startedAt ? Math.max(0, (now.getTime() - startedAt.getTime()) / 60000) : 0
+  return (
+    <div class="ap-view ap-meeting">
+      <Loading q={q} what="the meeting">
+        {d => (
+          <>
+            <PageHead
+              title={d.title}
+              sub={<>{whenText(d.start)} · {d.minutes} min · {d.level_name}{d.location ? ` · ${d.location}` : ''} · <StateMark row={{ state: stateOf(d, now), start: d.start }} now={now} /></>}
+            >
+              <Link to={href('/meetings')} class="ap-btn is-quiet is-small">All meetings <Kbd keys="u" /></Link>
+              <Link to={href(meetingPath(d.level, d.file, true))} class="ap-btn is-quiet is-small">Projector <Kbd keys="shift+p" /></Link>
+              {!d.closed && !d.screen && <button type="button" class="ap-btn is-small" onClick={() => (closing.value = true)}>Close the meeting <Kbd keys="shift+c" /></button>}
+            </PageHead>
+            <div class="ap-meeting__top">
+              <div class="ap-meeting__ring">
+                {items.length > 0 ? <AgendaRing items={items} elapsed={elapsed} size={220} label="Agenda" /> : <p class="ap-quiet">No agenda yet: /neuroflow:meeting --prepare fills it from the meeting column.</p>}
+                <Timer detail={d} live={live} now={now} />
+                {isFollowing && <p class="ap-chip"><Glyph name="next" /> following @{live?.presenter}</p>}
+                {d.attendees.length > 0 && <p class="ap-quiet ap-meeting__who">{d.attendees.join(', ')}</p>}
+              </div>
+              <div class="ap-meeting__agenda">
+                {(['update', 'tension', 'action'] as const).map(kind => {
+                  const list = stops.filter(s => s.kind === kind)
+                  if (!list.length) return null
+                  return (
+                    <Section key={kind} label={kind === 'update' ? 'Updates' : kind === 'tension' ? 'Tensions' : 'Action items'}>
+                      <ol class="ap-stops">
+                        {list.map(s => (
+                          <StopRow key={s.id} stop={s} current={s.id === current} canTask={!d.closed && (s.kind !== 'update')}
+                            onPick={() => pick(s.id)} onTask={() => (taskDraft.value = draftFrom(d, { id: s.id, kind: s.kind, text: s.text }))} />
+                        ))}
+                      </ol>
+                    </Section>
+                  )
+                })}
+                {!stops.length && <p class="ap-quiet">The agenda has no updates, tensions or open action items.</p>}
+              </div>
+            </div>
+            {live?.available && !d.closed && <LivePanel detail={d} live={live} stops={stops} current={current} onStep={move} />}
+            {!d.can_live && !d.closed && <p class="ap-quiet">Live mode in the app is for team (hive) meetings, where everyone writes their own file. For this one, /neuroflow:meeting --live {d.file.replace(/\.md$/, '')} in Claude Code.</p>}
+            <div class="ap-project__grid ap-meeting__grid">
+              {d.agenda.map(block => (
+                <Section key={block.heading} label={block.heading}>
+                  <ul class="ap-meeting__lines">{block.lines.map((l, i) => <li key={i}>{l.text}{l.private && <span class="ap-chip is-private">only you</span>}</li>)}</ul>
+                </Section>
+              ))}
+              <Section label="Notes">
+                {d.notes.length ? <ul class="ap-meeting__lines">{d.notes.map((n, i) => <li key={i}>{n}</li>)}</ul> : <p class="ap-quiet">No notes in the file yet.</p>}
+              </Section>
+              <Section label="Decisions">
+                {d.decisions.length ? <ul class="ap-meeting__lines">{d.decisions.map((n, i) => <li key={i}>{n}</li>)}</ul> : <p class="ap-quiet">No decisions in the file yet.</p>}
+              </Section>
+              {d.open_tensions.length > 0 && (
+                <Section label="Open tensions at this level">
+                  <ul class="ap-meeting__lines">{d.open_tensions.map(t => <li key={t.line}>{t.text}</li>)}</ul>
+                </Section>
+              )}
+              {d.linked_tasks.length > 0 && (
+                <Section label="Linked tasks">
+                  <ul class="ap-meeting__lines">{d.linked_tasks.map(t => <li key={t} class="ap-mono">{t}</li>)}</ul>
+                </Section>
+              )}
+            </div>
+            <TaskForm detail={d} />
+            <CloseDialog detail={d} />
+            <p class="ap-legend">
+              <Kbd keys="j" /><Kbd keys="k" /> agenda · <Kbd keys="t" /> make a task · <Kbd keys="i" /> type a live line · <Kbd keys="f" /> follow · <Kbd keys="shift+p" /> projector · <Kbd keys="shift+c" /> close ·
+              <Glyph name="current" /> current item {ctx?.screen ? '· shared screen: nothing private shown' : ''}
+            </p>
+          </>
+        )}
+      </Loading>
+    </div>
+  )
+}

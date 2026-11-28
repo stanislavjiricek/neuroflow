@@ -124,3 +124,22 @@ The app reads your project's knowledge the way the commands write it, and starts
 **Opt-in items**, all off until you switch them on: retraction alerts (checks your cited DOIs with Crossref), a
 trusted timestamp of the frozen hashes, a witness sign-off, and a reviewer bundle. Anything that would reach a network
 service says which, and asks you before it switches on and again before each run.
+
+## Meetings and presence
+
+The **Meetings** view (`g m`) lists every meeting the window may see (the project's, your flowie's, each hive's) with
+the next one first and its countdown; the browser tab counts down too when a meeting starts within ten minutes. `v`
+switches to a month calendar with the agenda ring of the meeting you pick.
+
+- **One meeting:** its Updates and Tensions (the `[level:slug]` lines `/meeting --prepare` writes, with each task's
+  column now), the open action items, notes and decisions. `j`/`k` walk the agenda; `t` makes a task from the current
+  item, with `meeting_item` and `meeting_note` when you want it back on the next agenda.
+- **Live, for team meetings:** join, then type lines as in `/meeting --live`: `a:` an action item, `d:` a decision,
+  `t:` a tension, `next`. Everyone writes their own file in the hive's `app/live/`; the app shows them merged. With
+  live sync on (your `app_live` and the team's `app/app.json`) the lines leave on their own; otherwise they wait for a
+  push you confirm.
+- **Close** (`Shift+C`) shows the dry run of `meeting_close.py` first: the tasks it would write, the reported tasks to
+  mark done, the decisions to log. After you close, one push dialog lists everything the meeting wrote to the hive.
+- **Projector** (`Shift+P`): one item in large type for the room. Whoever presents moves everyone who follows (`f`).
+  The privacy curtain (`p`) hides your own items, and on a shared screen (`/app --screen`) they are never sent at all.
+- **Presence** is off until you switch it on; it shows who is online now, never when or for how long.

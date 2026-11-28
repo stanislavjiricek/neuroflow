@@ -14,6 +14,8 @@ import { labRoute } from './lab'
 
 import { KnowledgeMock } from './knowledge'
 
+import { MeetingsMock } from './meetings'
+
 export interface MockResponse {
   status: number
   json: unknown
@@ -65,6 +67,9 @@ export class MockApi {
   private readonly commands: CommandInfo[] | undefined
   /** the knowledge area (A7): its routes, and the wiki and search reads it answers for the core */
   private knowledge!: KnowledgeMock
+
+  /** the meetings area (app_area_meetings.py) */
+  readonly meetings = new MeetingsMock(this)
 
   constructor(options: MockOptions = {}) {
     this.today = options.today ?? new Date().toISOString().slice(0, 10)
@@ -222,7 +227,7 @@ export class MockApi {
       case 'POST /api/claude/ask':
         return ok({ job: `j-${String(++this.counter).padStart(12, '0')}`, thread: null, stream: '/api/jobs/x/stream' })
       default:
-        return err(404, `no route ${path}`)
+        return this.meetings.handle(method, path, q, data, screen) ?? err(404, `no route ${path}`)
     }
   }
 

@@ -14,7 +14,7 @@ import { captureOpen, paletteOpen, shortcutsOpen } from './ui'
 
 function baseItems(): PaletteItem[] {
   const screen = api.context().data.value?.screen ?? false
-  const nav: PaletteItem[] = ROUTES.filter(r => !(screen && r.private)).map(r => ({
+  const nav: PaletteItem[] = ROUTES.filter(r => !r.hidden && !(screen && r.private)).map(r => ({
     id: `go:${r.name}`, group: 'Go to', title: r.label, detail: r.later ? 'coming in a later release' : undefined, keys: r.keys,
     run: () => navigate(href(r.path)),
   }))

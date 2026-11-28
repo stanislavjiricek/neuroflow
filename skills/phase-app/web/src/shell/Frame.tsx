@@ -72,8 +72,8 @@ export function Nav() {
   const ctx = api.context().data.value
   const current = route.value.name
   const inbox = inboxCount.value
-  const main = ROUTES.filter(r => !r.later && !(ctx?.screen && r.private))
-  const later = ROUTES.filter(r => r.later)
+  const main = ROUTES.filter(r => !r.later && !r.hidden && !(ctx?.screen && r.private))
+  const later = ROUTES.filter(r => r.later && !r.hidden)
   const item = (r: (typeof ROUTES)[number]) => (
     <li key={r.name}>
       <Link
