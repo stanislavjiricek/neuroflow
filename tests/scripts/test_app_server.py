@@ -25,8 +25,12 @@ app_server = fx.load("app_server")
 app_data = fx.load("app_data")
 
 
+PROMPTS: list[str] = []
+
+
 def fake_claude(argv, cwd, on_line, stop):
     """Stands in for `claude -p --output-format stream-json`: three lines, as the real one prints them."""
+    PROMPTS.append(argv[2])
     on_line(json.dumps({"type": "system", "subtype": "init", "session_id": "s-123"}))
     on_line(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "Thinking <b>hard</b>"}]}}))
     on_line(json.dumps({"type": "result", "result": "Done: " + argv[2][-20:], "session_id": "s-123"}))
@@ -365,6 +369,20 @@ class ServerTest(unittest.TestCase):
         rows = [json.loads(line) for line in thread.read_text(encoding="utf-8").splitlines()]
         self.assertEqual([r["role"] for r in rows], ["user", "assistant"])
         self.assertEqual(rows[1]["session"], "s-123")
+
+    def test_ask_about_one_object_checks_it_and_names_it_in_the_prompt(self) -> None:
+        obj = {"kind": "decision", "id": "d-2026-11-20", "title": "Keep 20 ICA components", "level": "project"}
+        status, job = self.post("/api/claude/ask", {"prompt": "Why this one?", "context": {"view": "records", "object": obj}})
+        self.assertEqual(status, 200, job)
+        self.client.raw("GET", job["stream"])
+        prompt = next(p for p in PROMPTS if p.endswith("Why this one?"))
+        self.assertIn('"object": {"kind": "decision"', prompt)
+        self.assertIn('this decision in the app: "Keep 20 ICA components" (id "d-2026-11-20", level project)', prompt)
+        jobs = len(self.app.jobs)
+        for bad in ({"kind": "folder", "id": "x", "title": "x"}, {"kind": "page", "id": "../../.ssh/id_rsa", "title": "x"},
+                    {"kind": "page", "id": "x", "title": "x" * 400}, {"kind": "page", "id": "x", "title": "/home/me/x"}):
+            self.assertEqual(self.post("/api/claude/ask", {"prompt": "x", "context": {"object": bad}})[0], 400, bad)
+        self.assertEqual(len(self.app.jobs), jobs, "a refused object starts no run")
 
     def test_bridge_appends_a_request_for_the_live_session(self) -> None:
         status, result = self.post("/api/bridge", {"command": "/neuroflow:tasks --level hive"})

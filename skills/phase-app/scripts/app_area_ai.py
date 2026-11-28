@@ -686,6 +686,65 @@ def thread_append(app, tid: str, row: dict) -> None:
             pass
 
 
+# ── the object a question is about (Claude on any object) ───────────────────────────────────────
+
+ASK_KINDS = ("task", "stop", "page", "figure", "run", "decision", "person", "item", "finding")
+ASK_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@+#=/ -]{0,199}$")
+ASK_LEVEL_RE = re.compile(r"^(project|flowie|hive:[A-Za-z0-9][A-Za-z0-9._-]{0,99}|repo:[A-Za-z0-9][A-Za-z0-9._/-]{0,199})$")
+ASK_PROJECT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
+ASK_TITLE_MAX = 300
+# an absolute or home path anywhere in a title: /a/b, ~/x, C:\x, C:/x, \\server
+ABS_PATH_RE = re.compile(r"(^|[\s\"'(=,;])(~[/\\]|/[^/\s]+/|[A-Za-z]:[/\\])|\\\\")
+
+
+def ask_object(value) -> dict:
+    """`context.object`, checked: `{kind, id, title, level?, project?}` with a known kind, bounded one-line strings and
+    no file path (no absolute or home path, no `..` step, no backslash). Unknown keys are dropped; 400 otherwise."""
+    if not isinstance(value, dict):
+        raise DataError(400, "context.object must be {kind, id, title, level?, project?}")
+    kind = value.get("kind")
+    if kind not in ASK_KINDS:
+        raise DataError(400, "context.object.kind is one of " + ", ".join(ASK_KINDS))
+    oid = value.get("id")
+    if (not isinstance(oid, str) or not ASK_ID_RE.match(oid) or re.match(r"^[A-Za-z]:", oid)
+            or ".." in re.split(r"[/:]", oid)):
+        raise DataError(400, "context.object.id must be an id of 1-200 characters, never a file path")
+    title = value.get("title")
+    if (not isinstance(title, str) or not title.strip() or len(title) > ASK_TITLE_MAX
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in title) or ABS_PATH_RE.search(title)):
+        raise DataError(400, f"context.object.title must be one line of 1-{ASK_TITLE_MAX} characters, no file path")
+    out = {"kind": kind, "id": oid, "title": title.strip()}
+    level = value.get("level")
+    if level is not None:
+        if not isinstance(level, str) or not ASK_LEVEL_RE.match(level) or ".." in level.split("/"):
+            raise DataError(400, "context.object.level must be project, flowie, hive:{name} or repo:{host/owner/repo}")
+        out["level"] = level
+    project = value.get("project")
+    if project is not None:
+        if not isinstance(project, str) or not ASK_PROJECT_RE.match(project) or project.strip(".") == "":
+            raise DataError(400, "context.object.project must be a project's card id, never a path")
+        out["project"] = project
+    return out
+
+
+def checked_context(context):
+    """An ask's `context` with its `object` checked (ask_object); any other context passes as before."""
+    if isinstance(context, dict) and "object" in context:
+        return {**context, "object": ask_object(context["object"])}
+    return context
+
+
+def object_line(context) -> str:
+    """The line a prompt gets for the object the person asked about ('' without one)."""
+    obj = context.get("object") if isinstance(context, dict) else None
+    if not isinstance(obj, dict):
+        return ""
+    where = ", ".join(f"{key} {obj[key]}" for key in ("level", "project") if obj.get(key))
+    return (f"The person asks about this {obj['kind']} in the app: {json.dumps(obj['title'], ensure_ascii=False)} "
+            f"(id {json.dumps(obj['id'], ensure_ascii=False)}{', ' + where if where else ''}). Look it up before "
+            "answering.")
+
+
 def context_text(context) -> str | None:
     if isinstance(context, dict) and context:
         return json.dumps(context, ensure_ascii=False)[:4000]
@@ -757,7 +816,9 @@ def post_session(app, ctx, query, body) -> dict:
     thread = body.get("thread")
     if thread is not None and (not isinstance(thread, str) or not THREAD_RE.match(thread)):
         raise DataError(400, "thread must be a thread id (a-z, 0-9, -)")
-    return ask_session(app, ctx, prompt, context_text(body.get("context")), thread)
+    # the object stays in the context, where the session reads it (commands/app.md → The AI area); the thread keeps
+    # the question as typed
+    return ask_session(app, ctx, prompt, context_text(checked_context(body.get("context"))), thread)
 
 
 def post_fix(app, ctx, query, body) -> dict:

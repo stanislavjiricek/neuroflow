@@ -77,6 +77,46 @@ def wait_for(check, timeout: float = 15.0):
     raise AssertionError("timed out")
 
 
+class AskObjectTest(unittest.TestCase):
+    """context.object: a known kind, bounded one-line strings, never a file path."""
+
+    def test_a_good_object_is_kept_without_unknown_keys(self) -> None:
+        for obj in ({"kind": "task", "id": "plot-erps", "title": "Plot the ERPs", "level": "project"},
+                    {"kind": "page", "id": "methods/ica.md", "title": "ICA and/or PCA", "level": "hive:example-lab"},
+                    {"kind": "person", "id": "sub-07", "title": "sub-07", "project": "oddball"},
+                    {"kind": "item", "id": "assign:project:plot-erps", "title": "See https://example.org/x"},
+                    {"kind": "run", "id": "r-1", "title": "  Nightly QC  ", "level": "repo:example.org/lab/tools"}):
+            got = ai.ask_object({**obj, "path": "/home/someone"})
+            self.assertNotIn("path", got)
+            self.assertEqual(got["title"], obj["title"].strip())
+            self.assertEqual({k: v for k, v in got.items() if k != "title"}, {k: v for k, v in obj.items() if k != "title"})
+        self.assertEqual(set(ai.ASK_KINDS), {"task", "stop", "page", "figure", "run", "decision", "person", "item", "finding"})
+
+    def test_unknown_kinds_long_strings_and_paths_are_refused(self) -> None:
+        good = {"kind": "task", "id": "a", "title": "t"}
+        for change in ({"kind": "rule"}, {"kind": None}, {"id": ""}, {"id": "x" * 201}, {"id": "/etc/passwd"},
+                       {"id": "C:/Users/me"}, {"id": "a/../b"}, {"id": "a\\b"}, {"id": "..:x"}, {"id": 7},
+                       {"title": ""}, {"title": "x" * 301}, {"title": "two\nlines"}, {"title": "see /Users/me/notes"},
+                       {"title": "C:\\Users\\me"}, {"title": "~/notes"}, {"title": "\\\\server\\share"},
+                       {"level": "hive:../x"}, {"level": "/abs"}, {"level": "team"}, {"project": "../x"},
+                       {"project": ".."}, {"project": "a/b"}, {"project": "x" * 101}):
+            with self.assertRaises(ai.DataError, msg=change) as caught:
+                ai.ask_object({**good, **change})
+            self.assertEqual(caught.exception.status, 400)
+        for bad in (None, "task a", ["task"]):
+            with self.assertRaises(ai.DataError):
+                ai.ask_object(bad)
+
+    def test_the_prompt_line_names_the_object_and_a_context_without_one_passes(self) -> None:
+        ctx = ai.checked_context({"view": "board", "object": {"kind": "stop", "id": "u12", "title": "Pilot update",
+                                                              "level": "hive:example-lab"}})
+        self.assertEqual(ai.object_line(ctx), 'The person asks about this stop in the app: "Pilot update" (id "u12", '
+                                              'level hive:example-lab). Look it up before answering.')
+        self.assertEqual(ai.checked_context({"view": "board"}), {"view": "board"})
+        self.assertEqual(ai.checked_context("the board"), "the board")
+        self.assertEqual(ai.object_line({"view": "board"}), "")
+
+
 @unittest.skipUnless(shutil.which("git"), "needs git")
 class AiAreaTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -174,6 +214,28 @@ class AiAreaTest(unittest.TestCase):
         self.assertEqual(rows[0]["kind"], "fix")
         self.assertEqual(self.post("/api/ai/fix", {"kind": "anything", "text": "x"})[0], 400)
         self.assertEqual(self.post("/api/ai/fix", {"kind": "conflict", "text": "x"}, headers={}, origin="http://evil.example")[0], 403)
+
+    # ── Claude on any object ──
+
+    def test_a_question_about_one_object_carries_it_checked_to_the_session(self) -> None:
+        obj = {"kind": "figure", "id": "fig-erp", "title": "Grand-average ERP", "level": "project", "extra": "dropped"}
+        status, result = self.post("/api/ai/session", {"prompt": "Is the baseline right?", "context": {"view": "records", "object": obj}})
+        self.assertEqual(status, 200, result)
+        row = ai.thread_rows(self.home, result["thread"])[0]
+        self.assertEqual(row["prompt"], "Is the baseline right?", "the thread keeps the question as typed")
+        self.assertEqual(json.loads(row["context"]),
+                         {"view": "records", "object": {"kind": "figure", "id": "fig-erp", "title": "Grand-average ERP", "level": "project"}})
+        before = len(self.requests())
+        for bad in ({"kind": "rule", "id": "x", "title": "x"}, {"kind": "task", "id": "/etc/passwd", "title": "x"},
+                    {"kind": "task", "id": "x", "title": "see C:\\Users\\me"}, "task plot-erps"):
+            self.assertEqual(self.post("/api/ai/session", {"prompt": "x", "context": {"object": bad}})[0], 400, bad)
+        self.assertEqual(len(self.requests()), before, "a refused object asks nothing")
+        status, job = self.post("/api/claude/ask", {"prompt": "What does it show?", "context": {"object": obj}})
+        self.assertEqual(status, 200, job)
+        argv = wait_for(lambda: next((a for a, _ in self.claude.calls if a[2].endswith("What does it show?")), None))
+        self.assertIn('this figure in the app: "Grand-average ERP" (id "fig-erp", level project)', argv[2])
+        self.assertEqual(self.post("/api/claude/ask", {"prompt": "x", "context": {"object": {"kind": "task"}}})[0], 400)
+        self.assertEqual(self.post("/api/ai/session?screen=1", {"prompt": "x", "context": {"object": obj}})[0], 403)
 
     # ── triage and health drafts ──
 

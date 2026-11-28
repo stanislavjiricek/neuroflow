@@ -137,7 +137,8 @@ run, whose answer streams into the app, or this live session, through the bridge
 `kind: fix`. In what follows, `<ai>` means `python <phase-app skill base dir>/scripts/app_area_ai.py`.
 
 1. Read the thread file. The question is its last line with `role: user`: its `prompt` and its `context` (the view
-   the person was on, and for a fix the files). Without the mod, record the request as taken first with
+   the person was on; `object`, `{kind, id, level?, project?, title}`, when they asked about one card, page, figure
+   or other object: look it up and answer about it; and for a fix the files). Without the mod, record the request as taken first with
    `app.py mark --id {request} --status taken --json` (**The bridge**); the mod already did when the person took it.
 2. Answer it here, as any question in this session: the project's rules hold. For a fix, find the cause and fix it
    as neuroflow's rules say. Anything that leaves the machine (a push, an upload) still needs the person's yes in
