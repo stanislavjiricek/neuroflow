@@ -19,6 +19,7 @@ import { CelebrationRing, PulseRing } from './rings'
 import { PULSE_WORD, STATUS, toCelebrate } from './team-model'
 import { relativeDay, shortDate, when } from './time'
 import type { FeedEntry, HealthStatus, Milestone, ProjectHealth, Pulse, Review, SavedView, TeamHealth } from './types'
+import { HiveScope } from '../HiveScope'
 import './team.css'
 
 const SEEN_KEY = 'nf-app-celebrated'
@@ -383,11 +384,12 @@ export function Team(_: { peek?: boolean }) {
   return (
     <div class="ap-view ap-team">
       <PageHead title="Team" sub="How the team’s projects are doing and what happened, for the team as a whole." />
-      {hives.length > 1 && (
+      {hives.length > 1 ? (
         <nav class="ap-tabs" aria-label="Hives">
           {hives.map(h => <Link key={h.level} to={href('/team', { hive: h.level })} class={`ap-tab${h.level === level ? ' is-current' : ''}`} aria-current={h.level === level ? 'page' : undefined}>{h.name}</Link>)}
+          <HiveScope compact />
         </nav>
-      )}
+      ) : <div class="ap-team__scope"><HiveScope /></div>}
       {level && teamApi.health(level).data.value && <Celebrations health={teamApi.health(level).data.value!} />}
       <div class="ap-team__top">
         <Section label="Lab pulse">
