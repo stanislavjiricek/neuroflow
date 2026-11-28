@@ -128,5 +128,20 @@
     "statement": "Vitest and Playwright files outside hooks/mod are *.spec.ts(x); repo check V19 fails on a *.test.ts(x) elsewhere",
     "source": "maintainer session | 2026-11-28",
     "reasoning": "`claude plugin test .` runs every *.test.ts(x) in the plugin as a mod test and failed on the app's web tests"
+  },
+  {
+    "statement": "The app's header has one Sync button (Shift+S): it pulls every repository and sends everything waiting in the flowie and the hives; it names every file it sends and POST /api/sync/all carries exactly that list, so the press is the EGRESS-CONFIRM yes. The project is only pulled",
+    "source": "maintainer session | 2026-11-28",
+    "reasoning": "The person wanted one global sync for everything; a list that changed meanwhile sends nothing, so nothing unseen leaves"
+  },
+  {
+    "statement": "Everything live per hive: the person's app_live_all in user.yaml and the team's live: all in app/app.json; then every change the app writes there leaves on its own (trailer category 'change' for writes of no live category); live: all includes live: on",
+    "source": "maintainer session | 2026-11-28",
+    "reasoning": "The person: the app should be fully live when you want it; two yeses keep it a team decision, as live sync already was"
+  },
+  {
+    "statement": "Offline: /app --offline and Go offline/online in the app stop every check, pull and push (flowie and live sync included) until switched off; serve --no-sync stays for tests only",
+    "source": "maintainer session | 2026-11-28",
+    "reasoning": "The person wanted to try the new version on real data without anything leaving for GitHub"
   }
 ]
