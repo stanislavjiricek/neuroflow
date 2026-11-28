@@ -9,6 +9,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -566,9 +567,14 @@ class CentreTest(AiBase):
     def test_app_py_session_end_removes_a_heartbeat(self) -> None:
         app_cli = fx.load("app")
         path = heartbeat(self.home, "s-1", self.project)
+        left = heartbeat(self.home, "s-crashed", self.project)
+        live = heartbeat(self.home, "s-other", self.second)
+        os.utime(left, (time.time() - 2 * 86400, time.time() - 2 * 86400))
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(app_cli.main(["session-end", "--home", str(self.home), "--session", "s-1", "--json"]), 0)
             self.assertFalse(path.exists())
+            self.assertFalse(left.exists(), "a heartbeat a crash left a day ago goes too")
+            self.assertTrue(live.exists(), "another live session's stays")
             self.assertEqual(app_cli.main(["session-end", "--home", str(self.home), "--session", "s-1"]), 1)
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(app_cli.main(["session-end", "--home", str(self.home), "--session", "../x"]), 2)
@@ -623,6 +629,8 @@ class CentreTest(AiBase):
     def test_give_goes_to_the_live_session_of_that_project_when_its_heartbeat_is_fresh(self) -> None:
         heartbeat(self.home, "s-2", self.second)
         heartbeat(self.home, "s-old", self.project, age=40)
+        self.assertEqual((self.get("/api/ai/agent?project=second-study")[1]["live_session"], self.get("/api/ai/agent")[1]["live_session"]),
+                         (True, False))
         status, result = self.post("/api/ai/give", {"project": "second-study", "slug": "clean-eeg"})
         self.assertEqual((status, result["route"]), (200, "session"), result)
         row = self.requests()[-1]
@@ -638,10 +646,12 @@ class CentreTest(AiBase):
     def test_give_makes_a_new_task_from_a_title_with_the_object_in_its_notes(self) -> None:
         heartbeat(self.home, "s-1", self.project)
         obj = {"kind": "figure", "id": "fig-erp", "level": "project", "title": "Grand-average ERP"}
-        status, result = self.post("/api/ai/give", {"title": "Check the y axis", "notes": "Units are µV.", "object": obj, "to": "background"})
+        status, result = self.post("/api/ai/give", {"title": "Check the y axis", "notes": "Units are µV.", "object": obj, "to": "background",
+                                                    "limits": [{"metric": "turns", "max": 7, "per": "run"}]})
         self.assertEqual((status, result["route"]), (200, "background"), result)
         text = self.task(result["slug"]).read_text(encoding="utf-8")
         self.assertIn("owner: agent", text)
+        self.assertIn('"max": 7', text, "the give dialog's limits")
         self.assertIn("Units are µV.", text)
         self.assertIn("About: figure “Grand-average ERP” (fig-erp, project)", text)
         for bad in ({"title": "x", "to": "machine"}, {"title": "x", "object": {"kind": "spaceship", "id": "x", "title": "y"}},

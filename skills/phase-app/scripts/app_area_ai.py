@@ -1209,7 +1209,10 @@ def get_agent(app, ctx, query, body) -> dict:
         view = item_view(app.home, item, known, names)
         view.update(shown_state(item, live))
         items.append(view)
-    return {"project": root is not None or ctx.root is not None, **base, "items": items}
+    out = {"project": root is not None or ctx.root is not None, **base, "items": items}
+    if root is not None:
+        out["live_session"] = session_fresh(app.home, root, app.clock())
+    return out
 
 
 def assign(app, ctx, query, body) -> dict:
@@ -1501,7 +1504,8 @@ def give(app, ctx, query, body) -> dict:
     """Routes a task to Claude: `to: auto` (the default) gives it to the project's live Claude Code session when its
     heartbeat is fresh (through the bridge), else to the background queue; `session` or `background` choose. A
     `title` (with `notes`) makes a new project task first, through tasks.py; `object` adds what it is about to the
-    notes. Answers `{route, slug, project, item}`."""
+    notes; `tools`, `limits` and `data` (optional) set the agent block as assign does, else a task keeps the block it
+    has. Answers `{route, slug, project, item}`."""
     private(ctx)
     root = target_root(app, ctx, body.get("project"))
     to = body.get("to") or "auto"
@@ -1523,6 +1527,7 @@ def give(app, ctx, query, body) -> dict:
         given["slug"] = slug
     else:
         given["title"] = body.get("title")
+    given.update({k: body[k] for k in ("tools", "limits", "data") if k in body})  # what the give dialog chose
     if obj:
         notes = (notes.strip() + "\n\n" if notes.strip() else "") + object_line(obj)
     if notes.strip():
