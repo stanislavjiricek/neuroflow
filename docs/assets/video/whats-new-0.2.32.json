@@ -1,6 +1,6 @@
 {
   "version": "0.2.32",
-  "duration": "7:17",
+  "duration": "7:48",
   "size_mb": 24.8,
   "chapters": [
     {
@@ -8,77 +8,77 @@
       "title": "What's new"
     },
     {
-      "at": "0:31",
+      "at": "0:33",
       "title": "The app (beta)",
       "covers": "/app, the neuroflow app (beta) — a local app beside Claude Code"
     },
     {
-      "at": "1:20",
+      "at": "1:22",
       "title": "Meetings",
       "covers": "Meetings — recurring series whose dates appear on their own"
     },
     {
-      "at": "2:09",
+      "at": "2:11",
       "title": "Claude takes tasks",
       "covers": "Claude takes tasks — give any task to Claude from the app"
     },
     {
-      "at": "3:04",
+      "at": "3:10",
       "title": "Other machines",
       "covers": "Other machines — list your lab servers in user.yaml"
     },
     {
-      "at": "3:26",
+      "at": "3:32",
       "title": "The team in the app",
       "covers": "The team in the app — a lounge with rooms"
     },
     {
-      "at": "3:50",
+      "at": "3:56",
       "title": "Knowledge in the app",
       "covers": "Knowledge in the app — the wiki as a ring"
     },
     {
-      "at": "4:17",
+      "at": "4:23",
       "title": "Lab operations in the app",
       "covers": "Lab operations in the app — run mode for a participant's session"
     },
     {
-      "at": "4:47",
+      "at": "4:53",
       "title": "glia",
-      "covers": "/glia — a per-project folder watcher"
+      "covers": "/glia — always-on agents you deploy on your machines"
     },
     {
-      "at": "5:19",
+      "at": "5:50",
       "title": "Memory that finds things",
       "covers": "Memory that finds things — a recall index"
     },
     {
-      "at": "5:40",
+      "at": "6:12",
       "title": "What's new: /news",
       "covers": "/news — after an update, the band says what's new"
     },
     {
-      "at": "5:59",
+      "at": "6:30",
       "title": "Tasks",
       "covers": "Tasks — pointer tasks: a hive task on your flowie board"
     },
     {
-      "at": "6:19",
+      "at": "6:51",
       "title": "Outside a project",
       "covers": "/flowie, /hive and /meeting work outside a project"
     },
     {
-      "at": "6:28",
+      "at": "7:00",
       "title": "The mod",
       "covers": "The mod — runs on the newest Claude Code"
     },
     {
-      "at": "6:51",
+      "at": "7:23",
       "title": "The workbench is gone",
       "covers": "The claude.ai workbench is gone — /app replaces it"
     },
     {
-      "at": "7:04",
+      "at": "7:35",
       "title": "Try it: /neuroflow:app"
     }
   ]

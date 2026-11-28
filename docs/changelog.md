@@ -12,11 +12,11 @@ Every neuroflow release, newest first. The README on GitHub shows only the newes
 **Try:** `/neuroflow:app`
 
 <figure class="nf-video" id="whats-new-0.2.32" data-chapters="../assets/video/whats-new-0.2.32.json">
-<video controls preload="none" playsinline width="1920" height="1080" poster="../assets/video/whats-new-0.2.32.jpg" aria-label="What's new in neuroflow 0.2.32, 7 minutes 17 seconds">
+<video controls preload="none" playsinline width="1920" height="1080" poster="../assets/video/whats-new-0.2.32.jpg" aria-label="What's new in neuroflow 0.2.32, 7 minutes 48 seconds">
 <source src="../assets/video/whats-new-0.2.32.mp4" type="video/mp4">
 <a href="https://github.com/stanislavjiricek/neuroflow/releases/download/whats-new-0.2.32/whats-new-0.2.32.mp4">Download the video (MP4, 24.8 MB)</a>
 </video>
-<figcaption>What's new in 0.2.32, 7:17: every change below, chapter by chapter. The voice is synthetic. <a href="https://github.com/stanislavjiricek/neuroflow/releases/download/whats-new-0.2.32/whats-new-0.2.32.mp4">Download the MP4</a> (24.8 MB).</figcaption>
+<figcaption>What's new in 0.2.32, 7:48: every change below, chapter by chapter. The voice is synthetic. <a href="https://github.com/stanislavjiricek/neuroflow/releases/download/whats-new-0.2.32/whats-new-0.2.32.mp4">Download the MP4</a> (24.8 MB).</figcaption>
 </figure>
 
 - **[`/app`](commands/app.md), the neuroflow app (beta)** — a local app beside Claude Code, opened in a moment with nothing to install: Home, Project, Board, Inbox, the task drawer, News, Health and Settings in neuroflow's look, with the ring in every view. It runs on `127.0.0.1` behind a one-time sign-in and works over plain git (no GitHub API): a status light per repository, one Sync button (`Shift+S`) that pulls everything and names every file it sends, live sync per hive (narrow, or everything when you and your team both want it), and `--offline` to try it on your real data while nothing leaves. Conflicts are settled by the files' shape, a field-level merge driver, then Claude, then you. It is a beta: try it with your team and tell us what breaks ([`/fails`](commands/fails.md))
