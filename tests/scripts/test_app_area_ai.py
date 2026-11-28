@@ -29,6 +29,8 @@ app_server = fx.load("app_server")
 ai = fx.load("app_area_ai")
 areas = fx.load("app_areas")
 
+BOARD_REPORT = ("Done.\n\n## Summary\nArchived the task and noted why.\n\n## Board actions\n- archive\n"
+                "- note The trip is booked\n- set due=2026-12-24\n- delete everything\n- set agent={}\n")
 REPORT = "Plotted the grand averages.\n\n## Summary\nWrote analysis/plot_erps.py.\n\n## Open questions\n- Which baseline window?\n- none\n"
 
 
@@ -41,6 +43,8 @@ class FakeClaude:
         self.gate: threading.Event | None = None
         self.lock = threading.Lock()
         self.report = REPORT  # what an agent run ends with
+        self.writes = True  # whether an agent run changes a file
+        self.board_report = BOARD_REPORT  # what a board run (the Claude button on a flowie or hive task) answers
 
     def __call__(self, argv, cwd, on_line, stop) -> int:
         with self.lock:
@@ -53,12 +57,16 @@ class FakeClaude:
         if self.gate is not None and "neuroflow agent" in prompt:
             self.gate.wait(10)
         if "neuroflow agent" in prompt:
-            (Path(cwd) / "analysis").mkdir(exist_ok=True)
-            run = sum(1 for a, _ in self.calls if "neuroflow agent" in a[2])
-            (Path(cwd) / "analysis" / "plot_erps.py").write_text(f"# run {run}\nprint('erps')\n", encoding="utf-8")
+            if self.writes:
+                (Path(cwd) / "analysis").mkdir(exist_ok=True)
+                run = sum(1 for a, _ in self.calls if "neuroflow agent" in a[2])
+                (Path(cwd) / "analysis" / "plot_erps.py").write_text(f"# run {run}\nprint('erps')\n", encoding="utf-8")
             on_line(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "Working <b>on</b> it"}]}}))
             on_line(json.dumps({"type": "result", "subtype": "success", "result": self.report, "num_turns": 3,
                                 "total_cost_usd": 0.12, "usage": {"input_tokens": 100, "output_tokens": 50}}))
+            return 0
+        if "pressed the Claude button on one task" in prompt:
+            on_line(json.dumps({"type": "result", "subtype": "success", "result": self.board_report}))
             return 0
         if "triage this inbox" in prompt:
             text = json.dumps([{"id": "assign:project:plot-erps", "action": "agent", "why": "Claude can plot it"},
@@ -807,7 +815,101 @@ class CentreTest(AiBase):
         self.assert_no_folder(text)
 
 
+@unittest.skipUnless(shutil.which("git"), "needs git")
+class BoardRunTest(AiBase):
+    """The Claude button on a flowie or hive task: Claude changes that task on its own board, through the board's
+    write path, and leaves no project task, queue item, worktree or branch behind."""
+
+    def project_tasks(self) -> set[str]:
+        return {p.stem for p in (self.project / ".neuroflow" / "tasks").glob("*/*.md")}
+
+    def board_task(self, root: Path, slug: str) -> Path:
+        found = list((root / "tasks").glob(f"*/{slug}.md"))
+        self.assertEqual(len(found), 1, found)
+        return found[0]
+
+    def give_about(self, level: str, slug: str, title: str, words: str) -> dict:
+        obj = {"kind": "task", "id": slug, "level": level, "title": title}
+        status, result = self.post("/api/ai/give", {"title": words, "object": obj, "to": "auto"})
+        self.assertEqual(status, 200, result)
+        return result
+
+    def test_a_flowie_task_is_changed_on_the_flowie_and_nothing_stays_in_the_project(self) -> None:
+        before = self.project_tasks()
+        result = self.give_about("flowie", "write-intro", "Write the intro", "move to archive")
+        self.assertEqual((result["route"], result["slug"], result["level"], result["item"]), ("board", "write-intro", "flowie", None))
+        rows = wait_for(lambda: (lambda r: r if len(r) == 2 else None)(self.get(f"/api/ai/thread?id={result['thread']}")[1].get("rows", [])))
+        path = self.board_task(self.world["flowie"], "write-intro")
+        self.assertEqual(path.parent.name, "archive")
+        text = path.read_text(encoding="utf-8")
+        self.assertIn("The trip is booked", text)
+        self.assertIn("due: 2026-12-24", text)
+        self.assertNotIn("agent:", text, "set agent is not a board action")
+        self.assertEqual(self.project_tasks(), before, "no stray project task")
+        self.assertEqual(self.get("/api/ai/agent")[1]["items"], [], "no queue item")
+        self.assertFalse((self.home / ".neuroflow" / "app" / "ai" / "worktrees").exists(), "no worktree")
+        self.assertNotIn("agent/", fx.git(self.project, "branch", "--list"), "no branch")
+        argv = next(a for a, _ in self.claude.calls if "pressed the Claude button" in a[2])
+        self.assertIn("Read", argv[argv.index("--allowedTools") + 1:])
+        self.assertIn("Write", argv[argv.index("--disallowedTools") + 1:], "the run itself writes nothing")
+        self.assertIn("Write the intro", argv[2], "the task's file is in the prompt")
+        self.assertEqual(rows[0]["text"], "move to archive")
+        self.assertIn("Archived the task", rows[1]["text"])
+        self.assertIn("- move archive: done", rows[1]["text"])
+        self.assertIn("- set due 2026-12-24: done", rows[1]["text"])
+
+    def test_a_hive_task_is_changed_on_its_hive_and_a_bad_action_is_reported(self) -> None:
+        self.claude.board_report = "## Summary\nMoved it.\n\n## Board actions\n- move to done\n- move nowhere\n- add Book the hotel\n"
+        result = self.give_about("hive:example-lab-hive", "rerun-ica", "Re-run ICA", "mark it done and split off the hotel")
+        rows = wait_for(lambda: (lambda r: r if len(r) == 2 else None)(self.get(f"/api/ai/thread?id={result['thread']}")[1].get("rows", [])))
+        hive = self.world["hive"]
+        self.assertEqual(self.board_task(hive, "rerun-ica").parent.name, "done")
+        self.assertTrue(list((hive / "tasks").glob("*/book-the-hotel.md")), "the split-off task is on the hive board")
+        self.assertIn("- move nowhere: not done", rows[1]["text"])
+
+    def test_a_board_run_is_refused_for_an_unknown_task_or_level_and_on_a_screen(self) -> None:
+        for obj in ({"kind": "task", "id": "nope", "level": "flowie", "title": "x"},
+                    {"kind": "task", "id": "write-intro", "level": "hive:no-such", "title": "x"}):
+            self.assertEqual(self.post("/api/ai/give", {"title": "archive it", "object": obj})[0], 404, obj)
+        obj = {"kind": "task", "id": "write-intro", "level": "flowie", "title": "Write the intro"}
+        self.assertEqual(self.post("/api/ai/give", {"object": obj})[0], 400, "a board run needs the request")
+        self.assertEqual(self.post("/api/ai/give?screen=1", {"title": "archive", "object": obj})[0], 403)
+
+    def test_a_run_that_changed_no_file_leaves_no_worktree_and_is_accepted_without_a_merge(self) -> None:
+        self.claude.writes = False
+        self.assertEqual(self.post("/api/ai/give", {"slug": "plot-erps", "to": "background"})[0], 200)
+        item = self.wait_state("plot-erps", "review")
+        self.assertEqual(item["files"], [])
+        self.assertFalse(ai.worktree_dir(self.home, self.project, "plot-erps").exists())
+        self.assertNotIn("agent/plot-erps", fx.git(self.project, "branch", "--list"))
+        status, result = self.post("/api/ai/agent/accept", {"slug": "plot-erps"})
+        self.assertEqual((status, result["state"], result["merged_into"]), (200, "accepted", None), result)
+        self.assertEqual(self.task("plot-erps").parent.name, "done")
+        self.assertEqual(fx.git(self.project, "rev-parse", "HEAD").strip(), self.head, "nothing merged")
+
+
 class ParseTest(unittest.TestCase):
+    def test_board_actions_are_read_from_their_section_and_unknown_lines_are_dropped(self) -> None:
+        text = ("Sure.\n\n## Summary\nDone it.\n\n## Board actions\n- archive\n* move to review\n1. set owner=ben\n"
+                "- unset due\n- unset title\n- note Booked on Monday\n- add Book the hotel\n- set agent={}\n"
+                "- move ../x\n- explode\n- none\n")
+        self.assertEqual(ai.parse_board_actions(text), [
+            {"op": "move", "value": "archive"}, {"op": "move", "value": "review"},
+            {"op": "set", "field": "owner", "value": "ben"}, {"op": "unset", "field": "due"},
+            {"op": "note", "value": "Booked on Monday"}, {"op": "add", "value": "Book the hotel"}])
+        self.assertEqual(ai.board_summary(text), "Done it.")
+        self.assertEqual(ai.parse_board_actions("## Board actions\n- none\n"), [])
+        self.assertEqual(ai.parse_board_actions("no sections at all"), [])
+        self.assertEqual(len(ai.parse_board_actions("## Board actions\n" + "- archive\n" * 30)), ai.MAX_BOARD_ACTIONS)
+
+    def test_only_a_flowie_or_hive_task_is_a_board_run(self) -> None:
+        self.assertTrue(ai.board_object({"kind": "task", "id": "a", "level": "flowie", "title": "t"}))
+        self.assertTrue(ai.board_object({"kind": "task", "id": "a", "level": "hive:lab", "title": "t"}))
+        for obj in (None, {"kind": "task", "id": "a", "level": "project", "title": "t"}, {"kind": "task", "id": "a", "title": "t"},
+                    {"kind": "page", "id": "a", "level": "flowie", "title": "t"}, {"kind": "task", "id": "A b", "level": "flowie", "title": "t"},
+                    {"kind": "task", "id": "a", "level": "repo:example.org/x/y", "title": "t"}):
+            self.assertFalse(ai.board_object(obj), obj)
+
     def test_the_report_splits_into_summary_and_questions(self) -> None:
         self.assertEqual(ai.parse_report(REPORT), {"kind": "review", "summary": "Plotted the grand averages.\n\nWrote analysis/plot_erps.py.",
                                                    "questions": ["Which baseline window?"], "followups": []})

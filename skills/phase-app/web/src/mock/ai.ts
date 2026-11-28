@@ -322,6 +322,10 @@ export class AiMock {
       if (problem) return err(400, problem)
       return this.machines ? this.machines.give(String(data['machine'] ?? ''), data) : err(404, 'no machines')
     }
+    const about = data['object'] as Record<string, unknown> | undefined
+    if (about !== undefined && !askObjectProblem(about) && about['kind'] === 'task' && /^(flowie|hive:[A-Za-z0-9][A-Za-z0-9._-]{0,99})$/.test(String(about['level'] ?? ''))) {
+      return this.boardRun(about, data['title'] ?? data['notes'])
+    }
     const given = data['project']
     if (given !== undefined && given !== null && given !== '' && (typeof given !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(given))) {
       return err(400, "project must be a project's card id")
@@ -345,6 +349,31 @@ export class AiMock {
     const slug = (answer.json as { slug: string }).slug
     const item = this.items.find(i => i.slug === slug && i.project === project)
     return ok({ route, slug, project, item: item ? this.view(item) : null })
+  }
+
+  /** A board run (POST /api/ai/give about a flowie or hive task): the mock Claude archives the task, or marks it done
+   *  when the words say so, and notes the request; the thread keeps what it did. */
+  private boardRun(obj: Record<string, unknown>, words: unknown): MockAnswer {
+    const level = String(obj['level'])
+    const slug = String(obj['id'])
+    const request = typeof words === 'string' ? words.replace(/\s+/g, ' ').trim() : ''
+    if (!request) return err(400, 'say what Claude should do with the task (1-20000 characters)')
+    const board = this.fx().boards[level]
+    if (!board) return err(404, `no level '${level}' here`)
+    const card = board.cards.find(c => c.slug === slug)
+    if (!card) return err(404, `no task ${slug} on ${level}`)
+    const to = /\bdone\b/i.test(request) ? 'done' : 'archive'
+    const summary = `Moved “${card.title}” to ${to}, as asked.`
+    const thread = this.threadId()
+    const job = this.job(streamLines(`## Summary\n${summary}\n\n## Board actions\n- move ${to}\n`), thread)
+    card.column = to
+    card.folder = to
+    this.emit({ type: 'board', level, changed: [slug], removed: [] })
+    this.threads.set(thread, [
+      { at: new Date().toISOString(), role: 'user', text: request, via: 'background', job, kind: 'board' },
+      { at: new Date().toISOString(), role: 'assistant', text: `${summary}\n\nOn the board:\n- move ${to}: done`, via: 'background', job, code: 0, kind: 'board' },
+    ])
+    return ok({ route: 'board', job, stream: `/api/jobs/${job}/stream`, thread, slug, level, project: null, item: null })
   }
 
   private move(card: Card, to: string): void {
