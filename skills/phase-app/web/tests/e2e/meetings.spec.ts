@@ -152,6 +152,7 @@ test('the projector: large type, the curtain on P, follow-me', async ({ app, req
   await expect(app).toHaveURL(/\/meetings\/projector/)
   const projector = app.getByRole('region', { name: 'Projector' })
   await expect(projector.locator('.ap-projector__curtain')).toContainText('Curtain closed')
+  await expect(projector).toHaveAttribute('data-keys', 'on')
   await keys(app, 'j', 'j', 'j')
   await expect(projector.locator('.ap-projector__kind')).toHaveText('Tension 3 of 5').catch(async (error: unknown) => {
     console.log('projector focus:', await app.evaluate(() => `${document.activeElement?.outerHTML.slice(0, 200)} | ${location.pathname}${location.search}`))

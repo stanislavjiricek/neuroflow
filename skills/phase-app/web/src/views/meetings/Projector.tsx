@@ -5,7 +5,7 @@
 // server never sends those items at all.
 
 import { signal } from '@preact/signals'
-import { useEffect, useRef } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import { Glyph } from '../../design/Glyph'
 import { AgendaRing } from '../../design/rings'
 import { href, navigate, route } from '../../router'
@@ -32,13 +32,15 @@ export function Projector({ peek = false }: { peek?: boolean }) {
   const { stops, current, following: isFollowing, move } = useStops(detail, live, closed)
   const now = useNow(1000)
   const latest = useRef({ move, level, file })
+  /** set once its keys are registered: j, k and the rest answer from then on */
+  const [keysOn, setKeysOn] = useState(false)
   latest.current = { move, level, file }
 
   useEffect(() => {
     if (peek) return
     const active = () => !meetingDialog() && route.value.name === 'projector'
     const back = () => navigate(href(meetingPath(latest.current.level, latest.current.file)))
-    return register([
+    const unregister = register([
       { id: 'projector.j', keys: 'j', label: 'Next item', group: 'Meetings', when: active, run: () => latest.current.move(1) },
       { id: 'projector.right', keys: 'arrowright', label: 'Next item', group: 'Meetings', when: active, run: () => latest.current.move(1), listed: false },
       { id: 'projector.space', keys: 'space', label: 'Next item', group: 'Meetings', when: active, run: () => latest.current.move(1), listed: false },
@@ -48,6 +50,11 @@ export function Projector({ peek = false }: { peek?: boolean }) {
       { id: 'projector.f', keys: 'f', label: 'Follow the presenter', group: 'Meetings', when: active, run: () => { following.value = !following.value } },
       { id: 'projector.escape', keys: 'escape', label: 'Leave the projector', group: 'Meetings', when: active, run: back },
     ])
+    setKeysOn(true)
+    return () => {
+      unregister()
+      setKeysOn(false)
+    }
   }, [])
 
   const at = stops.findIndex(s => s.id === current)
@@ -57,7 +64,7 @@ export function Projector({ peek = false }: { peek?: boolean }) {
   const elapsed = startedAt ? Math.max(0, (now.getTime() - startedAt.getTime()) / 60000) : 0
   const s = detail ? secondsUntil(detail.start, now) : null
   return (
-    <div class="ap-view ap-projector" role="region" aria-label="Projector">
+    <div class="ap-view ap-projector" role="region" aria-label="Projector" data-keys={keysOn ? 'on' : undefined}>
       <Loading q={q} what="the meeting">
         {d => (
           <>
