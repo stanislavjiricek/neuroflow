@@ -89,7 +89,6 @@ interface State {
   files: MeetingFile[]
   /** level|file → handle → rows */
   live: Record<string, Record<string, Row[]>>
-  team: Record<string, boolean>
   created: Record<string, string[]>
   logged: string[]
   series: MockSeries[]
@@ -163,7 +162,6 @@ function makeState(today: string): State {
   return {
     files,
     live: { [lab]: { alex: [{ v: 1, at: `${day(0)}T09:58:00Z`, kind: 'join' }, { v: 1, at: `${day(0)}T09:59:00Z`, kind: 'note', text: 'Room 2.14 is ours until 11:00' }] } },
-    team: { [HIVE]: true },
     created: {},
     logged: [],
     series: [],
@@ -307,12 +305,11 @@ export class MeetingsMock {
   }
 
   private consent(level: string) {
-    if (!level.startsWith('hive:')) return { person: false, team: false, live: false, presence: false }
+    if (!level.startsWith('hive:')) return { person: false, live: false, presence: false }
     const user = this.fx.settings.user
     const list = Array.isArray(user['app_live']) ? user['app_live'] as string[] : []
     const person = list.includes(HIVE_REPO)
-    const team = !!this.state.team[level]
-    return { person, team, live: person && team, presence: user['app_presence'] === 'on' }
+    return { person, live: person, presence: user['app_presence'] === 'on' }
   }
 
   // ── GET /api/meetings/all ──

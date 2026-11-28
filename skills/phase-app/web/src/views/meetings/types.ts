@@ -211,7 +211,6 @@ export interface LiveLine {
 
 export interface Consent {
   person: boolean
-  team: boolean
   live: boolean
   presence: boolean
 }

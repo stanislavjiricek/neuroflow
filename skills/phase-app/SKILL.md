@@ -119,8 +119,8 @@ JSON; errors are `{error, finding?}` with a 4xx or 5xx status. Levels are `proje
   is the person's code: the app never rebases it.
 - **What leaves on its own** (a 2 s debounce): the flowie's changes (the person's private repository — the EGRESS-CONFIRM
   exception for the flowie) and, in a hive, only what the live-sync consent covers (neuroflow-core → **Live sync**):
-  the narrow categories, or every change the app writes there under **everything live** (the person's `app_live_all`
-  and the team's `live: all`; a write of no live category is marked `change`). A live commit carries a
+  the narrow categories, or every change the app writes there under **everything live** (the person's `app_live_all`,
+  their choice alone; a write of no live category is marked `change`). A live commit carries a
   `Neuroflow-Live: {category}` trailer, and only an unbroken run of them right above the upstream is pushed — a commit
   nobody confirmed below them holds them back.
 - **Everything else waits** in `pending` — a hive change the consent does not cover stays uncommitted, a project change
