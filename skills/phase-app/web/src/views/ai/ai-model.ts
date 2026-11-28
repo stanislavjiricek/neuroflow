@@ -2,8 +2,9 @@
 // form makes, the text of a streamed `claude -p` line, the context an ask carries, and how a triage
 // suggestion reads.
 
-import type { AgentBlock, AgentItem, AgentState, TriageAction } from '../../api/ai'
+import type { AgentBlock, AgentItem, AgentState, GiveBody, GiveResult, TriageAction } from '../../api/ai'
 import type { GlyphName } from '../../design/Glyph'
+import { givesSlug, objectText, type AskObject } from './ask-object'
 
 export const AGENT = 'agent'
 
@@ -123,6 +124,23 @@ export function askContext(route: { name: string; query: URLSearchParams }, task
 /** "About: Board · project · task plot-erps" under the ask field. */
 export function describeContext(ctx: Record<string, string>): string {
   return [ctx['view'], ctx['level'], ctx['phase'] && `phase ${ctx['phase']}`, ctx['task'] && `task ${ctx['task']}`].filter(Boolean).join(' · ')
+}
+
+/** Where a given task went, as the panel and the toast say it. */
+export function giveWords(result: GiveResult, projectName: string): string {
+  if (result.route === 'session') return `to your Claude Code session in ${projectName}`
+  if (result.route === 'machine') return `sent to ${result.item?.machine ?? 'another machine'}`
+  return 'queued in the background'
+}
+
+/** The body of "Give a task" (POST /api/ai/give): a project task goes as its slug; anything else becomes a new task
+ *  "{instruction}" with the object as its note; without an object, the note says which view it came from. */
+export function giveBody(instruction: string, object: AskObject | undefined, context: Record<string, string>): GiveBody | null {
+  if (object && givesSlug(object)) return { ...(object.project ? { project: object.project } : {}), slug: object.id, to: 'auto' }
+  const title = instruction.replace(/\s+/g, ' ').trim()
+  if (!title) return null
+  if (!object) return { title, notes: `Given from the ${describeContext(context) || 'app'} view of the neuroflow app.`, to: 'auto' }
+  return { ...(object.project ? { project: object.project } : {}), title, notes: objectText(object), object, to: 'auto' }
 }
 
 export const TRIAGE_WORD: Record<TriageAction, string> = {

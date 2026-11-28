@@ -5,18 +5,21 @@
 
 import { signal } from '@preact/signals'
 import { apiUrl, describeError, postJson } from '../../api/client'
-import { aiApi, type AgentItem, type AssignResult, type JobStart, type SessionAsk } from '../../api/ai'
+import { aiApi, type AgentItem, type AssignResult, type GiveBody, type GiveResult, type JobStart, type SessionAsk } from '../../api/ai'
 import { api, boardUrl } from '../../store/data'
 import { invalidate, query } from '../../store/query'
 import { toast } from '../../store/toasts'
 import type { Board } from '../../api/types'
-import { blockFrom, type AssignForm } from './ai-model'
+import { blockFrom, giveWords, type AssignForm } from './ai-model'
+import type { AskObject } from './ask-object'
 
 // ── the ask panel ─────────────────────────────────────────────────────────────────────────────
 export interface AskState {
   /** the thread the panel shows; null for a new question */
   thread: string | null
   context: Record<string, string>
+  /** the one object the question is about (Claude on any object), sent as `context.object` */
+  object?: AskObject
   /** a question to put in the field (a suggestion), never sent on its own */
   draft?: string
 }
@@ -73,7 +76,7 @@ function threadsChanged(thread?: string | null): void {
 }
 
 /** A background run: the answer streams into the panel and is kept in the thread. */
-export async function askBackground(prompt: string, context: Record<string, string>, thread: string | null): Promise<JobStart | null> {
+export async function askBackground(prompt: string, context: Record<string, unknown>, thread: string | null): Promise<JobStart | null> {
   try {
     const result = await postJson<JobStart>('/api/claude/ask', { prompt, context, ...(thread ? { thread } : {}) })
     threadsChanged(result.thread)
@@ -86,7 +89,7 @@ export async function askBackground(prompt: string, context: Record<string, stri
 }
 
 /** The live Claude Code session: the bridge offers `/neuroflow:app --ask {thread}` there. */
-export async function askSession(prompt: string, context: Record<string, string>, thread: string | null): Promise<SessionAsk | null> {
+export async function askSession(prompt: string, context: Record<string, unknown>, thread: string | null): Promise<SessionAsk | null> {
   try {
     const result = await postJson<SessionAsk>('/api/ai/session', { prompt, context, ...(thread ? { thread } : {}) })
     threadsChanged(result.thread)
@@ -181,6 +184,24 @@ async function agentAction(action: 'accept' | 'changes' | 'reject' | 'cancel' | 
 
 export const accept = (item: AgentItem) => agentAction('accept', item)
 export const askChanges = (item: AgentItem, comments: string) => agentAction('changes', item, { comments })
+/** "Give a task": POST /api/ai/give routes it to the live session or the background queue; the toast says where. */
+export async function give(body: GiveBody): Promise<GiveResult | null> {
+  try {
+    const result = await postJson<GiveResult>('/api/ai/give', body)
+    agentChanged()
+    toast(`Given to Claude: ${giveWords(result, projectName(result.project))}`)
+    return result
+  } catch (error) {
+    toast(`Could not give it to Claude: ${describeError(error)}`, { kind: 'error' })
+    return null
+  }
+}
+
+/** A project's name from its card id (Home lists them); the id itself when Home has not loaded. */
+export function projectName(card: string): string {
+  return api.home().data.value?.projects.find(p => p.card === card)?.name ?? card
+}
+
 export const reject = (item: AgentItem) => agentAction('reject', item)
 export const cancelAgent = (item: AgentItem) => agentAction('cancel', item)
 export const retryAgent = (item: AgentItem) => agentAction('retry', item)

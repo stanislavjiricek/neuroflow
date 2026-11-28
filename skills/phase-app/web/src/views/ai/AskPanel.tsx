@@ -1,15 +1,18 @@
 // The ask panel: a question about what is on the screen, answered by a background run (streamed in
 // here) or by the live Claude Code session (the request waits there for the person). The thread is
-// kept in the flowie; the AI view lists every thread.
+// kept in the flowie; the AI view lists every thread. Opened about one object (Claude on any object),
+// it shows that object as a chip, sends it as `context.object`, and can give Claude a task about it
+// instead (Give a task → POST /api/ai/give), saying where the task went.
 
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { aiApi, type ThreadRow } from '../../api/ai'
+import { aiApi, type GiveResult, type ThreadRow } from '../../api/ai'
 import { Glyph } from '../../design/Glyph'
 import { when } from '../../lib/dates'
 import { Dialog } from '../../shell/Dialog'
 import { Kbd } from '../../shell/Link'
-import { answerOf, describeContext } from './ai-model'
-import { askBackground, askOpen, askSession, jobs, watchJob } from './ai-store'
+import { answerOf, describeContext, giveBody, giveWords } from './ai-model'
+import { askBackground, askOpen, askSession, give, jobs, projectName, watchJob } from './ai-store'
+import { KIND_WORD, givesSlug, type AskObject } from './ask-object'
 
 function Row({ row }: { row: ThreadRow }) {
   const live = row.job ? jobs.value[row.job] : undefined
@@ -50,17 +53,27 @@ export function ThreadRows({ id, pending }: { id: string; pending?: string | nul
   )
 }
 
-function AskBody() {
-  const state = askOpen.value!
-  const [text, setText] = useState(state.draft ?? '')
-  const [thread, setThread] = useState<string | null>(state.thread)
+/** The object the panel is about, as a chip: its kind and its title. */
+function ObjectChip({ object }: { object: AskObject }) {
+  return (
+    <p class="ap-askobj" id="ap-ask-object">
+      <span class="ap-label">About</span>
+      <span class="ap-askobj__chip"><span class="ap-askobj__kind">{KIND_WORD[object.kind]}</span> <span class="ap-askobj__title">{object.title}</span></span>
+    </p>
+  )
+}
+
+function AskForm({ context, object, draft }: { context: Record<string, string>; object?: AskObject; draft?: string }) {
+  const [text, setText] = useState(draft ?? '')
+  const [thread, setThread] = useState<string | null>(askOpen.value?.thread ?? null)
   const [pending, setPending] = useState<string | null>(null)
   const field = useRef<HTMLTextAreaElement>(null)
-  const about = describeContext(state.context)
+  const about = describeContext(context)
   const send = async (where: 'background' | 'session') => {
     const prompt = text.trim()
     if (!prompt) return
-    const result = where === 'background' ? await askBackground(prompt, state.context, thread) : await askSession(prompt, state.context, thread)
+    const ctx = object ? { ...context, object } : context
+    const result = where === 'background' ? await askBackground(prompt, ctx, thread) : await askSession(prompt, ctx, thread)
     if (!result) return
     setText('')
     setThread(result.thread)
@@ -69,11 +82,7 @@ function AskBody() {
     field.current?.focus()
   }
   return (
-    <div class="ap-ask">
-      <div class="ap-drawer__bar">
-        <h2 class="ap-label" id="ap-ask-title">Ask Claude</h2>
-        <button type="button" class="ap-btn is-quiet is-small" onClick={() => (askOpen.value = null)}>Close <Kbd keys="escape" /></button>
-      </div>
+    <>
       {thread && <ThreadRows id={thread} pending={pending} />}
       <form class="ap-ask__form" onSubmit={e => { e.preventDefault(); void send('background') }}>
         <label class="ap-field">
@@ -82,7 +91,7 @@ function AskBody() {
             ref={field}
             rows={3}
             value={text}
-            placeholder="Why did ICA keep so few components for sub-07?"
+            placeholder={object ? `What do you want to know about this ${KIND_WORD[object.kind]}?` : 'Why did ICA keep so few components for sub-07?'}
             onInput={e => setText((e.currentTarget as HTMLTextAreaElement).value)}
             onKeyDown={e => {
               if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void send('background') }
@@ -96,6 +105,91 @@ function AskBody() {
         </div>
         <p class="ap-quiet ap-ask__note">In the background, Claude reads the project and answers here. In Claude Code, the question waits in your live session until you start it.</p>
       </form>
+    </>
+  )
+}
+
+function GiveForm({ context, object }: { context: Record<string, string>; object?: AskObject }) {
+  const [text, setText] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [done, setDone] = useState<GiveResult | null>(null)
+  const itself = !!object && givesSlug(object)
+  const body = giveBody(text, object, context)
+  const send = async () => {
+    if (!body || busy) return
+    setBusy(true)
+    const result = await give(body)
+    setBusy(false)
+    if (!result) return
+    setDone(result)
+    setText('')
+  }
+  return (
+    <form class="ap-ask__form" onSubmit={e => { e.preventDefault(); void send() }}>
+      {itself ? (
+        <p class="ap-ask__give">Claude takes this task as it stands: its title and notes say what to do. It works where it can start now, in your Claude Code session when one is open in the project, otherwise in the background.</p>
+      ) : (
+        <>
+          <label class="ap-field">
+            <span class="ap-label">What Claude should do</span>
+            <textarea
+              rows={3}
+              maxLength={200}
+              value={text}
+              placeholder={object ? `Check this ${KIND_WORD[object.kind]} against the analysis plan` : 'Draft the methods paragraph on the ICA'}
+              onInput={e => setText((e.currentTarget as HTMLTextAreaElement).value)}
+              onKeyDown={e => {
+                if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void send() }
+              }}
+            />
+          </label>
+          <p class="ap-quiet ap-ask__note">
+            {object
+              ? `A new project task with your words as its title and this ${KIND_WORD[object.kind]} as its note. `
+              : 'A new project task with your words as its title. '}
+            It goes to your Claude Code session when one is open in the project, otherwise to the background queue.
+          </p>
+        </>
+      )}
+      <div class="ap-ask__foot">
+        <button type="submit" class="ap-btn" disabled={!body || busy}>
+          {itself ? 'Give this task to Claude' : 'Give the task to Claude'}{!itself && <> <Kbd keys="ctrl+enter" /></>}
+        </button>
+      </div>
+      <p class="ap-ask__where" role="status">
+        {done && <><Glyph name="next" /> Given to Claude: {giveWords(done, projectName(done.project))}.</>}
+      </p>
+    </form>
+  )
+}
+
+function AskBody() {
+  const state = askOpen.value!
+  const [mode, setMode] = useState<'ask' | 'give'>('ask')
+  const object = state.object
+  return (
+    <div class="ap-ask">
+      <div class="ap-drawer__bar">
+        <h2 class="ap-label" id="ap-ask-title">Ask Claude</h2>
+        <button type="button" class="ap-btn is-quiet is-small" onClick={() => (askOpen.value = null)}>Close <Kbd keys="escape" /></button>
+      </div>
+      {object && <ObjectChip object={object} />}
+      {!state.thread && (
+        <fieldset class="ap-choice ap-ask__modes">
+          <legend class="ap-sr">What Claude does</legend>
+          <div class="ap-choice__row">
+            {(['ask', 'give'] as const).map(m => (
+              <label key={m} class={`ap-choice__opt${mode === m ? ' is-on' : ''}`}>
+                <input type="radio" name="ap-ask-mode" value={m} checked={mode === m} onChange={() => setMode(m)} />
+                <span>{m === 'ask' ? 'Ask' : 'Give a task'}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )}
+      {mode === 'ask'
+        ? <AskForm context={state.context} object={object} draft={state.draft} />
+        : <GiveForm context={state.context} object={object} />}
     </div>
   )
 }
@@ -104,7 +198,7 @@ export function AskPanel() {
   const open = askOpen.value
   return (
     <Dialog open={!!open} onClose={() => (askOpen.value = null)} label="Ask Claude" placement="side" class="ap-drawerdlg" focus="textarea">
-      {open && <AskBody key={open.thread ?? 'new'} />}
+      {open && <AskBody key={`${open.thread ?? 'new'}:${open.object ? `${open.object.kind}:${open.object.id}` : ''}`} />}
     </Dialog>
   )
 }
