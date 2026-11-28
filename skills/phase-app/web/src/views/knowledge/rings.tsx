@@ -7,8 +7,9 @@
 import { DIAL, num } from '../../design/ring-geometry'
 import type { GliaDay } from './data'
 import { dialPoint, dialTurn, hourTicks, neighbours, runState, type Graph } from './model'
+import { askAttr } from '../ai/ask-object'
 
-export function WikiGraph({ graph, selected, onPick, size = 360 }: { graph: Graph; selected: string | null; onPick: (path: string) => void; size?: number }) {
+export function WikiGraph({ graph, selected, onPick, level, size = 360 }: { graph: Graph; selected: string | null; onPick: (path: string) => void; level?: string; size?: number }) {
   const R = DIAL
   const c = R.box / 2
   const near = selected ? neighbours(graph, selected) : new Set<string>()
@@ -30,7 +31,7 @@ export function WikiGraph({ graph, selected, onPick, size = 360 }: { graph: Grap
         const state = n.path === selected ? 'is-current' : near.has(n.path) ? 'is-near' : n.degree === 0 ? 'is-alone' : ''
         return (
           <circle key={n.path} class={`kn-graph__dot ${state}`} cx={num(n.x)} cy={num(n.y)} r={n.path === selected ? R.topR * 2.2 : R.dotR * 1.4}
-            data-page={n.path} onClick={() => onPick(n.path)}>
+            data-page={n.path} data-ask={askAttr({ kind: 'page', id: n.path, title: n.title, level })} onClick={() => onPick(n.path)}>
             <title>{n.title}</title>
           </circle>
         )

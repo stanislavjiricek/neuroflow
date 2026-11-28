@@ -19,6 +19,7 @@ import { toast } from '../store/toasts'
 import { inboxItems, isPriority, snoozeUntil } from './inbox-model'
 import { Due, PageHead, Section } from './parts'
 import { TriageBar } from './ai/parts'
+import { askAttr } from './ai/ask-object'
 
 const KIND_WORD: Record<InboxKind, string> = { assignment: 'assigned', mention: 'mention', job: 'job', conflict: 'conflict' }
 
@@ -51,7 +52,9 @@ function openItem(item: InboxItem): void {
 function Row({ item, active, onFocus }: { item: InboxItem; active: boolean; onFocus: () => void }) {
   const ctx = api.context().data.value
   return (
-    <div class={`ap-irow${active ? ' is-active' : ''}`} data-item={item.id}>
+    <div class={`ap-irow${active ? ' is-active' : ''}`} data-item={item.id}
+      data-ask={item.kind === 'assignment' && item.ref ? askAttr({ kind: 'task', id: item.ref, title: item.title, level: item.level })
+        : askAttr({ kind: 'item', id: item.id, title: item.title, level: item.level })}>
       <button type="button" class="ap-irow__main" tabIndex={active ? 0 : -1} onFocus={onFocus} onClick={() => openItem(item)}>
         <span class={`ap-irow__kind is-${item.kind}`}>{KIND_WORD[item.kind]}</span>
         <span class="ap-irow__title" id={`ap-it-${item.id}`}>{item.title}</span>

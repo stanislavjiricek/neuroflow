@@ -10,6 +10,7 @@ import { kapi, write, type GliaFull, type GliaRule } from './data'
 import { limitLine, runState } from './model'
 import { Ask, Confirm, Empty, PressAgain, State, type Tone } from './parts'
 import { GliaDial } from './rings'
+import { askAttr } from '../ai/ask-object'
 
 const RULE_TONE: Record<string, Tone> = {
   active: 'ok', 'limit-wait': 'warn', paused: 'warn', disabled: 'info', 'other-host': 'info',
@@ -109,7 +110,7 @@ function GliaBody({ g, screen }: { g: GliaFull; screen: boolean }) {
               <thead><tr><th scope="col">Rule</th><th scope="col">Kind</th><th scope="col">State</th><th scope="col">Detail</th>{!screen && <th scope="col">Do</th>}</tr></thead>
               <tbody>
                 {g.rules.map(r => (
-                  <tr key={r.id} data-rule={r.id}>
+                  <tr key={r.id} data-rule={r.id} tabIndex={0} data-ask={askAttr({ kind: 'item', id: `glia-rule:${r.id}`, title: `glia rule ${r.id} (${r.state})`, level: 'project' })}>
                     <th scope="row" class="ap-mono">{r.id}</th>
                     <td>{r.kind}</td>
                     <td><State tone={RULE_TONE[r.state] ?? 'info'} word={r.state} /></td>
@@ -147,7 +148,7 @@ function GliaBody({ g, screen }: { g: GliaFull; screen: boolean }) {
               <thead><tr><th scope="col">When</th><th scope="col">Rule</th><th scope="col">Unit</th><th scope="col">State</th><th scope="col">Minutes</th><th scope="col">USD</th></tr></thead>
               <tbody>
                 {[...day.data.value.runs].reverse().map((r, i) => (
-                  <tr key={i}>
+                  <tr key={i} tabIndex={0} data-ask={askAttr({ kind: 'run', id: `${r.rule}@${r.at}`, title: `${r.rule} on ${r.unit}: ${r.status}`, level: 'project' })}>
                     <td>{when(r.at)}</td><th scope="row" class="ap-mono">{r.rule}</th><td class="ap-mono">{r.unit}</td>
                     <td><State tone={RUN_TONE[runState(r.status)]} word={r.status} title={r.error ?? undefined} /></td>
                     <td class="ap-num">{r.minutes ?? '–'}</td><td class="ap-num">{r.usd !== null && r.usd !== undefined ? r.usd.toFixed(2) : '–'}</td>

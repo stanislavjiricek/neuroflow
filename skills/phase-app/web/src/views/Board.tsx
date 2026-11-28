@@ -12,6 +12,7 @@ import { VirtualList } from '../lib/VirtualList'
 import { href, navigate, route } from '../router'
 import { register } from '../shell/keys'
 import { AgentChip } from './ai/parts'
+import { askAttr } from './ai/ask-object'
 import { Kbd, Link } from '../shell/Link'
 import { dialogOpen, openPeek } from '../shell/ui'
 import { api, boardLevels } from '../store/data'
@@ -35,6 +36,7 @@ function CardView({ card, level, ctx, board, today, focused, onFocus }: {
       class={`ap-card${focused ? ' is-focused' : ''}${card.slug.startsWith('new-') ? ' is-pending' : ''}`}
       data-card={card.slug}
       data-column={card.column}
+      data-ask={card.slug.startsWith('new-') ? undefined : askAttr({ kind: 'task', id: card.slug, title: card.title, level, project: card.project })}
       draggable
       tabIndex={focused ? 0 : -1}
       onFocus={onFocus}

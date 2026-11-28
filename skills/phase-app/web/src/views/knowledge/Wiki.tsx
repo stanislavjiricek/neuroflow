@@ -16,6 +16,7 @@ import { kapi, write, type Review, type ReviewCard, type Wiki as WikiData } from
 import { radialGraph, resolveLink } from './model'
 import { Ask, Empty, LevelTabs, Markdown, State, useLevels } from './parts'
 import { WikiGraph } from './rings'
+import { askAttr } from '../ai/ask-object'
 
 export function Wiki({ peek = false }: { peek?: boolean }) {
   const levels = useLevels()
@@ -77,7 +78,7 @@ function WikiBody({ wiki, level, peek }: { wiki: WikiData; level: string; peek: 
   return (
     <div class="kn-wiki__grid">
       <div class="kn-wiki__map">
-        <WikiGraph graph={graph} selected={selected} onPick={open} />
+        <WikiGraph graph={graph} selected={selected} onPick={open} level={level} />
         <p class="ap-quiet kn-small">
           {wiki.pages.length} pages · {graph.edges.length} links{unresolved ? ` · ${unresolved} ${unresolved === 1 ? 'link names' : 'links name'} no page yet` : ''}
         </p>
@@ -89,6 +90,7 @@ function WikiBody({ wiki, level, peek }: { wiki: WikiData; level: string; peek: 
                 {graph.nodes.filter(n => n.group === g.name).map(n => (
                   <li key={n.path}>
                     <button type="button" data-page={n.path} class={`kn-pages__item${n.path === selected ? ' is-current' : ''}`}
+                      data-ask={askAttr({ kind: 'page', id: n.path, title: n.title, level })}
                       aria-current={n.path === selected ? 'true' : undefined} onClick={() => open(n.path)}>
                       <span>{n.title}</span>
                       <span class="ap-quiet kn-small">{n.degree} {n.degree === 1 ? 'link' : 'links'}</span>

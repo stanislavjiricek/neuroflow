@@ -1222,10 +1222,15 @@ class Handler(BaseHTTPRequestHandler):
         if thread is not None and (not isinstance(thread, str) or not THREAD_RE.match(thread)):
             raise DataError(400, "thread must be a thread id (a-z, 0-9, -)")
         thread = thread or datetime.now().strftime("t-%Y%m%d-") + secrets.token_hex(3)
-        context = body.get("context")
+        import app_area_ai  # noqa: PLC0415 - the AI area checks the object a question is about
+
+        context = app_area_ai.checked_context(body.get("context"))
         preface = ""
         if isinstance(context, dict) and context:
             preface = "Context from the neuroflow app: " + json.dumps(context, ensure_ascii=False)[:4000] + "\n\n"
+            about = app_area_ai.object_line(context)
+            if about:
+                preface += about + "\n\n"
         elif isinstance(context, str) and context.strip():
             preface = "Context from the neuroflow app: " + context.strip()[:4000] + "\n\n"
         flowie = app.data.flowie_root()

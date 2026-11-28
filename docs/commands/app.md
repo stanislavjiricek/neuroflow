@@ -186,3 +186,11 @@ switches to a month calendar with the agenda ring of the meeting you pick.
   Claude works on its own branch, never on yours, never pushes, and stays within the limits you set and what your
   project's `ai_processing` allows. When it is done, the task waits in review with a summary, the diff and its open
   questions: accept (merged into your branch), ask for changes, or reject. See [`/tasks`](tasks.md#claude-as-the-assignee).
+- **Claude on anything:** every object the app shows (a card, an inbox item, an agenda item, a wiki page or a dot
+  of the wiki graph, a figure, a glia run or rule, a decision, a roster row, a notification, a finding on the project
+  page) has a *Claude* button that appears when you rest the pointer on it or move the keyboard focus to it, and `a`
+  on a focused object does the same (with nothing in focus, `a` still asks about the whole view). The panel shows
+  the object as a chip and does one of two things. *Ask* sends your question with the object attached, to the
+  background or to your live session. *Give a task* hands Claude the work: a task goes as itself, anything else
+  becomes a new project task with your words as its title and the object as its note. The panel then says where the
+  work went: to your Claude Code session in that project when one is open, otherwise queued in the background.

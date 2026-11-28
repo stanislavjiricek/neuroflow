@@ -13,6 +13,34 @@
 .ap-askbubble .ap-kbd { color: var(--ap-quieter); }
 @media (max-width: 600px) { .ap-askbubble span, .ap-askbubble .ap-kbd { display: none; } .ap-askbubble { padding: 0 var(--ap-3); } }
 
+/* Claude on any object: one button at the hovered or focused object, and the object as a chip in the panel */
+.ap-askhere {
+  position: fixed; top: 0; left: 0; z-index: 15; visibility: hidden;
+  display: inline-flex; align-items: center; gap: var(--ap-1); min-width: 24px; min-height: 24px; padding: 0 var(--ap-2);
+  border: 1px solid var(--ap-rule-strong); border-radius: var(--ap-r-pill); background: var(--ap-panel); color: var(--ap-ink);
+  font: 500 var(--ap-t-small) / 1 var(--ap-sans); cursor: pointer;
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--ap-stage) 60%, transparent);
+}
+.ap-askhere.is-placed { visibility: visible; }
+.ap-askhere:hover { border-color: var(--ap-quiet); }
+.ap-askhere:focus-visible { outline: 2px solid var(--ap-ink); outline-offset: 2px; }
+.ap-askhere .ap-kbd { color: var(--ap-quiet); }
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion='reduce']) .ap-askhere.is-placed { animation: ap-askhere-in var(--ap-fast) var(--ap-ease); }
+}
+@keyframes ap-askhere-in { from { opacity: 0; } to { opacity: 1; } }
+
+.ap-askobj { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ap-2); margin: 0; }
+.ap-askobj__chip {
+  display: inline-flex; align-items: baseline; gap: var(--ap-2); max-width: 100%; padding: var(--ap-1) var(--ap-3);
+  border: 1px solid var(--ap-rule-strong); border-radius: var(--ap-r-pill); font-size: var(--ap-t-data); color: var(--ap-ink);
+}
+.ap-askobj__kind { font: 400 var(--ap-t-micro) / 1 var(--ap-mono); color: var(--ap-quiet); white-space: nowrap; }
+.ap-askobj__title { overflow-wrap: anywhere; }
+.ap-ask__modes { margin: 0; }
+.ap-ask__give { margin: 0; font-size: var(--ap-t-data); color: var(--ap-body); }
+.ap-ask__where { display: flex; align-items: center; gap: var(--ap-2); margin: 0; min-height: var(--ap-l-data); font-size: var(--ap-t-data); color: var(--ap-ink); }
+
 .ap-ask, .ap-assign { display: flex; flex-direction: column; gap: var(--ap-4); padding: var(--ap-5) var(--ap-6) var(--ap-8); }
 .ap-ask__form { display: flex; flex-direction: column; gap: var(--ap-3); }
 .ap-ask textarea, .ap-assign textarea, .ap-agent textarea {
