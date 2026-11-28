@@ -163,6 +163,7 @@ nav:
   - The harness:
       - The neuroflow mod: concepts/mods.md
       - Background runs (glia): concepts/glia.md
+      - The neuroflow app: concepts/app.md
       - Hooks: concepts/hooks.md
       - Design record: concepts/design-record.md
   - Agents:

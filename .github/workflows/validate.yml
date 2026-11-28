@@ -79,15 +79,38 @@ jobs:
         if: ${{ !cancelled() }}
         run: python scripts/automation/mod_policy.py
 
+  scripts-os:
+    # The skill scripts and the app server on the three systems people run them on (the full validate job
+    # runs on Linux): paths, line endings, process groups and windowless children differ on each.
+    name: Unit tests on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Unit tests (scripts, repo checks, app server)
+        run: python -m unittest discover -s tests -p "test_*.py"
+
   app-web:
     # The /app frontend (skills/phase-app/web). Users install nothing: the build in
-    # skills/phase-app/assets/app/ is committed, so a clean rebuild must reproduce it byte for byte.
-    # Then the unit tests (Vitest) and the end-to-end, axe, speed and visual tests (Playwright,
-    # Chromium only, headless) against `vite preview` with the mock API. Chromium is installed on the
-    # runner, never in the repo. Visual baselines are kept per operating system in
-    # tests/__screenshots__/; a missing one is written and uploaded with the report.
-    name: /app frontend (build, unit, end-to-end, axe, visual)
-    runs-on: ubuntu-latest
+    # skills/phase-app/assets/app/ is committed, so a clean rebuild must reproduce it byte for byte
+    # (checked on Linux). Then the unit tests (Vitest) and the end-to-end, axe, speed and visual tests
+    # (Playwright, Chromium only, headless) against `vite preview` with the mock API, on all three
+    # systems. Chromium is installed on the runner, never in the repo. Visual baselines are kept per
+    # operating system in tests/__screenshots__/; a missing one is written and uploaded with the report.
+    name: /app frontend on ${{ matrix.os }} (build, unit, end-to-end, axe, visual)
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
     defaults:
       run:
         working-directory: skills/phase-app/web
@@ -107,6 +130,8 @@ jobs:
         run: npm run typecheck
 
       - name: The committed build matches a clean rebuild
+        if: ${{ matrix.os == 'ubuntu-latest' }}
+        shell: bash
         run: |
           npm run build
           git diff --exit-code -- ../assets/app
@@ -115,6 +140,10 @@ jobs:
       - name: Unit tests (Vitest)
         if: ${{ !cancelled() }}
         run: npm test
+
+      - name: Build (for the end-to-end tests on Windows and macOS)
+        if: ${{ matrix.os != 'ubuntu-latest' }}
+        run: npm run build
 
       - name: Install Chromium for Playwright (on the runner)
         if: ${{ !cancelled() }}
@@ -128,7 +157,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
-          name: app-web-playwright
+          name: app-web-playwright-${{ matrix.os }}
           path: |
             skills/phase-app/web/playwright-report/
             skills/phase-app/web/test-results/

@@ -249,6 +249,23 @@ The mod's views (`hooks/mod/features/views.tsx`, `user.tsx`) draw this look with
 - **Type:** the mark heads each view before its name, in the text colour and never bold — the wordmark on the dashboard (`◌ neuroflow`), then `◌ tasks`, `◌ switch phase`, `◌ wiki cards`, `◌ X-ray`, `◌ living paper`; section labels are UPPERCASE and dim (`PHASE`, `NEEDS ATTENTION`, `INBOX 2`); a rule (`─`) sets off the body, with a heavy segment (`━`) under the shown tab; board columns have round corners (`╭╮╰╯`); text cut to its room ends in `…`; key legends are dim.
 - **Layout:** from the body's width — narrow under 56 cells, medium to 89, wide from 90 — and the terminal's height (compact under 30 rows): `hooks/mod/lib/layout.ts` holds the breakpoints, the phase flow line, the dates ruler and the board's grid and pages, each with its plain-text form.
 
+**In the app** (`/app`, `skills/phase-app/web/`) the hex palette applies again: its tokens are made from `docs/stylesheets/nf.css`, and `tests/automation/test_brand_assets.py` keeps the app's ring geometry equal to the generator's. Every ring the app draws comes from the one ring, and each is listed here — a new one is added to this table before it ships:
+
+| Ring | Where | What it shows |
+|---|---|---|
+| The phase ring (`Mark`) | header, empty states | nineteen phase dots, the current one at the top |
+| Mini ring (`MiniRing`) | Home's project cards | a project's current and visited phases |
+| Sync ring (`SyncRing`) | header | every repository's sync state; the word beside it says which |
+| Spiking loader (`Spiking`) | wherever something takes time | the spike `◌ ○ ◎ ◉ ● ◉ ◎ ○`; a still `◉` under reduced motion. No other spinner |
+| Agenda ring (`AgendaRing`) | a meeting | its agenda as arcs, the time used as the turning dot |
+| People ring (`PeopleRing`) | a meeting, presence | who is here, opt-in, no history |
+| 24-hour dial (`GliaDial`) | the glia view | the day's runs around the clock, failures marked |
+| Radial wiki graph (`WikiGraph`) | the wiki | every page a dot, grouped by folder, links through the middle |
+| Lab pulse (`PulseRing`) | the team view | the team's activity per day — totals only, never a person |
+| Celebration ring (`CelebrationRing`) | a milestone reached | a short burst of the ring's dots; none under reduced motion |
+
+Every ring has a text equivalent (`aria-label` or a word beside it), and every state it marks has a glyph and a word, as in the terminal.
+
 ## Release workflow
 
 1. Make your changes
