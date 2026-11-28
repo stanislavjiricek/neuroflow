@@ -11,6 +11,14 @@ Every neuroflow release, newest first. The README on GitHub shows only the newes
 **In short:** the app (beta) now follows how you work across teams: in a project it shows that project's hives and, with one click, every hive you joined; live sync is your own choice per hive; the Claude button acts on the very task you asked about; and the Team view's hive tabs switch everything on the page.
 **Try:** `/neuroflow:app`, then *Show all my hives* on Home
 
+<figure class="nf-video" id="whats-new-0.2.33" data-chapters="../assets/video/whats-new-0.2.33.json">
+<video controls preload="none" playsinline width="1920" height="1080" poster="../assets/video/whats-new-0.2.33.jpg" aria-label="What's new in neuroflow 0.2.33, 2 minutes 5 seconds">
+<source src="../assets/video/whats-new-0.2.33.mp4" type="video/mp4">
+<a href="https://github.com/stanislavjiricek/neuroflow/releases/download/whats-new-0.2.33/whats-new-0.2.33.mp4">Download the video (MP4, 12.1 MB)</a>
+</video>
+<figcaption>What's new in 0.2.33, 2:05: every change below, chapter by chapter. The voice is synthetic. <a href="https://github.com/stanislavjiricek/neuroflow/releases/download/whats-new-0.2.33/whats-new-0.2.33.mp4">Download the MP4</a> (12.1 MB).</figcaption>
+</figure>
+
 - **Your hives inside a project** — the app opened in a project shows the hive holding its card and every hive its `hive_repo` names (`hive_repo` may now list several); *Show all my hives* on Home, above the board and in the Team view shows every hive you joined, in the same window, until you switch back (`app_hives` in `user.yaml`); a project that names no hive says so and how to link one; a shared screen still shows only the project's hives
 - **Live sync is your choice** — your own changes to a hive leave on their own once you list the hive in `app_live` (or `app_live_all` for everything you change there): no team setting is needed any more, and the hive's `app/app.json` switch is no longer read
 - **Claude acts on the task you asked about** — the Claude button on a flowie or hive task changes that task on its own board (move, archive, edit fields, add a note or a subtask), with hive changes under the usual push rules; *Mark done* and *Archive* need no Claude at all; nothing is left behind: no stray project task, and a run that changed no file removes its branch and worktree
