@@ -11,7 +11,7 @@ export interface Binding {
   id: string
   keys: string
   label: string
-  group: 'Everywhere' | 'Go to' | 'Board' | 'Inbox' | 'Project' | 'Dialogs' | 'Lab'
+  group: 'Everywhere' | 'Go to' | 'Board' | 'Inbox' | 'Project' | 'Dialogs' | 'Lab' | 'Knowledge'
   run: (event: KeyboardEvent) => void | boolean
   /** active only while this returns true (the view is open, no dialog is) */
   when?: () => boolean

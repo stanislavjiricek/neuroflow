@@ -12,6 +12,8 @@ import type { WriteSync } from '../api/wire'
 import { CONTEXT_ID, makeFixtures, type Fixtures } from './fixtures'
 import { labRoute } from './lab'
 
+import { KnowledgeMock } from './knowledge'
+
 export interface MockResponse {
   status: number
   json: unknown
@@ -61,6 +63,8 @@ export class MockApi {
   readonly visibility = new Map<string, boolean>()
   readonly today: string
   private readonly commands: CommandInfo[] | undefined
+  /** the knowledge area (A7): its routes, and the wiki and search reads it answers for the core */
+  private knowledge!: KnowledgeMock
 
   constructor(options: MockOptions = {}) {
     this.today = options.today ?? new Date().toISOString().slice(0, 10)
@@ -70,6 +74,7 @@ export class MockApi {
 
   reset(): void {
     this.fx = makeFixtures(this.today, this.commands)
+    this.knowledge = new KnowledgeMock(() => this.fx, this.today)
     this.counter = 0
     this.lastContext = null
   }
@@ -117,6 +122,9 @@ export class MockApi {
     const route = `${method} ${path}`
     const area = labRoute(this.fx, this.today, e => this.emit(e), method, path, q, data, screen)
     if (area) return area
+
+    const knowledge = this.knowledge.handle(method, path, q, data, screen)
+    if (knowledge) return knowledge
     switch (route) {
       case 'GET /api/health':
         return ok({ ok: true, pid: 4242, port: 47820, version: this.fx.context.version, clients: this.listenerCount })

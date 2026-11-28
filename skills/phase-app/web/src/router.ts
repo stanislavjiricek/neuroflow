@@ -5,10 +5,12 @@
 import { signal } from '@preact/signals'
 import { api } from './store/data'
 import { prefetch } from './store/query'
+import { kapi } from './views/knowledge/data'
 
 export type RouteName =
   | 'home' | 'project' | 'board' | 'inbox' | 'news' | 'health' | 'settings'
   | 'meetings' | 'wiki' | 'search' | 'glia' | 'lounge' | 'lab'
+  | 'decisions' | 'paper' | 'figures' | 'integrity' | 'finance' | 'release'
 
 export interface RouteInfo {
   name: RouteName
@@ -29,9 +31,15 @@ export const ROUTES: RouteInfo[] = [
   { name: 'board', path: '/board', label: 'Board', keys: 'g b', data: q => [api.board(q.get('level') ?? 'project').url] },
   { name: 'inbox', path: '/inbox', label: 'Inbox', keys: 'g i', private: true, data: () => [api.inbox().url, api.settings().url] },
   { name: 'meetings', path: '/meetings', label: 'Meetings', keys: 'g m', later: 'Meetings, live mode and presence' },
-  { name: 'wiki', path: '/wiki', label: 'Wiki', keys: 'g w', later: 'The wiki with its radial graph and consolidation review' },
-  { name: 'search', path: '/search', label: 'Search', keys: 'g /', later: 'Search across every level, through the recall index' },
-  { name: 'glia', path: '/glia', label: 'glia', keys: 'g a', later: 'The glia view with its 24-hour dial' },
+  { name: 'wiki', path: '/wiki', label: 'Wiki', keys: 'g w', data: q => [kapi.wiki(q.get('level') ?? (api.context().data.value?.project ? 'project' : 'flowie')).url] },
+  { name: 'search', path: '/search', label: 'Search', keys: 'g /' },
+  { name: 'glia', path: '/glia', label: 'glia', keys: 'g a', data: () => [kapi.glia().url, kapi.gliaDay().url] },
+  { name: 'decisions', path: '/decisions', label: 'Decisions', keys: 'g d', data: () => [kapi.decisions().url] },
+  { name: 'paper', path: '/paper', label: 'Paper', keys: 'g t', data: () => [kapi.paper().url] },
+  { name: 'figures', path: '/figures', label: 'Figures', keys: 'g f', data: () => [kapi.figures().url] },
+  { name: 'integrity', path: '/integrity', label: 'Integrity', keys: 'g e', data: () => [kapi.integrity().url] },
+  { name: 'finance', path: '/finance', label: 'Finance', keys: 'g c', private: true, data: () => [kapi.finance().url] },
+  { name: 'release', path: '/release', label: 'Release', keys: 'g r', data: () => [kapi.release().url, kapi.optins().url] },
   { name: 'lounge', path: '/lounge', label: 'Lounge', keys: 'g l', later: 'The team lounge and the git-log feed' },
   { name: 'lab', path: '/lab', label: 'Lab ops', keys: 'g o', data: q => ['/api/lab', ...(q.get('run') ? [`/api/lab/run?id=${encodeURIComponent(q.get('run')!)}`] : [])] },
   { name: 'news', path: '/news', label: 'News', keys: 'g n', data: () => [api.news().url] },

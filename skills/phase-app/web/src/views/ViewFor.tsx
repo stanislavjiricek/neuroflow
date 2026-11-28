@@ -8,6 +8,12 @@ import { Board } from './Board'
 import { Home } from './Home'
 import { Inbox } from './Inbox'
 import { Lab } from './lab/Lab'
+
+import { Glia } from './knowledge/Glia'
+import { Paper, Release } from './knowledge/Paper'
+import { Decisions, Figures, Finance, Integrity } from './knowledge/Records'
+import { Search } from './knowledge/Search'
+import { Wiki } from './knowledge/Wiki'
 import { Health, News } from './NewsHealth'
 import { PageHead } from './parts'
 import { Project } from './Project'
@@ -48,6 +54,16 @@ export function ViewFor({ route, peek = false }: { route: Route; peek?: boolean 
     case 'health': return <Health peek={peek} />
     case 'settings': return <Settings peek={peek} />
     case 'lab': return <Lab peek={peek} />
+
+    case 'wiki': return <Wiki peek={peek} />
+    case 'search': return <Search peek={peek} />
+    case 'glia': return <Glia peek={peek} />
+    case 'decisions': return <Decisions peek={peek} />
+    case 'paper': return <Paper peek={peek} />
+    case 'figures': return <Figures peek={peek} />
+    case 'integrity': return <Integrity peek={peek} />
+    case 'finance': return <Finance peek={peek} />
+    case 'release': return <Release peek={peek} />
     default: return <Later name={route.name} />
   }
 }
