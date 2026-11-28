@@ -172,6 +172,12 @@ the file only when its size or time changed), so a request appears without you t
 it. Either records the request's `taken` or `dismissed` line through `app.py mark`, which appends it under the lock
 the app's own writes take: its new last line and the state every session reads. Nothing edits a line in place.
 
+While the bridge is on, the mod also keeps a heartbeat for the session, `~/.neuroflow/app/sessions/{session}.json`
+(`{session, cwd, at, version}`), written as the session starts, when a turn ends and every 5 seconds; at session end
+`app.py session-end` removes it. The app reads a heartbeat under 30 seconds old as a live session of that project, so
+*Give to Claude* sends a task there instead of the background queue. It is liveness, not a record: a heartbeat a crash
+leaves behind stops counting after 30 seconds.
+
 When you open the boards (`/neuroflow:tasks`, the dashboard's tasks tab) or press `r` there, the mod refreshes the cache of the project's other repositories' boards in `~/.neuroflow/boards/` in the background — a shallow, sparse fetch of their `.neuroflow/tasks/` only, with git hooks off and no password prompt; nothing leaves — at most once a minute, and ten minutes after a fetch that failed. Those boards are read-only in the pane.
 
 The band asks for the wellbeing check-in only once it knows today's entry is not already on your flowie's remote — made on another machine: as a session starts in a neuroflow project the mod fetches your flowie in the background (it reads the remote's refs: nothing leaves, your files are not touched, the first prompt never waits), and when the entry is there it does not ask — the next pull brings it down; offline, or with git hooks or LFS in your flowie, it asks as before. The wellbeing check-in on the band and `idea: …` write into your private [flowie](flowie.md). The mod commits those

@@ -148,8 +148,31 @@ Instructions for the agent, in the task's notes.
   are also appended to the task's notes under `## Agent run {n} — {date}`. The person accepts (the branch is merged
   into their current branch, the task goes to `done`), asks for changes (a follow-up run with their comments), or
   rejects (the branch is deleted, the task goes back to where it was, without an owner).
+- **Outcomes:** a run ends in one of five outcomes, which the agent names in the closing sections of its answer —
+  `## Outcome` (one word), `## Summary`, `## Open questions`, `## Follow-up tasks` (one `- title — note` line each),
+  `## For the meeting` (`update: …`, `tension: …` or `question: …`) and `## Blocked because` — or with `agent-done`'s
+  flags below. The app (or `agent-done`) writes each through `tasks.py`, commits nothing on the person's branch and
+  pushes nothing:
+  - `review` — the task goes to `review`;
+  - `meeting` — `meeting_item` and `meeting_note` are set (a question for the meeting is a `tension` there) and the
+    task goes to `review`;
+  - `followup` — each follow-up becomes a draft task in this project's `inbox`, without an owner, its notes saying
+    *From the agent's run on {slug}*; the task goes to `review`;
+  - `blocked` — the reason goes into the notes, the task stays in `active` and the queue entry is `blocked` until the
+    person answers (a run again with their words), retries, rejects or takes it back;
+  - `question` — the questions become one line `kind: question` of the machine-local inbox
+    (`~/.neuroflow/app/inbox.jsonl`, never the flowie, which syncs on its own); the task goes to `review`.
+
+  An outcome word the app does not know, a `meeting` without its line, a `followup` without a task and a `question`
+  without a question all read as `review`; a run that did not finish is only reviewed.
 - **The queue:** tasks wait for the agent in assignment order and run one at a time, unless the person allows more
-  in the app. The queue is machine-local (`~/.neuroflow/app/ai/`).
+  in the app. The queue is machine-local (`~/.neuroflow/app/ai/`) and spans every project of this machine: the app
+  names a project by its card id in `~/.neuroflow/local-projects.json`, never by a folder. With a daily budget
+  (`agent_budget_usd_day`, set in the app), nothing new starts in the background once the day's runs cost that much,
+  and a run may spend at most what is left of the day.
+- **Where a task goes:** the app gives a task to the project's live Claude Code session when the neuroflow mod's
+  heartbeat for it is fresh (through the bridge, as `--agent {slug}` below), else to the background queue; the person
+  can choose either.
 
 ### `--agent {slug}`: a session-mode task, in this session
 
@@ -163,8 +186,13 @@ person starts it here. `<phase-app>` means `python <phase-app skill base dir>/sc
 2. Do the work in `worktree` only, as `prompt` says, with the tools in `tools` and within `limits`. Follow the command
    of the task's phase. Never commit and never push. Leave the flowie and the hives alone.
 3. `<phase-app> agent-done --root . --slug {slug} --summary "{what you did}" [--question "{one open question}" …]
-   --json`. It commits the worktree to `agent/{slug}`, moves the task to `review` and appends the summary and the
-   questions to its notes. Exit `0`: say the one line it prints. The person reviews in the app, or with
+   [--outcome review|meeting|followup|blocked|question] [--followup "{title} — {note}" …]
+   [--meeting-item update|tension|question --meeting-note "{one line}"] [--reason "{why you could not go on}"] --json`.
+   Pick the outcome as in **Outcomes** above (default `review`): `followup` needs at least one `--followup`, `question`
+   at least one `--question`, `meeting` a `--meeting-note`, `blocked` a `--reason`. It commits the worktree to
+   `agent/{slug}`, writes the outcome (the task to `review`, or kept in `active` when blocked) and appends the summary,
+   the questions and the outcome to its notes. Exit `0`: say the one line it prints. Exit `1`: a flag the outcome does
+   not take or a missing one, nothing changed: fix the flags and run it again. The person reviews in the app, or with
    `git diff {base}...agent/{slug}`.
 
 ## Columns

@@ -8,7 +8,7 @@ reads:
   - ~/.neuroflow/user.yaml
   - ~/.neuroflow/app/state.json
 writes:
-  - ~/.neuroflow/app/                       # token, state.json, contexts.json, cache/, requests.jsonl, server.log (machine-local)
+  - ~/.neuroflow/app/                       # token, state.json, contexts.json, cache/, requests.jsonl, sessions/, ai/, inbox.jsonl, server.log (machine-local)
   - .neuroflow/tasks/                       # only what you change in the app, through tasks.py
   - ~/.neuroflow/flowie/tasks/
   - ~/.neuroflow/flowie/app/                # settings.json, threads/
@@ -122,6 +122,13 @@ when it grows past 256 KB.
 - **Without the mod**, nothing reads the file on its own. When the person says the app asked for something, read the
   file's pending requests for this project and offer them; once one is run or turned down, record it with
   `app.py mark` as above.
+- **The heartbeat:** with the mod and its bridge on, the session also writes `~/.neuroflow/app/sessions/{session}.json`
+  (`{session, cwd, at, version}`) as it starts, when a turn ends and every 5 seconds, and
+  `python <phase-app skill base dir>/scripts/app.py session-end --session {session} --json` removes it when the session
+  ends (exit 0 removed, 1 there was none, 2 an error; it also clears heartbeats a crash left a day ago). The app reads a
+  heartbeat under 30 seconds old as a live session of that project and gives a project's task to it (*Give to Claude*,
+  `auto`); without one — no mod, the band off, a headless session — the task goes to the background queue. Liveness,
+  not a record: nothing else reads these files, and a stale one simply stops counting.
 
 ## At end
 
