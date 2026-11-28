@@ -341,7 +341,8 @@ class RunTest(Base):
         journal = self.remote_text("journal/2026-11.md").splitlines()
         self.assertEqual(len(journal), 1)
         self.assertRegex(journal[0], rf"^- 2026-11-25T12:00Z done {tid}: Count the new recordings — question$")
-        self.assertEqual(self.remote_text("memory.md").encode("utf-8") + b"\n", memory_before)
+        self.assertEqual(self.remote_text("memory.md").encode("utf-8") + b"\n", memory_before.replace(b"\r\n", b"\n"),
+                         "the memory is unchanged (a CRLF checkout under autocrlf is the same text)")
         self.assertEqual(git(self.remote, "log", "-1", "--format=%s", "main"), f"glia: done {tid}")
         self.assertEqual(agents.ahead(self.clone()), 0)
         runs = glia.read_jsonl(agents.local_dir(self.ctx, NAME) / "runs.jsonl")

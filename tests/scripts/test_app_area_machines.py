@@ -138,6 +138,7 @@ class CommandLineTest(unittest.TestCase):
             mx.remote_command("give", ["oddball"])
 
     @unittest.skipUnless(shutil.which("bash") and shutil.which("awk"), "needs a POSIX shell")
+    @unittest.skipIf(os.name == "nt" and os.environ.get("CI"), "the line runs on a POSIX server; a Windows runner's bash may be WSL's")
     def test_the_fixed_line_finds_the_newest_neuroflow(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)

@@ -279,8 +279,9 @@ def rebasing(clone: Path) -> bool:
 
 
 def pull(clone: Path) -> str | None:
-    """`pull --rebase`; a rebase that stops is aborted at once. The error, or None."""
-    done = git(clone, "pull", "--rebase", "--autostash", "--quiet")
+    """`pull --rebase`; a rebase that stops is aborted at once. The error, or None. A rebase rewrites commits, so it
+    needs a committer: the clone's own identity, else a neutral one (a fresh server often has none configured)."""
+    done = git(clone, *person_identity(clone), "pull", "--rebase", "--autostash", "--quiet")
     if done.ok:
         return None
     if rebasing(clone):
