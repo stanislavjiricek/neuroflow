@@ -646,5 +646,30 @@ class ProjectTaskTest(Base):
         self.assertIn("ai_processing", body)
 
 
+
+class ExamplesTest(unittest.TestCase):
+    """The skill's example glia.md and schedule.json are valid as written."""
+
+    def block(self, text, marker, fence):
+        start = text.index(marker)
+        start = text.index(fence, start) + len(fence)
+        return text[start:text.index("\n```", start)].strip() + "\n"
+
+    def test_the_skill_examples_validate(self):
+        skill = (ROOT / "skills" / "phase-glia" / "SKILL.md").read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "glia.md").write_text(self.block(skill, "**An example `glia.md`:**", "```markdown\n"), encoding="utf-8")
+            (folder / "schedule.json").write_text(self.block(skill, "**An example `schedule.json`:**", "```json\n"), encoding="utf-8")
+            cfg, body, errors = agents.read_config(folder)
+            self.assertEqual(errors, [])
+            self.assertEqual((cfg["name"], cfg["projects"]), ("glia-nightly", ["study-a"]))
+            self.assertIn("Bash(python scripts/qc/*)", cfg["tools"])
+            self.assertIn("QC digest", body)
+            jobs, problems = agents.read_schedule(folder)
+            self.assertEqual(problems, [])
+            self.assertEqual([j["id"] for j in jobs], ["nightly-digest", "weekly-cleanup"])
+
+
 if __name__ == "__main__":
     unittest.main()

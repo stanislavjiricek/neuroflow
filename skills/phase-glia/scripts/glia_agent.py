@@ -269,7 +269,7 @@ def person_identity(cwd: Path) -> list[str]:
     """The person's own git identity when the clone has one, else a neutral one."""
     if git(cwd, "config", "user.email").out.strip() and git(cwd, "config", "user.name").out.strip():
         return ["-c", "commit.gpgsign=false"]
-    return ["-c", "user.name=neuroflow", "-c", "user.email=neuroflow@app.invalid", "-c", "commit.gpgsign=false"]
+    return ["-c", "user.name=neuroflow", "-c", "user.email=neuroflow-app@example.org", "-c", "commit.gpgsign=false"]
 
 
 def rebasing(clone: Path) -> bool:
