@@ -77,3 +77,24 @@ Claude, and what Claude cannot settle comes to you as a conflict card; your work
   the sync and finished runs.
 - **Health** lists the newest commits waiting to come in and to go out for each repository; its messages name the
   repository, never a folder on your disk.
+
+## Lab ops
+
+`Lab ops` (G then O) runs the lab side of a study:
+
+- **Run mode** fills the window with one participant's session: the checklist of a session template, a timer on
+  each timed step, a line for notes and a button that marks a deviation. Every press is logged with its time in the
+  project, so the session can be reviewed later. Participants never see this page; they see only the validated
+  paradigm software.
+- **Session templates** are Markdown checklists in `.neuroflow/experiment/session-templates/`: `##` sections,
+  `- [ ]` steps, and `(10 min)` at the end of a step for a timer.
+- **The roster** lists participants by code only (`sub-07`). The link between a code and a person stays on your
+  machine, outside every repository, and never reaches a model unless the project's `ai_processing` allows it
+  ([`/ethics`](ethics.md)). Scheduling, consenting and completing a code need the ethics gate open; a consent beyond
+  the approval's cap (`participant_cap`, with its history) is refused.
+- **Slots and bookings** come from the hive: a week per resource, double bookings marked, a participant slot that
+  books the room and schedules the code. Each person writes their own booking file, so bookings made at the same
+  time merge, and every booking waits for your push.
+- **Resources and people:** consumables with their stock, who is signed off to run what (a sign-off always comes
+  from someone else), onboarding paths, and a departure radar: who leaves in the next 90 days, with their open tasks,
+  what only they are signed off for, and what they keep. No statistics per person.

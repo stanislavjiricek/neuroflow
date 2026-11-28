@@ -33,7 +33,7 @@ export const ROUTES: RouteInfo[] = [
   { name: 'search', path: '/search', label: 'Search', keys: 'g /', later: 'Search across every level, through the recall index' },
   { name: 'glia', path: '/glia', label: 'glia', keys: 'g a', later: 'The glia view with its 24-hour dial' },
   { name: 'lounge', path: '/lounge', label: 'Lounge', keys: 'g l', later: 'The team lounge and the git-log feed' },
-  { name: 'lab', path: '/lab', label: 'Lab ops', keys: 'g o', later: 'Run mode, bookings and the participant slot planner' },
+  { name: 'lab', path: '/lab', label: 'Lab ops', keys: 'g o', data: q => ['/api/lab', ...(q.get('run') ? [`/api/lab/run?id=${encodeURIComponent(q.get('run')!)}`] : [])] },
   { name: 'news', path: '/news', label: 'News', keys: 'g n', data: () => [api.news().url] },
   { name: 'health', path: '/health', label: 'Health', keys: 'g y', data: () => [api.sync().url, api.glia().url] },
   { name: 'settings', path: '/settings', label: 'Settings', keys: 'g s', data: () => [api.settings().url] },

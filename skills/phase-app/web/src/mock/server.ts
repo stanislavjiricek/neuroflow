@@ -10,6 +10,7 @@
 import type { ApiError, Card, CommandInfo } from '../api/types'
 import type { WriteSync } from '../api/wire'
 import { CONTEXT_ID, makeFixtures, type Fixtures } from './fixtures'
+import { labRoute } from './lab'
 
 export interface MockResponse {
   status: number
@@ -114,6 +115,8 @@ export class MockApi {
     }
     const screen = q.get('screen') === '1' || q.get('screen') === 'true'
     const route = `${method} ${path}`
+    const area = labRoute(this.fx, this.today, e => this.emit(e), method, path, q, data, screen)
+    if (area) return area
     switch (route) {
       case 'GET /api/health':
         return ok({ ok: true, pid: 4242, port: 47820, version: this.fx.context.version, clients: this.listenerCount })

@@ -32,7 +32,7 @@ Everything lives in the standard `.neuroflow/ethics/` root folder, with a `statu
 | *(none)* / `--status` | Show the approval dashboard (below); offer the frontmatter for a legacy table-only `status.md` |
 | `--protocol` | Draft or update the ethics protocol; log amendments |
 | `--consent` | Create or revise a consent form — always as a new version |
-| `--approved` | Record an approval: committee, reference number, approval date, **expiry date**, and whether participant data may be read by the AI model (`ai_processing`) |
+| `--approved` | Record an approval: committee, reference number, approval date, **expiry date**, whether participant data may be read by the AI model (`ai_processing`), and the number of participants it allows (`participant_cap`), when it names one |
 | `--erase` | A participant asked for erasure: record it, run the sweep, work the checklist (below) |
 
 ## `ethics/status.md` — the source of truth
@@ -46,6 +46,7 @@ status: approved                  # none | pending | approved | expired | withdr
 approval_id: EC-2026-014          # optional — the committee's reference
 expires: 2027-06-30               # optional ISO date
 ai_processing: none               # none | pseudonymised | identifiable
+participant_cap: 40               # optional — the number of participants the approval allows
 set_by: person                    # person | model
 set_at: 2026-09-12T09:00:00Z
 ---
@@ -64,6 +65,7 @@ set_at: 2026-09-12T09:00:00Z
 ```
 
 - **`status`** — `none` (nothing submitted or approved yet), `pending` (submitted, awaiting a decision), `approved`, `expired`, `withdrawn` (approval suspended or withdrawn). A pending amendment does not change `status`; it gets its own row.
+- **`participant_cap`** — the number of participants the approval allows, when it names one. An amendment that changes it is a new value in a new commit, so the file's git history is the cap's history; `/app` (Lab ops) counts consented codes against it and refuses one beyond it.
 - **`set_by: person`** only when the person confirmed the values in this turn ("yes, record it") right before the write; otherwise write `set_by: model`. Readers treat `approved` with `set_by: model` as not approved, so the gate stays closed until a person confirms. `set_at` is the UTC time of the write.
 - **Legacy `status.md`** (table only, no frontmatter): its `Status` and `Expires` rows still count — the old format had no `set_by`, and a person recorded it. On any mode, show the frontmatter derived from the table (`draft` → `none`, `submitted` → `pending`, `amendment-pending` → `approved`; `approved` and `expired` unchanged; `Expires` → `expires`) and write it only after the person confirms. Never rewrite it silently.
 

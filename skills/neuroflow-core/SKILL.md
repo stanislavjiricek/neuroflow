@@ -277,6 +277,7 @@ status: approved                  # none | pending | approved | expired | withdr
 approval_id: EC-2026-014          # optional
 expires: 2027-06-30               # optional ISO date
 ai_processing: none               # none | pseudonymised | identifiable — whether the AI model may read participant data
+participant_cap: 40               # optional: how many participants the approval allows; /app refuses a consent beyond it
 set_by: person                    # person | model
 set_at: 2026-09-12T09:00:00Z
 ---
@@ -354,6 +355,8 @@ The app keeps its shared files in an `app/` folder at the flowie's and each hive
 | hive `app/live/{meeting}/{handle}.jsonl` | live-meeting events, one append-only file per person | `team` |
 | hive `app/health/{project}.jsonl` | project health updates | `team` |
 | hive `app/views/` | the team's saved views | `team` |
+| hive `app/resources.json`, `app/bookings/{YYYY-MM}/{handle}.jsonl`, `app/consumables/{handle}.jsonl`, `app/competence/{handle}.jsonl`, `app/onboarding/{handle}.jsonl` | lab operations: resources, consumables, competences, onboarding paths and leaving dates; each person's own bookings, use, sign-offs given and onboarding progress (phase-app → Lab operations) | `team` |
+| `~/.neuroflow/private/participants/{project}.json` | the app's participant code → identity key: outside every repository, never on a shared screen, never to a model unless `ai_processing` allows it | `local` |
 | flowie `app/settings.json` | the person's app preferences (notifications, layout) | the person's flowie |
 | flowie `app/inbox.jsonl`, `app/views/`, `app/threads/`, `app/scratchpad.md` | quick capture, saved views, Claude threads, a scratchpad | the person's flowie |
 | `~/.neuroflow/app/` | `token`, `state.json`, `contexts.json`, `cache/` (rebuildable), `requests.jsonl` (the bridge to the live session), `server.log` | `local` |

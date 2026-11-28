@@ -7,6 +7,7 @@ import { Mark } from '../shell/Frame'
 import { Board } from './Board'
 import { Home } from './Home'
 import { Inbox } from './Inbox'
+import { Lab } from './lab/Lab'
 import { Health, News } from './NewsHealth'
 import { PageHead } from './parts'
 import { Project } from './Project'
@@ -46,6 +47,7 @@ export function ViewFor({ route, peek = false }: { route: Route; peek?: boolean 
     case 'news': return <News peek={peek} />
     case 'health': return <Health peek={peek} />
     case 'settings': return <Settings peek={peek} />
+    case 'lab': return <Lab peek={peek} />
     default: return <Later name={route.name} />
   }
 }
