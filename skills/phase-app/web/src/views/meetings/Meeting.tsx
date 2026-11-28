@@ -19,6 +19,7 @@ import { api } from '../../store/data'
 import { requestPush } from '../../store/tasks'
 import { toast } from '../../store/toasts'
 import { Loading, PageHead, Section } from '../parts'
+import { askAttr } from '../ai/ask-object'
 import { closeMeeting, following, meetingPath, meetingsApi, ownStop, sendLive, setOwnStop, shareStop, taskFromItem, type CloseChoice } from './data'
 import { StateMark, consentText, useNow } from './Meetings'
 import { agendaItems, countdownText, followedStop, parseAction, parseShorthand, secondsUntil, step, whenText } from './model'
@@ -82,9 +83,10 @@ export function draftFrom(detail: MeetingDetail, source: { id?: string; kind?: s
 // ── pieces ────────────────────────────────────────────────────────────────────────────────────
 const KIND_WORD = { update: 'update', tension: 'tension', action: 'action item' } as const
 
-function StopRow({ stop, current, onPick, onTask, canTask }: { stop: Stop; current: boolean; onPick: () => void; onTask: () => void; canTask: boolean }) {
+function StopRow({ stop, level, current, onPick, onTask, canTask }: { stop: Stop; level: string; current: boolean; onPick: () => void; onTask: () => void; canTask: boolean }) {
   return (
-    <li class={`ap-stop is-${stop.kind}${current ? ' is-now' : ''}`} data-stop={stop.id}>
+    <li class={`ap-stop is-${stop.kind}${current ? ' is-now' : ''}`} data-stop={stop.id}
+      data-ask={askAttr({ kind: 'stop', id: stop.id, title: stop.kind === 'action' ? stop.title ?? stop.text : stop.text, level })}>
       <button type="button" class="ap-stop__pick" aria-current={current ? 'step' : undefined} onClick={onPick}>
         <Glyph name={current ? 'current' : 'not-started'} />
         <span class="ap-stop__kind">{KIND_WORD[stop.kind]}</span>
@@ -503,7 +505,7 @@ export function Meeting({ peek = false }: { peek?: boolean }) {
                     <Section key={kind} label={kind === 'update' ? 'Updates' : kind === 'tension' ? 'Tensions' : 'Action items'}>
                       <ol class="ap-stops">
                         {list.map(s => (
-                          <StopRow key={s.id} stop={s} current={s.id === current} canTask={!d.closed && (s.kind !== 'update')}
+                          <StopRow key={s.id} stop={s} level={d.level} current={s.id === current} canTask={!d.closed && (s.kind !== 'update')}
                             onPick={() => pick(s.id)} onTask={() => (taskDraft.value = draftFrom(d, { id: s.id, kind: s.kind, text: s.text }))} />
                         ))}
                       </ol>

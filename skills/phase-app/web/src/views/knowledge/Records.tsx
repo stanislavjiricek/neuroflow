@@ -9,6 +9,7 @@ import { Loading, PageHead, Section } from '../parts'
 import { kapi, type Entry, type Total } from './data'
 import { filterEntries, WHO_WORD } from './model'
 import { Ask, Empty, State, type Tone } from './parts'
+import { askAttr } from '../ai/ask-object'
 
 const WHO_TONE: Record<Entry['who'], Tone> = { person: 'ok', 'model-approved': 'info', model: 'warn' }
 
@@ -61,7 +62,7 @@ export function Decisions(_: { peek?: boolean }) {
                 {shown.length === 0 ? <p class="ap-quiet">No decision matches.</p> : (
                   <ul class="ap-decisions">
                     {shown.slice(0, 300).map((e, i) => (
-                      <li key={i}>
+                      <li key={i} tabIndex={0} data-ask={askAttr({ kind: 'decision', id: e.at ? `${e.phase}@${e.at}` : `${e.phase}#${i}`, title: e.statement, level: 'project' })}>
                         <p class="ap-decisions__statement">{e.statement}</p>
                         {e.reasoning && <p class="ap-decisions__why">{e.reasoning}</p>}
                         <p class="ap-decisions__meta">
@@ -105,7 +106,7 @@ export function Figures(_: { peek?: boolean }) {
                   <thead><tr><th scope="col">Figure</th><th scope="col">State</th><th scope="col">Made by</th><th scope="col">Run</th><th scope="col">Figure check</th></tr></thead>
                   <tbody>
                     {f.figures.map(fig => (
-                      <tr key={fig.path} data-figure={fig.path}>
+                      <tr key={fig.path} data-figure={fig.path} tabIndex={0} data-ask={askAttr({ kind: 'figure', id: fig.path, title: fig.path.split('/').pop() ?? fig.path, level: 'project' })}>
                         <th scope="row" class="ap-mono">{fig.path}</th>
                         <td><State tone={FIG_TONE[fig.state]} word={FIG_WORD[fig.state]} /></td>
                         <td class="ap-mono">{fig.script ?? '–'}</td>

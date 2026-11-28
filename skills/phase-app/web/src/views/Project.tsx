@@ -13,6 +13,7 @@ import { Kbd } from '../shell/Link'
 import { api } from '../store/data'
 import { Due, Loading, PageHead, Section } from './parts'
 import { FixThis } from './ai/parts'
+import { askAttr } from './ai/ask-object'
 
 const INTEGRITY_GLYPH = { ok: 'visited', warn: 'warn', fail: 'warn', info: 'none' } as const
 
@@ -72,7 +73,7 @@ function Decisions({ items, empty }: { items: Decision[]; empty: string }) {
   return (
     <ul class="ap-decisions">
       {items.map((d, i) => (
-        <li key={i}>
+        <li key={i} tabIndex={0} data-ask={askAttr({ kind: 'decision', id: `${d.phase ?? 'general'}@${d.at}`, title: d.statement, level: 'project' })}>
           <p class="ap-decisions__statement">{d.statement}</p>
           {d.reasoning && <p class="ap-decisions__why">{d.reasoning}</p>}
           <p class="ap-decisions__meta"><span>{when(d.at)}</span>{d.phase && <span>{d.phase}</span>}<span>{d.source}</span>{d.drafted_by && <span>drafted by the {d.drafted_by}{d.approved_by ? ', approved' : ''}</span>}</p>
@@ -163,7 +164,7 @@ export function Project({ peek = false }: { peek?: boolean }) {
                 <Section label="Needs attention">
                   {project.attention.length
                     ? <ul class="ap-attention">{project.attention.map((a, i) => (
-                      <li key={i} class={`is-${a.severity ?? 'info'}`}><Glyph name={a.severity === 'info' ? 'none' : 'warn'} /> <span>{a.text}</span> <FixThis kind="attention" text={a.text} /></li>
+                      <li key={i} class={`is-${a.severity ?? 'info'}`} data-ask={askAttr({ kind: 'finding', id: `attention-${i + 1}`, title: a.text, level: 'project', project: ctx?.project?.card })}><Glyph name={a.severity === 'info' ? 'none' : 'warn'} /> <span>{a.text}</span> <FixThis kind="attention" text={a.text} /></li>
                     ))}</ul>
                     : <p class="ap-quiet">Nothing needs you here.</p>}
                   <h3 class="ap-label ap-sub">Integrity</h3>

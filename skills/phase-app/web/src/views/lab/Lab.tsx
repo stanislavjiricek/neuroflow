@@ -14,6 +14,7 @@ import { Loading, PageHead, Section } from '../parts'
 import { STARTER_TEMPLATE, STATUS_GLYPH, TABS, tabOf } from './lab-model'
 import { People, Resources, Slots } from './LabHive'
 import { RunMode } from './RunMode'
+import { askAttr } from '../ai/ask-object'
 import { GateLine, State, labWrite } from './shared'
 import './lab.css'
 
@@ -260,7 +261,7 @@ function RosterLine({ row, reveal, name, screen }: { row: RosterRow; reveal: boo
   useEffect(() => setLabel(name ?? ''), [name])
   const set = (status: RosterStatus) => void labWrite(send.roster({ code: row.code, status }), `${row.code}: ${status}`)
   return (
-    <tr>
+    <tr data-ask={askAttr({ kind: 'person', id: row.code, title: `${row.code} (${row.status})`, level: 'project' })}>
       <th scope="row" class="ap-mono ap-lab-code">{row.code}</th>
       <td><State glyph={STATUS_GLYPH[row.status]} word={row.status} warn={row.status === 'no-show'} /></td>
       <td class="ap-mono">{row.group ?? '·'}</td>

@@ -5,6 +5,7 @@ import { useEffect } from 'preact/hooks'
 import { Glyph, type GlyphName } from '../../design/Glyph'
 import { Link } from '../../shell/Link'
 import { PageHead, Section } from '../parts'
+import { askAttr } from '../ai/ask-object'
 import { NotificationSettings } from './NotificationSettings'
 import { center, clearCenter, markAllRead } from './notify'
 import { KIND_LABEL } from './team-model'
@@ -33,7 +34,7 @@ export function Notifications(_: { peek?: boolean }) {
           : (
             <ul class="ap-notelist">
               {items.map(n => (
-                <li key={n.id} class={`ap-note${n.read ? '' : ' is-new'}`}>
+                <li key={n.id} class={`ap-note${n.read ? '' : ' is-new'}`} data-ask={askAttr({ kind: 'item', id: n.id, title: n.title })}>
                   <Glyph name={KIND_GLYPH[n.kind]} />
                   <div class="ap-note__body">
                     <p class="ap-note__kind">{KIND_LABEL[n.kind]}{n.read ? '' : <span class="ap-chip">new</span>}</p>
