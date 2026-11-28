@@ -11,6 +11,10 @@
              requests.jsonl under its lock (the neuroflow mod and the prose use this; nothing rewrites a line).
     session-end  remove a live session's heartbeat (~/.neuroflow/app/sessions/{session}.json): the neuroflow mod
              writes it on every look at the bridge and runs this when the session ends.
+    machine  this machine's side of the person's other machine, which runs it over ssh (app_area_machines.py):
+             `probe` reads (projects with their git state, the agent's queue, the consent; never a folder path),
+             `give` queues a task for the agent here and starts the worker, `act` accepts, asks for changes, rejects,
+             cancels or retries one; give and act only with `agent_remote: on` in this machine's user.yaml.
 
 The server listens on 127.0.0.1 only and stops on its own 2 hours after the last window closed. Its files are
 machine-local (~/.neuroflow/app/: token, state.json, contexts.json, cache/, requests.jsonl, server.log).
@@ -22,10 +26,14 @@ Usage:
     python app.py status [--json]
     python app.py mark --id r-… --status taken|dismissed [--by mod] [--json]
     python app.py session-end --session ID [--json]
+    python app.py machine probe --json
+    python app.py machine give --project CARD (--slug SLUG | --title TEXT [--notes TEXT]) --json
+    python app.py machine act --project CARD --slug SLUG --action accept|changes|reject|cancel|retry [--comments TEXT] --json
 
 Exit codes: open/serve/stop 0 done, 1 (stop) nothing was running, 2 usage or runtime error;
 status 0 a server runs, 1 none runs, 2 error; mark 0 written, 1 no such request (already compacted away), 2 error;
-session-end 0 removed, 1 there was none, 2 error.
+session-end 0 removed, 1 there was none, 2 error; machine 0 done, 1 a finding (no consent, no such project or task,
+the wrong state), 2 error.
 Standard library only; Python 3.10+.
 """
 
@@ -328,6 +336,38 @@ def cmd_session_end(args, home: Path) -> int:
     return 0
 
 
+def cmd_machine(args, home: Path) -> int:
+    """This machine's side of another machine's app, over ssh (app_area_machines.py): probe reads, give and act need
+    `agent_remote: on` in this machine's user.yaml. Always JSON: the other machine reads it."""
+    import app_area_machines as mx  # noqa: PLC0415
+    ai = mx.ai
+    try:
+        if args.machine_command == "probe":
+            result = mx.machine_probe(home)
+        elif args.machine_command == "give":
+            result = mx.machine_give(home, args.project, args.slug, args.title, args.notes, worker=not args.no_worker,
+                                     home_given=args.home is not None)
+        else:
+            result = mx.machine_act(home, args.project, args.slug, args.action, args.comments,
+                                    worker=not args.no_worker, home_given=args.home is not None)
+    except (ai.Finding, app_data.DataError) as exc:
+        message = exc.message if isinstance(exc, app_data.DataError) else str(exc)
+        if isinstance(exc, app_data.DataError) and exc.status >= 500:
+            print(f"app: {message}", file=sys.stderr)
+            return 2
+        print(json.dumps({"protocol": mx.PROTOCOL, "finding": message}, ensure_ascii=False) if args.json
+              else f"app machine: {message}")
+        return 1
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False))
+    elif args.machine_command == "probe":
+        print(f"{len(result['projects'])} project(s), {len(result['queue'])} queue item(s), "
+              f"agent_remote {'on' if result['agent_remote'] else 'off'}")
+    else:
+        print(f"{result.get('slug')}: {result.get('state')}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="app.py", description="the neuroflow app: a local cockpit beside Claude Code")
     sub = ap.add_subparsers(dest="command", required=True)
@@ -352,6 +392,25 @@ def build_parser() -> argparse.ArgumentParser:
     mark.add_argument("--status", required=True, choices=("taken", "dismissed"))
     mark.add_argument("--by", default="prose", choices=("mod", "prose"), help="who took or dismissed it")
     sub.choices["session-end"].add_argument("--session", required=True, help="the Claude Code session's id")
+    machine = sub.add_parser("machine", help="this machine's side of another machine's app (it runs this over ssh)")
+    msub = machine.add_subparsers(dest="machine_command", required=True)
+    for name, text in (("probe", "what this machine holds: projects, git state, the agent's queue (read only)"),
+                       ("give", "queue a task for the agent here (agent_remote: on) and start the worker"),
+                       ("act", "accept, changes, reject, cancel or retry a queue item here (agent_remote: on)")):
+        p = msub.add_parser(name, help=text)
+        p.add_argument("--home", help=argparse.SUPPRESS)
+        p.add_argument("--json", action="store_true", help="print the result as JSON")
+        if name != "probe":
+            p.add_argument("--project", required=True, help="the project's card id (local-projects.json)")
+            p.add_argument("--no-worker", action="store_true", help=argparse.SUPPRESS)  # tests: start no worker
+    give = msub.choices["give"]
+    give.add_argument("--slug", help="a task of the project")
+    give.add_argument("--title", help="a new task's title")
+    give.add_argument("--notes", help="the new task's notes")
+    act = msub.choices["act"]
+    act.add_argument("--slug", required=True, help="the task's slug")
+    act.add_argument("--action", required=True, choices=("accept", "changes", "reject", "cancel", "retry"))
+    act.add_argument("--comments", help="what to change (--action changes)")
     return ap
 
 
@@ -368,7 +427,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         return {"open": cmd_open, "status": cmd_status, "stop": cmd_stop, "serve": cmd_serve,
-                "mark": cmd_mark, "session-end": cmd_session_end}[args.command](args, home)
+                "mark": cmd_mark, "session-end": cmd_session_end, "machine": cmd_machine}[args.command](args, home)
     except OSError as exc:
         print(f"app: {exc}", file=sys.stderr)
         return 2
