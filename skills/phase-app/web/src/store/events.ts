@@ -69,6 +69,10 @@ export function applyEvent(event: AppEvent): void {
       invalidate('/api/machines')
       invalidate('/api/ai/centre')
       break
+    case 'glias': // a glia's repository moved (a fetch, a task sent): its card and its rows in the command centre
+      invalidate('/api/glias')
+      invalidate('/api/ai/centre')
+      break
     case 'job':
       invalidate('/api/ai/') // the AI area: threads, the agent's queue, triage
       if (event.state === 'done') {

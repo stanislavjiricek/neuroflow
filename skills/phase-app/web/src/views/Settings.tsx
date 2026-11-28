@@ -107,7 +107,7 @@ export function Settings(_: { peek?: boolean }) {
       </Section>
       <Loading q={q} what="your preferences">
         {settings => {
-          const keys = Object.keys(settings.user)
+          const keys = Object.keys(settings.user).filter(k => k !== 'glias') // the glias have a section of their own
           const consents = keys.filter(k => USER_KEYS[k]?.consent)
           const prefs = keys.filter(k => !USER_KEYS[k]?.consent)
           const table = (list: string[]) => (
@@ -158,6 +158,30 @@ export function Settings(_: { peek?: boolean }) {
                     <dt>Claude for a person who reaches this machine<span class="ap-mono ap-quiet"> agent_remote</span></dt>
                     <dd class="ap-prefs__value">{settings.agentRemote ?? 'off'}</dd>
                     <dd class="ap-prefs__how">Change: <span class="ap-mono">agent_remote: on in this machine’s ~/.neuroflow/user.yaml</span></dd>
+                  </div>
+                </dl>
+              </Section>
+              <Section label="Glias">
+                <p class="ap-quiet">Your always-on agents, each with its own repository. Home and the command centre show them; the app reads this list and never changes it.</p>
+                <dl class="ap-prefs">
+                  {(settings.glias ?? []).map(g => (
+                    <div key={g.name} class="ap-prefs__row">
+                      <dt>{g.name}</dt>
+                      <dd class="ap-prefs__value ap-mono">{g.repo}</dd>
+                      <dd class="ap-prefs__how">Change: <span class="ap-mono">edit glias: in ~/.neuroflow/user.yaml</span></dd>
+                    </div>
+                  ))}
+                  {(settings.gliasIgnored ?? []).map(g => (
+                    <div key={`${g.name}-${g.repo}`} class="ap-prefs__row">
+                      <dt>{g.name || g.repo}</dt>
+                      <dd class="ap-prefs__value">ignored</dd>
+                      <dd class="ap-prefs__how">{g.why}</dd>
+                    </div>
+                  ))}
+                  <div class="ap-prefs__row">
+                    <dt>{(settings.glias ?? []).length ? 'Another glia' : 'No glia yet'}</dt>
+                    <dd class="ap-prefs__value">{(settings.glias ?? []).length ? `${settings.glias!.length} registered` : 'not set'}</dd>
+                    <dd class="ap-prefs__how">Make one: <span class="ap-mono">/neuroflow:glia --new</span>, or add <span class="ap-mono">{'glias: [{name: glia-nightly, repo: org/glia-nightly}]'}</span> to ~/.neuroflow/user.yaml</dd>
                   </div>
                 </dl>
               </Section>

@@ -140,10 +140,12 @@ export interface WireSettings {
   settings: Record<string, unknown>
   user: Record<string, string | string[] | null>
   flowie: boolean
-  user_keys: Record<string, string[] | 'list'>
+  user_keys: Record<string, string[] | 'list' | 'read-only'>
   machines?: { label: string; ssh: string }[]
   machines_ignored?: { label: string; ssh: string; why: string }[]
   agent_remote?: string | null
+  glias?: { name: string; repo: string }[]
+  glias_ignored?: { name: string; repo: string; why: string }[]
 }
 
 export interface WireNewsEntry {

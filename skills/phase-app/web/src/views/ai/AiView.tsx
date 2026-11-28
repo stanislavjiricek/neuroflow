@@ -1,5 +1,6 @@
 // The Claude view is the command centre: every task Claude has on this machine and on every reachable other machine
-// (from its last probe; an action on one goes there over ssh), across their projects — what needs
+// (from its last probe; an action on one goes there over ssh), and every glia's (from its repository: what it runs,
+// its inbox, the results that need the person, a reply to a question or a blocked task), across their projects — what needs
 // the person (a review, a question, a blocked run), what runs now (its last steps, turns and cost against its
 // limits), the queue and what was done today — with a badge for each project and machine, the day's spending
 // against the budget, and the live Claude Code sessions. Below it, every thread: questions answered in the
@@ -12,6 +13,8 @@ import { when } from '../../lib/dates'
 import { href, navigate, route } from '../../router'
 import { api } from '../../store/data'
 import { openTask } from '../../store/tasks'
+import { branchWords, gliaBadge } from '../glias-model'
+import { replyToGlia } from '../glias-store'
 import { PageHead, Section } from '../parts'
 import { STATE, centreGroups, spendText, stateWords, usageText } from './ai-model'
 import { Review } from './AgentPanel'
@@ -23,7 +26,63 @@ const KIND_WORD: Record<string, string> = { ask: 'question', fix: 'fix this', he
 
 const domId = (key: string) => `ap-cc-${key.replace(/[^A-Za-z0-9-]/g, '-')}`
 
+/** A glia's row opened: its result (with a reply to a question or a blocked task, and where a review's branch is), or
+ *  what it runs, or that the task waits in its inbox. A glia's work is acted on there, never from here. */
+function GliaBody({ item }: { item: CentreItem }) {
+  const [reply, setReply] = useState('')
+  const [busy, setBusy] = useState(false)
+  const name = item.glia!
+  const asks = item.state === 'blocked' || item.outcome === 'question'
+  if (item.state === 'running') {
+    return <p class="ap-quiet">glia {name} works on it{item.glia_machine ? ` on ${item.glia_machine}` : ''}{item.started ? ` since ${when(item.started)}` : ''}. Its result comes back here.</p>
+  }
+  if (item.state === 'queued' || item.state === 'waiting') {
+    return <p class="ap-quiet">It waits in the inbox of glia {name}{item.state === 'waiting' ? ' until the glia runs again' : ': the glia takes it when it is free'}.</p>
+  }
+  const send = async () => {
+    if (!reply.trim() || busy) return
+    setBusy(true)
+    const done = await replyToGlia(name, item.slug, reply.trim())
+    setBusy(false)
+    if (done) setReply('')
+  }
+  return (
+    <div class="ap-agent__review">
+      {item.state === 'blocked' && <p class="ap-error"><Glyph name="warn" /> Blocked: {item.reason ?? 'no reason given'}</p>}
+      {item.outcome === 'meeting' && item.meeting && <p class="ap-agent__outcome">For the next meeting ({item.meeting.item}): {item.meeting.note}</p>}
+      {item.summary && <div class="ap-agent__summary">{item.summary.split(/\n{2,}/).map((p, i) => <p key={i}>{p}</p>)}</div>}
+      {(item.questions ?? []).length > 0 && (
+        <>
+          <h4 class="ap-label">{item.outcome === 'question' ? `glia ${name} asks you` : 'Open questions'}</h4>
+          <ul class="ap-agent__questions">{item.questions!.map((q, i) => <li key={i}>{q}</li>)}</ul>
+        </>
+      )}
+      {(item.followups ?? []).length > 0 && (
+        <>
+          <h4 class="ap-label">Follow-up tasks it suggests</h4>
+          <ul class="ap-agent__questions">{item.followups!.map((f, i) => <li key={i}>{f.title}</li>)}</ul>
+        </>
+      )}
+      {item.branch || item.project ? <p class="ap-quiet">{branchWords(item)}</p> : null}
+      {asks && (
+        <form class="ap-gcc__reply" onSubmit={e => { e.preventDefault(); void send() }}>
+          <label class="ap-field">
+            <span class="ap-label">{item.state === 'blocked' ? `What unblocks it (your reply to glia ${name})` : `Your answer to glia ${name}`}</span>
+            <textarea rows={2} value={reply} onInput={e => setReply((e.currentTarget as HTMLTextAreaElement).value)}
+              placeholder={item.state === 'blocked' ? 'The raw nights are on the lab server now, under data/raw.' : 'Keep it, but mark it in the report.'}
+              onKeyDown={e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void send() } }} />
+          </label>
+          <div class="ap-agent__acts">
+            <button type="submit" class="ap-btn" disabled={!reply.trim() || busy}>Reply<span class="ap-sr"> to glia {name}</span></button>
+          </div>
+        </form>
+      )}
+    </div>
+  )
+}
+
 function CentreBody({ item, mine }: { item: CentreItem; mine: boolean }) {
+  if (item.glia) return <GliaBody item={item} />
   const openIt = mine && (
     <button type="button" class="ap-btn is-quiet is-small" onClick={() => {
       navigate(href('/board', { level: 'project' }))
@@ -74,9 +133,10 @@ function CentreRow({ item, mine }: { item: CentreItem; mine: boolean }) {
           <span class={`ap-agent__state is-${item.state}`}><Glyph name={s.glyph} /> {stateWords(item)}</span>
           {item.project_name && <span class="ap-cc__badge" title="The project"><Glyph name="card" /> {item.project_name}</span>}
           {item.machine && <span class="ap-cc__badge is-machine" title="The machine it runs on">on {item.machine}</span>}
-          <span class="ap-quiet">{item.machine ? 'next to the data there' : item.mode === 'session' ? 'in Claude Code' : 'in the background'}</span>
+          {item.glia && <span class="ap-cc__badge is-glia" title="The glia that has it, and its machine"><Glyph name="team" /> {gliaBadge(item)}</span>}
+          {!item.glia && <span class="ap-quiet">{item.machine ? 'next to the data there' : item.mode === 'session' ? 'in Claude Code' : 'in the background'}</span>}
           {item.run && item.run > 1 ? <span class="ap-quiet">run {item.run}</span> : null}
-          {(item.state === 'running' || item.turns > 0 || item.usd > 0) && <span class="ap-quiet ap-mono">{usageText(item)}</span>}
+          {((item.state === 'running' && !item.glia) || item.turns > 0 || item.usd > 0) &&<span class="ap-quiet ap-mono">{usageText(item)}</span>}
           {(item.finished ?? item.updated) && <span class="ap-quiet">{when((item.finished ?? item.updated)!)}</span>}
         </span>
         {item.state === 'waiting' && item.reason && <span class="ap-error">{item.reason}</span>}
@@ -149,7 +209,7 @@ export function AiView(_: { peek?: boolean }) {
   const groups = centreGroups(data?.items ?? [])
   const open = groups.needs.length + groups.running.length + groups.queue.length
   const card = ctx?.project?.card ?? null
-  const mine = (i: CentreItem) => !i.machine && !!ctx?.project && (i.project === null ? false : i.project === card)
+  const mine = (i: CentreItem) => !i.machine && !i.glia && !!ctx?.project && (i.project === null ? false : i.project === card)
   const live = (data?.sessions ?? []).map(s => data?.items.find(i => i.project !== null && i.project === s.project)?.project_name
     ?? (s.project !== null && s.project === card ? ctx?.project?.name : null) ?? s.project ?? 'a project not registered here')
   return (

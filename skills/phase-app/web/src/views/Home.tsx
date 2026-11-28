@@ -1,6 +1,7 @@
 // Home: the projects on this machine, each with its mini ring, phase, next deadline, open tasks and
 // glia state; the person's other machines (machines: in user.yaml), each with whether it answers and, when not,
-// why (the VPN?), its projects with their git state and Claude's work there; then the flowie and the hives.
+// why (the VPN?), its projects with their git state and Claude's work there; the person's glias (glias: in
+// user.yaml), each alive or last seen, with what it does and what needs the person; then the flowie and the hives.
 
 import { useEffect } from 'preact/hooks'
 import { machinesApi, type Machine } from '../api/machines'
@@ -14,6 +15,7 @@ import { href } from '../router'
 import { Link } from '../shell/Link'
 import { api } from '../store/data'
 import { checkMachines } from './ai/ai-store'
+import { GliasSection } from './Glias'
 import { MACHINE_STATE, gitWords, machineWords, workWords } from './machines-model'
 import { Due, Loading, PageHead, Section } from './parts'
 
@@ -140,6 +142,7 @@ export function Home({ peek = false }: { peek?: boolean }) {
                 : <ul class="ap-pcards">{home.projects.map(p => <ProjectCard key={p.card} p={p} peek={peek} />)}</ul>}
             </Section>
             {!ctx?.screen && <Machines />}
+            {!ctx?.screen && <GliasSection />}
             <Section label="flowie and hives">
               <ul class="ap-lrows">
                 {(home.flowie ?? flowie) && !ctx?.screen && <LevelRow level={(home.flowie ?? flowie)!} levelKey="flowie" kind="flowie" />}

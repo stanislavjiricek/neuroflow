@@ -40,6 +40,43 @@
 .ap-mcard__git, .ap-mcard__work { min-width: 0; font-size: var(--ap-t-small); color: var(--ap-quiet); overflow-wrap: anywhere; }
 .ap-mcard__acts { display: flex; flex-wrap: wrap; gap: var(--ap-2); }
 
+/* the glias: a card each; every row wraps (wider system fonts), nothing has a minimum wider than a phone */
+.ap-gcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: var(--ap-4); margin: 0; padding: 0; list-style: none; }
+.ap-gcards__empty { margin: 0; }
+.ap-gcard { display: flex; flex-direction: column; gap: var(--ap-2); min-width: 0; padding: var(--ap-4); border: 1px solid var(--ap-rule); border-radius: var(--ap-r-panel); background: var(--ap-panel); }
+.ap-gcard.is-alive { border-color: var(--ap-rule-strong); }
+.ap-gcard__head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--ap-1) var(--ap-3); min-width: 0; }
+.ap-gcard__name { margin: 0; font-size: var(--ap-t-lead); line-height: var(--ap-l-lead); font-weight: 400; color: var(--ap-ink); overflow-wrap: anywhere; min-width: 0; }
+.ap-gcard__beat { display: block; min-width: 0; font-size: var(--ap-t-small); color: var(--ap-warn); overflow-wrap: anywhere; }
+.ap-gcard__beat.is-alive { color: var(--ap-body); }
+.ap-gcard__meta, .ap-gcard__counts { display: flex; flex-wrap: wrap; gap: var(--ap-1) var(--ap-3); margin: 0; min-width: 0; font-size: var(--ap-t-small); color: var(--ap-quiet); }
+.ap-gcard__counts { font-size: var(--ap-t-data); color: var(--ap-body); }
+.ap-gcard__meta > *, .ap-gcard__counts > * { min-width: 0; overflow-wrap: anywhere; }
+.ap-gcard__desc, .ap-gcard__now { margin: 0; min-width: 0; font-size: var(--ap-t-data); color: var(--ap-body); overflow-wrap: anywhere; }
+.ap-gcard__now { color: var(--ap-ink); }
+.ap-gcard__needs { display: inline-flex; align-items: center; gap: var(--ap-1); min-height: 24px; color: var(--ap-warn); }
+.ap-gcard__note { margin: 0; min-width: 0; font-size: var(--ap-t-small); color: var(--ap-warn); overflow-wrap: anywhere; }
+.ap-gcard__results { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--ap-rule); }
+.ap-gcard__result { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--ap-3); min-width: 0; padding: var(--ap-2) 0; border-bottom: 1px solid var(--ap-rule); font-size: var(--ap-t-data); }
+.ap-gcard__rtitle { color: var(--ap-ink); min-width: 0; overflow-wrap: anywhere; }
+.ap-gcard__outcome { min-width: 0; font-size: var(--ap-t-small); color: var(--ap-body); overflow-wrap: anywhere; }
+.ap-gcard__outcome.is-blocked, .ap-gcard__outcome.is-question { color: var(--ap-warn); }
+/* on the raised card the quieter ink would fall under AA contrast: one step up */
+.ap-gcard .ap-quiet { color: var(--ap-quiet); }
+.ap-gcard__acts { display: flex; flex-wrap: wrap; gap: var(--ap-2); }
+.ap-gcard__acts .ap-btn { min-height: 24px; }
+.ap-gsend { display: flex; flex-direction: column; gap: var(--ap-3); min-width: 0; padding: var(--ap-5) var(--ap-6) var(--ap-6); }
+.ap-gsend .ap-field select, .ap-gsend .ap-field textarea { min-width: 0; max-width: 100%; }
+.ap-gsend textarea {
+  width: 100%; padding: var(--ap-2) var(--ap-3); border: 1px solid var(--ap-rule); border-radius: var(--ap-r-field);
+  background: var(--ap-field); color: var(--ap-ink); font: 400 var(--ap-t-body) / var(--ap-l-body) var(--ap-sans); resize: vertical;
+}
+.ap-gsend__note { margin: 0; font-size: var(--ap-t-small); overflow-wrap: anywhere; }
+.ap-gcc__reply { display: flex; flex-direction: column; gap: var(--ap-2); min-width: 0; }
+.ap-ask__glias { align-items: center; justify-content: flex-start; }
+.ap-cc__badge.is-glia { overflow-wrap: anywhere; min-width: 0; }
+.kn-glia__rules { margin: var(--ap-6) 0 var(--ap-3); }
+
 .ap-lrows { display: flex; flex-direction: column; }
 .ap-lrow { display: grid; grid-template-columns: minmax(160px, 1.2fr) 100px minmax(0, 2fr) minmax(0, 1fr); gap: var(--ap-4); align-items: center; min-height: var(--ap-row); padding: var(--ap-2) 0; border-bottom: 1px solid var(--ap-rule); font-size: var(--ap-t-data); }
 .ap-lrow__link { display: flex; align-items: baseline; gap: var(--ap-3); text-decoration: none; color: var(--ap-ink); }

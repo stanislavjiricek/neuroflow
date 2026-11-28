@@ -75,6 +75,10 @@ export interface AgentItem {
   machine?: string
   /** `machine`: another machine gave it (that machine's worker runs it) */
   via?: string
+  /** a glia's task or result (GET /api/ai/centre): the glia's name */
+  glia?: string
+  /** with glia: the machine it runs on, from its heartbeat */
+  glia_machine?: string | null
   outcome?: Outcome
   followups?: { slug: string; title: string }[]
   meeting?: { item: 'update' | 'tension' | 'question'; note: string } | null

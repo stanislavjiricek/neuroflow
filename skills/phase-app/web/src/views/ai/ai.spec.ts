@@ -159,7 +159,7 @@ describe('mock API: the command centre', () => {
   it('lists every project on this machine with usage, limits, sessions and the day spent; no folder anywhere', () => {
     const m = mock()
     const centre = json<Centre>(m.handle('GET', '/api/ai/centre'))
-    expect(centre.items.filter(i => !i.machine).map(i => [i.slug, i.project, i.state])).toEqual([
+    expect(centre.items.filter(i => !i.machine && !i.glia).map(i => [i.slug, i.project, i.state])).toEqual([
       ['score-questionnaires', 'second-study', 'review'], ['epoch-sleep-data', 'second-study', 'blocked'], ['rename-channels', 'second-study', 'accepted'],
     ])
     expect(centre.sessions).toEqual([{ project: 'second-study', root_key: 'b7e2a9c40d11', at: '2026-11-27T09:59:00Z' }])
