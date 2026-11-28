@@ -306,6 +306,8 @@ export interface AppSettings {
   aliases?: Record<string, string>
   /** Inbox to zero: what is done and what is snoozed until when (ISO) */
   inbox?: { done: string[]; snoozed: Record<string, string> }
+  /** the Team area's notification switches (views/team/types.ts NotifySettings) */
+  notifications?: { enabled?: boolean; kinds?: Partial<Record<'assigned' | 'mention' | 'meeting' | 'glia' | 'conflict' | 'chat', boolean>> }
 }
 
 export interface Settings {

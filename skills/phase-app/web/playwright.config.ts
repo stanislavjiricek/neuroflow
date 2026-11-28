@@ -5,7 +5,7 @@
 
 import { defineConfig, devices } from '@playwright/test'
 
-const PORT = 4173
+const PORT = Number(process.env['NF_E2E_PORT'] ?? 4173) // another port lets parallel checkouts test side by side
 const CI = !!process.env['CI']
 
 export default defineConfig({

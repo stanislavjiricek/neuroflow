@@ -6,6 +6,7 @@ import { SYNC_WORD, SyncRing, overallSync } from '../design/rings'
 import { ROUTES, href, route } from '../router'
 import { api } from '../store/data'
 import { inboxCount } from '../views/inbox-model'
+import { NotifyButton } from '../views/team/NotifyButton'
 import { Kbd, Link } from './Link'
 import { captureOpen, paletteOpen } from './ui'
 
@@ -59,6 +60,7 @@ export function Header() {
         <button type="button" class="ap-btn is-quiet ap-header__capture" onClick={() => (captureOpen.value = true)} aria-keyshortcuts="C">
           Capture <Kbd keys="c" />
         </button>
+        <NotifyButton />
         <Link to="/health" class="ap-syncbtn" aria-label={`Sync: ${SYNC_WORD[state]}. Open Health`} title={`Sync: ${SYNC_WORD[state]} (G then Y)`}>
           <SyncRing repos={repos} />
           <span class="ap-syncbtn__word">{repos.length ? SYNC_WORD[state] : ''}</span>

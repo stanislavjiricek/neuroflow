@@ -16,6 +16,8 @@ import { KnowledgeMock } from './knowledge'
 
 import { MeetingsMock } from './meetings'
 
+import { resetTeam, teamRoute } from './team'
+
 export interface MockResponse {
   status: number
   json: unknown
@@ -82,6 +84,7 @@ export class MockApi {
     this.knowledge = new KnowledgeMock(() => this.fx, this.today)
     this.counter = 0
     this.lastContext = null
+    resetTeam(this)
   }
 
   get fixtures(): Fixtures {
@@ -227,7 +230,8 @@ export class MockApi {
       case 'POST /api/claude/ask':
         return ok({ job: `j-${String(++this.counter).padStart(12, '0')}`, thread: null, stream: '/api/jobs/x/stream' })
       default:
-        return this.meetings.handle(method, path, q, data, screen) ?? err(404, `no route ${path}`)
+        return this.meetings.handle(method, path, q, data, screen)
+          ?? teamRoute(this, method, path, q, data, screen) ?? err(404, `no route ${path}`)
     }
   }
 

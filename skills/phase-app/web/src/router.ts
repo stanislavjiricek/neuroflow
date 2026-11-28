@@ -7,12 +7,14 @@ import { api } from './store/data'
 import { prefetch } from './store/query'
 import { kapi } from './views/knowledge/data'
 import { meetingsApi } from './views/meetings/data'
+import { teamRouteData } from './views/team/api'
 
 export type RouteName =
   | 'home' | 'project' | 'board' | 'inbox' | 'news' | 'health' | 'settings'
   | 'meetings' | 'wiki' | 'search' | 'glia' | 'lounge' | 'lab'
   | 'decisions' | 'paper' | 'figures' | 'integrity' | 'finance' | 'release'
   | 'meeting' | 'projector'
+  | 'team' | 'notifications'
 
 export interface RouteInfo {
   name: RouteName
@@ -52,7 +54,9 @@ export const ROUTES: RouteInfo[] = [
   { name: 'integrity', path: '/integrity', label: 'Integrity', keys: 'g e', data: () => [kapi.integrity().url] },
   { name: 'finance', path: '/finance', label: 'Finance', keys: 'g c', private: true, data: () => [kapi.finance().url] },
   { name: 'release', path: '/release', label: 'Release', keys: 'g r', data: () => [kapi.release().url, kapi.optins().url] },
-  { name: 'lounge', path: '/lounge', label: 'Lounge', keys: 'g l', later: 'The team lounge and the git-log feed' },
+  { name: 'lounge', path: '/lounge', label: 'Lounge', keys: 'g l', data: q => teamRouteData('lounge', q) },
+  { name: 'team', path: '/team', label: 'Team', keys: 'g u', data: q => teamRouteData('team', q) },
+  { name: 'notifications', path: '/notifications', label: 'Notifications', keys: 'g !', private: true },
   { name: 'lab', path: '/lab', label: 'Lab ops', keys: 'g o', data: q => ['/api/lab', ...(q.get('run') ? [`/api/lab/run?id=${encodeURIComponent(q.get('run')!)}`] : [])] },
   { name: 'news', path: '/news', label: 'News', keys: 'g n', data: () => [api.news().url] },
   { name: 'health', path: '/health', label: 'Health', keys: 'g y', data: () => [api.sync().url, api.glia().url] },

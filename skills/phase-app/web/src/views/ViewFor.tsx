@@ -21,13 +21,15 @@ import { Settings } from './Settings'
 import { Meeting } from './meetings/Meeting'
 import { Meetings } from './meetings/Meetings'
 import { Projector } from './meetings/Projector'
+import { Lounge } from './team/Lounge'
+import { Notifications } from './team/Notifications'
+import { Team } from './team/Team'
 
 const TODAY: Record<string, string> = {
   meetings: '/neuroflow:meeting',
   wiki: '/neuroflow:wiki',
   search: '/neuroflow:search',
   glia: '/neuroflow:glia',
-  lounge: '/neuroflow:hive --view',
   lab: '/neuroflow:experiment',
 }
 
@@ -71,6 +73,9 @@ export function ViewFor({ route, peek = false }: { route: Route; peek?: boolean 
     case 'meetings': return <Meetings peek={peek} />
     case 'meeting': return <Meeting peek={peek} />
     case 'projector': return <Projector peek={peek} />
+    case 'lounge': return <Lounge peek={peek} />
+    case 'team': return <Team peek={peek} />
+    case 'notifications': return <Notifications peek={peek} />
     default: return <Later name={route.name} />
   }
 }
