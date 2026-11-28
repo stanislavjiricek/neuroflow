@@ -98,5 +98,35 @@
     "statement": "Every release gets an English 'What's new' video covering 100% of its changelog entry, made like the intro video and published on the site; chapters map every bullet to a time and V18 checks it",
     "source": "maintainer planning session | 2026-11-27",
     "reasoning": "A release is understood only if people see it; a chapter per bullet makes '100%' checkable"
+  },
+  {
+    "statement": "Spinner: no ring at all; neuroscience verbs get their own look instead (lowercase, a wave `~` for the ellipsis: `spiking ~`)",
+    "source": "maintainer session | 2026-11-28",
+    "reasoning": "A mod cannot replace the star and keep Claude Code's stats; the person chose the stats and a distinct word over an animated spike"
+  },
+  {
+    "statement": "glia on Windows registers in the per-user Run key (HKCU), not Task Scheduler, and starts at once; the service runs under the base interpreter's pythonw",
+    "source": "maintainer session | 2026-11-28",
+    "reasoning": "A live install showed a Task Scheduler logon trigger needs an administrator; a uv/pyenv launcher python.exe would open a console window at every logon"
+  },
+  {
+    "statement": "The app server and the glia service give every child CREATE_NO_WINDOW; the server starts with a hidden console, never DETACHED_PROCESS or pythonw",
+    "source": "maintainer session | 2026-11-28",
+    "reasoning": "The person saw terminal windows pop up: a console-less process makes Windows open a window for each console program it starts"
+  },
+  {
+    "statement": "The app is split into one chunk per area, preloaded when idle; Intl formatters are cached; no body:has() selectors",
+    "source": "maintainer session | 2026-11-28",
+    "reasoning": "After merging all areas every speed test regressed (2.6x script); these three causes brought first paint, view changes and key presses back under the base commit"
+  },
+  {
+    "statement": "A tension can end in several tasks: 'Make tasks' with 'Add, then another'; such tasks carry the tension as their note and no meeting_item",
+    "source": "maintainer session | 2026-11-28",
+    "reasoning": "The person: tensions are resolved in the group and several tasks can come out of one; an outcome is not another tension"
+  },
+  {
+    "statement": "Vitest and Playwright files outside hooks/mod are *.spec.ts(x); repo check V19 fails on a *.test.ts(x) elsewhere",
+    "source": "maintainer session | 2026-11-28",
+    "reasoning": "`claude plugin test .` runs every *.test.ts(x) in the plugin as a mod test and failed on the app's web tests"
   }
 ]
