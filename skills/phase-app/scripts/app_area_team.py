@@ -193,17 +193,19 @@ def room_months(lv: Level, room: str) -> list[str]:
 
 
 def room_messages(lv: Level, room: str, months: list[str]) -> list[dict]:
-    out = []
+    keyed = []
     for month in months:
         folder = lounge_root(lv) / room / month
         for path in sorted(folder.glob("*.jsonl")) if folder.is_dir() else []:
             if not HANDLE_RE.match(path.stem):
                 continue
-            for row in jsonl(path):
+            for line, row in enumerate(jsonl(path)):
                 if isinstance(row.get("text"), str) and row["text"].strip():
-                    out.append(message_of(row, path.stem, month))
-    out.sort(key=lambda m: (m["at"], m["by"], m["id"]))
-    return out
+                    message = message_of(row, path.stem, month)
+                    keyed.append(((message["at"], message["by"], line), message))
+    # Times have whole seconds: within one second a person's messages keep the order of their own file.
+    keyed.sort(key=lambda pair: pair[0])
+    return [message for _, message in keyed]
 
 
 def people_of(app, lv: Level) -> list[str]:
