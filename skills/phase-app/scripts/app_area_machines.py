@@ -122,10 +122,14 @@ def classify(code: int, out: str, err: str) -> dict:
     """What an ssh call came to: `{kind, why, data}` with kind `ok`, `finding` (the remote said no: exit 1),
     `unreachable` (a timeout, no route: the VPN?), `auth`, `no-neuroflow`, `version` or `error`."""
     data = None
-    try:
-        data = json.loads((out or "").strip() or "null")
-    except ValueError:
-        data = None
+    # the answer is one JSON line; a login script may print something before it
+    for line in reversed((out or "").strip().splitlines()):
+        if line.strip().startswith("{"):
+            try:
+                data = json.loads(line)
+            except ValueError:
+                data = None
+            break
     data = data if isinstance(data, dict) else None
     if code in (0, 1) and data is not None:
         protocol = data.get("protocol")
@@ -222,8 +226,8 @@ def clean_probe(data: dict) -> dict:
                          "ahead": _int(p.get("ahead")), "behind": _int(p.get("behind")),
                          "dirty": p.get("dirty") if isinstance(p.get("dirty"), bool) else None,
                          "tasks_open": _int(p.get("tasks_open")) or 0})
-    queue = [c for c in (clean_item(i) for i in (data.get("queue") or [])[:200]
-                         if isinstance(data.get("queue"), list)) if c]
+    raw = data.get("queue") if isinstance(data.get("queue"), list) else []
+    queue = [c for c in (clean_item(i) for i in raw[:200]) if c]
     budget = data.get("budget_today")
     return {"protocol": _int(data.get("protocol")), "version": _str(data.get("version"), 40),
             "host": _str(data.get("host"), 64), "agent_remote": data.get("agent_remote") is True,

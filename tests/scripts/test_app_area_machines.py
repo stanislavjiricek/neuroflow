@@ -173,6 +173,7 @@ class CommandLineTest(unittest.TestCase):
             ((0, json.dumps({"version": "0.2.31"}), ""), "version", "older"),
             ((1, json.dumps({"protocol": 1, "finding": "agent_remote is not on"}), ""), "finding", "agent_remote"),
             ((0, json.dumps({"protocol": 1, "projects": []}), ""), "ok", None),
+            ((0, "Welcome to the lab server\n" + json.dumps({"protocol": 1}) + "\n", ""), "ok", None),
             ((70, "", "something odd\n"), "error", "something odd"),
         ]
         for (code, out, err), kind, word in cases:
@@ -180,6 +181,19 @@ class CommandLineTest(unittest.TestCase):
             self.assertEqual(got["kind"], kind, (code, err))
             if word:
                 self.assertIn(word, got["why"], (code, err))
+
+
+    def test_what_a_machine_sends_is_checked_and_bounded(self) -> None:
+        probe = mx.clean_probe({"protocol": 1, "queue": {"not": "a list"}, "projects": [
+            {"project": "../x", "name": "bad"}, {"project": "ok-1", "name": "x" * 500, "dirty": "yes", "ahead": True}]})
+        self.assertEqual(probe["queue"], [])
+        self.assertEqual(probe["projects"][0]["project"], "ok-1")
+        self.assertEqual(len(probe["projects"]), 1)
+        self.assertEqual((len(probe["projects"][0]["name"]), probe["projects"][0]["dirty"], probe["projects"][0]["ahead"]),
+                         (120, None, None))
+        items = mx.clean_probe({"queue": [{"slug": "a", "state": "review", "questions": "no", "files": [{"path": 3}]},
+                                          {"slug": "B!", "state": "review"}, {"slug": "c", "state": "exploded"}]})["queue"]
+        self.assertEqual([(i["slug"], i["questions"], i["files"]) for i in items], [("a", [], [])])
 
 
 @unittest.skipUnless(shutil.which("git"), "needs git")
