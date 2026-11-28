@@ -16,6 +16,7 @@ import { Link } from '../shell/Link'
 import { api } from '../store/data'
 import { checkMachines } from './ai/ai-store'
 import { GliasSection } from './Glias'
+import { HiveScope } from './HiveScope'
 import { MACHINE_STATE, gitWords, machineWords, workWords } from './machines-model'
 import { Due, Loading, PageHead, Section } from './parts'
 
@@ -143,7 +144,7 @@ export function Home({ peek = false }: { peek?: boolean }) {
             </Section>
             {!ctx?.screen && <Machines />}
             {!ctx?.screen && <GliasSection />}
-            <Section label="flowie and hives">
+            <Section label="flowie and hives" aside={<HiveScope />}>
               <ul class="ap-lrows">
                 {(home.flowie ?? flowie) && !ctx?.screen && <LevelRow level={(home.flowie ?? flowie)!} levelKey="flowie" kind="flowie" />}
                 {(home.hives ?? hives).map(h => <LevelRow key={h.key} level={h} levelKey={`hive:${h.key}`} kind="hive" />)}

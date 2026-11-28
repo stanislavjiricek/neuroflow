@@ -18,10 +18,24 @@ const pending = (m: MockApi, level: string) => json<{ repos: WireRepo[] }>(m.han
 describe('mock API: the server\'s read shapes', () => {
   it('serves the context with level keys for hives', () => {
     const ctx = json<WireContext>(api().handle('GET', '/api/context'))
-    expect(Object.keys(ctx).sort()).toEqual(['context', 'flowie', 'handle', 'hives', 'project', 'screen', 'start', 'version'])
-    expect(ctx.hives[0]).toEqual({ key: 'hive:example-lab', name: 'Example Lab', repo: 'example-lab/hive' })
+    expect(Object.keys(ctx).sort()).toEqual(['context', 'flowie', 'handle', 'hive_scope', 'hives', 'project', 'screen', 'start', 'version'])
+    expect(ctx.hives[0]).toEqual({ key: 'hive:example-lab', name: 'Example Lab', repo: 'example-lab/hive', linked: true })
     expect(contextOf(ctx).hives[0]!.key).toBe('example-lab')
     expect(json<WireContext>(api().handle('GET', '/api/context?screen=1')).screen).toBe(true)
+  })
+
+  it('shows the project hives, and every joined hive after app_hives: all (never on a shared screen)', () => {
+    const m = api()
+    const before = json<WireContext>(m.handle('GET', '/api/context'))
+    expect(before.hives.map(h => h.key)).toEqual(['hive:example-lab'])
+    expect(before.hive_scope).toEqual({ mode: 'project', linked: 1, hidden: 1, joined: 2 })
+    expect(post(m, '/api/settings', { user: { app_hives: 'all' } }).status).toBe(200)
+    const after = json<WireContext>(m.handle('GET', '/api/context'))
+    expect(after.hives.map(h => [h.key, h.linked])).toEqual([['hive:example-lab', true], ['hive:methods-club', false]])
+    expect(after.hive_scope).toMatchObject({ mode: 'all', hidden: 0 })
+    const screen = json<WireContext>(m.handle('GET', '/api/context?screen=1'))
+    expect(screen.hives.map(h => h.key)).toEqual(['hive:example-lab'])
+    expect(screen.hive_scope).toMatchObject({ hidden: 0, joined: 0 })
   })
 
   it('serves nineteen phases with one current, and the adapter reads the legend states', () => {

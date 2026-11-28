@@ -1040,6 +1040,10 @@ class Handler(BaseHTTPRequestHandler):
             result = app.data.set_settings(ctx, body)
             if result["settings"] and "flowie" in app.engine.repos:
                 app.engine.record("flowie", ["app/settings.json"], "app: settings", None)
+            if "app_hives" in result["user"]:  # which hives a project shows changed: forget the cached level sets
+                with app.data._lock:
+                    app.data._ttl_cache.clear()
+                app.refresh_repos()
             app.poll()
             return self.send_json(result)
         if path == "/api/claude/ask":

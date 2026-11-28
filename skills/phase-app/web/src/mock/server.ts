@@ -37,7 +37,7 @@ export interface MockOptions {
 
 const MAX_BODY = 1024 * 1024
 /** user.yaml keys the server accepts (app_data.USER_KEYS); the app shows them and never writes them. */
-export const USER_KEYS = ['default_mode', 'task_finish', 'wiki_auto', 'app_presence', 'app_live', 'app_live_all']
+export const USER_KEYS = ['default_mode', 'task_finish', 'wiki_auto', 'app_presence', 'app_live', 'app_live_all', 'app_hives']
 const EDITABLE = ['title', 'owner', 'due', 'tags', 'phase', 'meeting_item', 'meeting_note', 'blocked_by']
 
 function err(status: number, error: string, finding?: string): MockResponse {
@@ -158,8 +158,15 @@ export class MockApi {
     switch (route) {
       case 'GET /api/health':
         return ok({ ok: true, pid: 4242, port: 47820, version: this.fx.context.version, clients: this.listenerCount })
-      case 'GET /api/context':
-        return ok({ ...this.fx.context, screen, context: screen ? `${CONTEXT_ID}-s` : CONTEXT_ID })
+      case 'GET /api/context': {
+        // app_hives: all shows every joined hive inside the project too; never on a shared screen
+        const all = !screen && this.fx.settings.user['app_hives'] === 'all'
+        const hives = all ? [...this.fx.context.hives, ...this.fx.otherHives] : this.fx.context.hives
+        const scope = this.fx.context.hive_scope
+          ? { ...this.fx.context.hive_scope, mode: all ? 'all' as const : 'project' as const, hidden: screen || all ? 0 : this.fx.otherHives.length, joined: screen ? 0 : this.fx.context.hive_scope.joined }
+          : null
+        return ok({ ...this.fx.context, hives, hive_scope: scope, screen, context: screen ? `${CONTEXT_ID}-s` : CONTEXT_ID })
+      }
       case 'GET /api/home':
         return ok(this.fx.home)
       case 'GET /api/project':

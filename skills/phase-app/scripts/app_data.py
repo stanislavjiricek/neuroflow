@@ -68,6 +68,7 @@ USER_KEYS = {
     "app_presence": ("on", "off"),
     "app_live": "list",  # the hives (org/repo) this person allows live sync for (neuroflow-core → Live sync)
     "app_live_all": "list",  # the hives where everything this person changes leaves on its own (Live sync)
+    "app_hives": ("project", "all"),  # inside a project: only the project's hives (default), or every joined hive
     "glias": "read-only",  # the person's glias ([{name, repo}]): shown, never written by the app (/neuroflow:glia --new)
 }
 # `glias:` in user.yaml (neuroflow-core → glia): a glia's name, and its repository as org/repo or a git URL
@@ -372,6 +373,32 @@ class AppData:
         level, card, _ = pj.find_card(levels, card_id)
         return card_id, level, card
 
+    def hive_refs(self, root: Path) -> list[str]:
+        """The project's `hive_repo`: one org/repo, a list of them, or a comma-separated line (neuroflow-core)."""
+        value = self.project_config(root).get("hive_repo")
+        items = value if isinstance(value, list) else str(value or "").strip().strip("[]").split(",")
+        return [str(item).strip().strip("'\"") for item in items if str(item).strip().strip("'\"")]
+
+    def linked_hives(self, root: Path) -> set[str]:
+        """The keys of a project's own hives: the hive holding its card and every hive its `hive_repo` names."""
+        wanted: set[str] = set()
+        _, card_level, _ = self.card_of(root)
+        if card_level is not None and getattr(card_level, "kind", "") == "hive":
+            wanted.add(f"hive:{card_level.name}")
+        refs = self.hive_refs(root)
+        if refs:
+            pj = script("projects")
+            joined = pj.hive_levels(self.home)
+            for ref in refs:
+                named = pj.hive_for_ref(joined, f"hive:{ref}")
+                if named is not None:
+                    wanted.add(f"hive:{named.name}")
+        return wanted
+
+    def all_hives_wanted(self) -> bool:
+        """The person's `app_hives: all`: inside a project too, the app shows every hive they joined."""
+        return str(self.user().get("app_hives") or "").strip().lower() == "all"
+
     def levels(self, ctx: Context) -> dict[str, Level]:
         out: dict[str, Level] = {}
         hives = self.hive_levels()
@@ -384,18 +411,12 @@ class AppData:
         if ctx.root is None:
             out.update({lv.key: lv for lv in hives})
             return out
-        wanted: set[str] = set()
-        _, card_level, _ = self.card_of(ctx.root)
-        if card_level is not None and getattr(card_level, "kind", "") == "hive":
-            wanted.add(f"hive:{card_level.name}")
-        hive_repo = str(self.project_config(ctx.root).get("hive_repo") or "").strip()
-        if hive_repo:
-            pj = script("projects")
-            named = pj.hive_for_ref(pj.hive_levels(self.home), f"hive:{hive_repo}")
-            if named is not None:
-                wanted.add(f"hive:{named.name}")
-        for lv in hives:
-            if lv.key in wanted:
+        # the project's own hives first; every other joined hive too when the person asked for all of them
+        # (`app_hives: all`), never on a shared screen: a projector shows the project's team only
+        wanted = self.linked_hives(ctx.root)
+        everything = not ctx.screen and self.all_hives_wanted()
+        for lv in sorted(hives, key=lambda h: h.key not in wanted):
+            if lv.key in wanted or everything:
                 out[lv.key] = lv
         return out
 
@@ -542,12 +563,22 @@ class AppData:
                        "phase": config.get("active_phase"),
                        "glia": (ctx.root / ".neuroflow" / "glia" / "rules.json").is_file()}
         levels = self.levels(ctx)
+        linked = self.linked_hives(ctx.root) if ctx.root is not None else None
+        shown = [lv for lv in levels.values() if lv.kind == "hive"]
+        # inside a project: how the hives were chosen, and the joined hives not shown (never named on a shared screen)
+        scope = None
+        if ctx.root is not None:
+            scope = {"mode": "all" if self.all_hives_wanted() else "project", "linked": len(linked),
+                     "hidden": 0 if ctx.screen else sum(1 for lv in self.hive_levels() if lv.key not in levels),
+                     "joined": 0 if ctx.screen else len(self.hive_levels())}
         return {
             "version": self.version(),
             "context": ctx.id,
             "project": project,
             "flowie": "flowie" in levels,
-            "hives": [{"key": lv.key, "name": lv.name, "repo": lv.org_repo} for lv in levels.values() if lv.kind == "hive"],
+            "hives": [{"key": lv.key, "name": lv.name, "repo": lv.org_repo,
+                       "linked": linked is None or lv.key in linked} for lv in shown],
+            "hive_scope": scope,
             "handle": self.handle(),
             "screen": ctx.screen,
             "start": "glia" if project and project["glia"] else ("project" if project else "home"),

@@ -76,7 +76,7 @@ JSON; errors are `{error, finding?}` with a 4xx or 5xx status. Levels are `proje
 
 | Route | What |
 |---|---|
-| `GET /api/context` | `{version, context, project: {name, card, phase, glia} \| null, flowie, hives: [{key, name, repo}], handle, screen, start}` |
+| `GET /api/context` | `{version, context, project: {name, card, phase, glia} \| null, flowie, hives: [{key, name, repo, linked}], hive_scope: {mode, linked, hidden, joined} \| null, handle, screen, start}` — in a project, `hives` are its own (its card's hive, every hive `hive_repo` names; `linked`), plus every other joined hive under the person's `app_hives: all`, never on a shared screen; `hive_scope` says which and how many joined hives are hidden (0 on a shared screen) |
 | `GET /api/home` | the projects on this machine: phase, card, next deadline, open tasks, glia state |
 | `GET /api/project` | the 19 phases with their legend state, integrity, deadlines, needs attention, recent decisions and sessions |
 | `GET /api/board?level=` | `tasks.py board` plus the columns (`id`, `label`, `closed`, `archive`) and `own` per card |

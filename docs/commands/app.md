@@ -30,6 +30,14 @@ Without Claude Code, the same from a terminal:
 python <neuroflow plugin folder>/skills/phase-app/scripts/app.py open
 ```
 
+## Your hives inside a project
+
+Opened in a project, the app shows that project's hives: the one holding its card and each hive its `hive_repo` names
+(`hive_repo: [org/lab, org/methods]` names several). **Show all my hives** on Home or above the board shows every
+hive you joined, in the same window, and stays so until you press **Only this project's hives** (it is `app_hives` in
+your `~/.neuroflow/user.yaml`). A project that names no hive says so and how to link one. A shared screen
+(`--screen`) always shows only the project's hives.
+
 ## Other machines
 
 Run projects on a laptop and on a lab server? List the server in `machines:` and Home shows it beside your own

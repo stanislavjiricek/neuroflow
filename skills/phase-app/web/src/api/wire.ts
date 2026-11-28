@@ -8,10 +8,20 @@ export interface WireContext {
   project: { name: string; card: string | null; phase: string | null; glia: boolean } | null
   flowie: boolean
   /** key is the level key itself: `hive:{folder}` */
-  hives: { key: string; name: string; repo: string | null }[]
+  hives: { key: string; name: string; repo: string | null; linked?: boolean }[]
+  /** inside a project: `project` shows its own hives (its card's, its hive_repo's), `all` every joined hive;
+   * `hidden` counts the joined hives not shown (0 on a shared screen). null outside a project. */
+  hive_scope?: WireHiveScope | null
   handle: string | null
   screen: boolean
   start: 'glia' | 'project' | 'home'
+}
+
+export interface WireHiveScope {
+  mode: 'project' | 'all'
+  linked: number
+  hidden: number
+  joined: number
 }
 
 export interface WireDeadline {

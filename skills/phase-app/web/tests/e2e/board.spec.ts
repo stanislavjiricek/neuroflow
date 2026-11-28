@@ -185,3 +185,17 @@ test('a live event rereads the board: another person\'s task appears, a removed 
   await app.request.post('/__mock/emit', { data: { type: 'board', level: 'project', changed: [], removed: ['added-by-alex-just-now'] } })
   await expect(app.locator('[data-card="added-by-alex-just-now"]')).toHaveCount(0)
 })
+
+test('inside a project, one click shows every joined hive in this window, and one goes back', async ({ app }) => {
+  await open(app, '/board?level=project')
+  const tabs = app.getByRole('navigation', { name: 'Board level' })
+  await expect(tabs.getByRole('link', { name: /Methods Club/ })).toHaveCount(0)
+  await tabs.getByRole('button', { name: 'Show all my hives (1 more)' }).click()
+  await expect(tabs.getByRole('link', { name: /Methods Club/ })).toBeVisible()
+  await tabs.getByRole('link', { name: /Methods Club/ }).click()
+  await expect(app.locator('[data-card="journal-club-pick"]')).toBeVisible()
+  await open(app, '/')
+  await expect(app.getByText('Methods Club').first()).toBeVisible()
+  await app.getByRole('button', { name: 'Only this project’s hives' }).click()
+  await expect(app.getByRole('button', { name: 'Show all my hives (1 more)' })).toBeVisible()
+})

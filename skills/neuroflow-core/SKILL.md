@@ -89,7 +89,7 @@ target_journal: eLife             # optional
 recommended_phases: [ideation, preregistration, experiment, data, data-analyze, paper]
 raw_roots: [sourcedata/]          # optional: read-only raw-data folders (relative to project root)
 paper_auto: off                   # optional: on | off (/paper --auto)
-hive_repo: owner/repo             # optional: GitHub org/repo of the team hive
+hive_repo: owner/repo             # optional: GitHub org/repo of the team hive, or a list [org/a, org/b] when the project works with several
 ethics: not-applicable            # optional: no approval tracked here (public de-identified data, simulations); silences the ETHICS-GATE, PARTICIPANT-ROUTE and sentinel S4; set only by the person — see /ethics
 wiki_capture: allow               # optional: allow | forbid — forbid stops all wiki capture in this project (e.g. confidential work); absent means allow — see /wiki
 plugin_version: 0.2.22            # the neuroflow version the project was last brought up to date to; only the scaffold and /neuroflow:migrate write it
@@ -137,6 +137,7 @@ glia_limits:                      # optional: this person's glia limits on this 
 app_live: [example-lab/hive]       # optional: the hives whose live sync this person allows (Sharing tiers → Live sync); absent means none
 app_live_all: []                  # optional: the hives where everything this person changes in the app leaves on its own (Live sync → Everything live); absent means none
 app_presence: on                  # optional: on | off — show others in those hives that this person has the app open; absent means off
+app_hives: project               # optional: project | all — inside a project, the app shows the project's own hives (default) or every hive this person joined
 machines:                         # optional: this person's other machines, reached over ssh by the app (commands/app.md → Other machines)
   - label: lab-server             #   the name the app shows (letters, digits, . _ -)
     ssh: my-lab-alias             #   a Host alias from ~/.ssh/config, never user@host or an option
@@ -153,6 +154,7 @@ glias:                            # optional: this person's glias — always-on 
 - The consolidation keys — `wiki_consolidate`, `consolidate_after_days`, `consolidate_after_sessions` — are this person's: when a wiki consolidation is due and how it runs (**Command lifecycle** → Consolidation check). `wiki_consolidate: auto` lets their own flowie wiki consolidate without the review step; a project wiki is shared, so its consolidation is always reviewed, whatever this says.
 - Merge, never replace: when writing a key, keep every other line of the file.
 - `news_seen` and `news_since` belong to the what's-new notice (**Command lifecycle**, step 3). Only `news.py` writes them (`skills/neuroflow-core/scripts/news.py`, run by `/news`, by the notice step and by the neuroflow mod), and it writes no other key.
+- `app_hives` is a view preference, not a consent: inside a project the app shows the hive holding the project's card and every hive its `hive_repo` names, and with `all` every hive the person joined too (never on a shared screen). The app's switch writes it.
 - `app_live`, `app_live_all` and `app_presence` are this person's own consents for the app's live sync (**Sharing tiers** → **Live sync**); the app's Settings writes them, merged like every other key. A hive in `app_live_all` counts as in `app_live` too.
 - `machines` is a list of `{label, ssh}`, inline (`machines: [{label: lab-server, ssh: my-lab-alias}]`) or one `- label: …` block per machine, as above; readers take both forms. The app only reads it: `ssh` must be a plain host alias from `~/.ssh/config` (the key, the user and the jump host live there), and an entry with anything else is ignored and shown with why. The app reaches a machine only with `ssh -o BatchMode=yes -o ConnectTimeout=6 {alias}` and a fixed command — never a password prompt, never a credential, never an open port.
 - `agent_remote` is the consent of the machine whose file it is: with `on`, a task this person gives from another machine (`app.py machine give`, `act`) runs here, next to the data, under this machine's own limits, daily budget and `ai_processing`; without it the machine only answers what it holds (read-only) and refuses every task. It belongs to that machine's `user.yaml`, so a person who syncs `user.yaml` between machines keeps it out of the copy, like `glia_host`.
