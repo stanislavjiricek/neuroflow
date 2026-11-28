@@ -167,6 +167,8 @@ button.ap-mrow__link:hover .ap-mrow__title { text-decoration: underline; }
   .ap-mrow { grid-template-columns: minmax(0, 1fr) auto; gap: var(--ap-1) var(--ap-3); }
   .ap-mrow__link { flex-direction: column; gap: 0; grid-column: 1 / -1; }
   .ap-mrow__people { display: none; }
+  .ap-mrow__reason { grid-column: 1 / -1; white-space: normal; overflow-wrap: anywhere; }
+  .ap-mrow > * { min-width: 0; }
   .ap-cal__grid td { height: 64px; }
   .ap-cal__time { display: none; }
   .ap-cal__meeting { padding: 2px; }

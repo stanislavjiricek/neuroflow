@@ -23,7 +23,10 @@ test('every knowledge view opens with its data, from g and a letter', async ({ a
     await keys(app, 'g', key)
     await expect(app.locator('#ap-main h1')).toHaveText(title)
     await settled(app)
-    if (title === 'Search') await keys(app, 'Escape') // the field has the focus: Esc gives the keys back
+    if (title === 'Search') {
+      await keys(app, 'Escape') // the field has the focus: Esc gives the keys back
+      await expect(app.getByRole('searchbox', { name: 'Search for' })).not.toBeFocused()
+    }
   }
   await open(app, '/decisions')
   await expect(app.locator('.ap-decisions li')).toHaveCount(6)

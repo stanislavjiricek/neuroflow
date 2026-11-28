@@ -193,6 +193,9 @@
   .ap-header { gap: var(--ap-3); padding: 0 var(--ap-4); }
   .ap-brand b { display: none; }
   .ap-where__phase, .ap-header__capture, .ap-syncbtn__word { display: none; }
+  .ap-header__tools { gap: var(--ap-2); }
+  .ap-syncnow { padding: 0 var(--ap-2); }
+  .ap-search .ap-kbd { display: none; }
   .ap-search { gap: var(--ap-2); }
   .ap-search span { display: none; }
   .ap-body { grid-template-columns: minmax(0, 1fr); }
