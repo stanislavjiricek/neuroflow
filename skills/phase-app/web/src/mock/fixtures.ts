@@ -240,7 +240,7 @@ export function makeFixtures(today: string, commands: CommandInfo[] = SAMPLE_COM
       bullets: [
         'The app: Home, Project, Board, Inbox to zero, News and Health, all keyboard-first.',
         'Pointer tasks: a hive task on your flowie board, never a copy.',
-        'glia watches folders and runs fixed recipes on your machine.',
+        'glia: always-on agents you deploy on your machines, each with its own repository.',
       ],
       url: 'https://example.org/neuroflow/changelog/#0232',
     }],

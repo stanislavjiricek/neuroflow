@@ -44,7 +44,7 @@ export function Glia(_: { peek?: boolean }) {
         <Loading q={q} what="glia">
           {g => (g.set_up === false ? (
             <div class="ap-empty">
-              <p>glia is not set up in this project. It watches folders and runs fixed recipes when new data settles, on your machine only.</p>
+              <p>glia has no rules in this project yet. A glia is an always-on agent you deploy on a machine: it works the tasks you send it, and this project's rules when new data settles or on a schedule.</p>
               <Ask command="/neuroflow:glia --add" label="Set up a first rule in Claude Code" quiet={false} />
             </div>
           ) : <GliaBody g={g} screen={!!ctx.screen} />)}
