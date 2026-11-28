@@ -65,6 +65,7 @@ export function Projector({ peek = false }: { peek?: boolean }) {
               <h1 class="ap-projector__title">{d.title}</h1>
               <p class="ap-projector__facts">
                 <span>{whenText(d.start)}</span>
+                {d.location && <span>{d.location}</span>}
                 <span>{d.level_name}</span>
                 {s !== null && s > 0 && <span role="timer" aria-live="off">starts {countdownText(s)}</span>}
                 {startedAt && <span role="timer" aria-live="off">{Math.floor(elapsed)} of {d.minutes} min</span>}

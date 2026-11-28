@@ -350,6 +350,40 @@ class EngineTest(unittest.TestCase):
         engine.tick(clients=1, visible=False)
         self.assertEqual(calls.count("ls-remote"), 3)
 
+    def test_a_hive_whose_meeting_runs_now_is_checked_every_two_seconds(self) -> None:
+        calls = []
+        now = [1000.0]
+
+        def counting(repo, *args, timeout=60):
+            calls.append(args[0])
+            return app_sync.default_git(repo, *args, timeout=timeout)
+        team = Team(self.base, ["ana"])
+        engine = app_sync.SyncEngine(team.homes["ana"], git=counting, agent=None, clock=lambda: now[0],
+                                     handle=lambda: "ana")
+        engine.set_repos([(KEY, "hive", team.clones["ana"], "example-lab/hive")])
+        engine.tick(clients=1, visible=True)
+        self.assertEqual(calls.count("ls-remote"), 1)
+        engine.set_fast({KEY})  # a meeting starts: the next check comes within 2 s, not 5
+        now[0] += 2
+        engine.tick(clients=1, visible=True)
+        self.assertEqual(calls.count("ls-remote"), 2)
+        now[0] += 2
+        engine.tick(clients=1, visible=True)
+        self.assertEqual(calls.count("ls-remote"), 3, "every 2 s while the meeting runs")
+        now[0] += 2
+        engine.tick(clients=1, visible=False)
+        self.assertEqual(calls.count("ls-remote"), 4)
+        now[0] += 2
+        engine.tick(clients=1, visible=False)
+        self.assertEqual(calls.count("ls-remote"), 4, "a hidden window stays at 30 s")
+        engine.set_fast(set())
+        now[0] += 30
+        engine.tick(clients=1, visible=True)
+        now[0] += 2
+        engine.tick(clients=1, visible=True)
+        self.assertEqual(calls.count("ls-remote"), 5, "back to 5 s once it ends")
+        self.assertEqual(app_sync.MEETING_EVERY, 2.0)
+
     def test_the_project_is_only_fast_forwarded_when_clean(self) -> None:
         bare = self.base / "remotes" / "proj.git"
         bare.mkdir(parents=True)

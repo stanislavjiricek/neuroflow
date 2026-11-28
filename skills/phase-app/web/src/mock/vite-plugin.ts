@@ -5,7 +5,9 @@
 // Test hooks: POST /__mock/reset restores the fixtures, POST /__mock/emit sends its body as one SSE
 // event, POST /__mock/sync changes a repository's sync state (and says so on the stream),
 // GET /__mock/clients counts the open event streams and reports their visibility and the last
-// X-NF-Context seen; POST /__mock/live appends a live-meeting event as another person ({as, level, file, kind, …}).
+// X-NF-Context seen; POST /__mock/live appends a live-meeting event as another person ({as, level, file, kind, …});
+// POST /__mock/meeting-line adds a line to a meeting's Updates or Tensions as a pull would ({level, file, section, text}),
+// without an event: the test sends the `meeting` event itself (POST /__mock/emit).
 // POST /__mock/session {project, live} says whether that project's Claude Code session is live (POST /api/ai/give).
 
 import { readFileSync, readdirSync } from 'node:fs'
@@ -137,6 +139,11 @@ export function mockApiPlugin(options: { repo: string; today?: string; latency?:
           if (patch.live === false) api.ai.liveSessions.delete(patch.project)
           else api.ai.liveSessions.add(patch.project)
           return send(res, 200, { live: [...api.ai.liveSessions] })
+        }
+        if (path === '/__mock/meeting-line') {
+          const line = JSON.parse(body || '{}') as Record<string, unknown>
+          const done = api.meetings.addLine(String(line['level']), String(line['file']), line['section'] === 'tensions' ? 'tensions' : 'updates', String(line['text'] ?? ''))
+          return send(res, done ? 200 : 404, { added: done })
         }
         if (path === '/__mock/sync') {
           // another machine's change: a repository's state as the sync engine would report it

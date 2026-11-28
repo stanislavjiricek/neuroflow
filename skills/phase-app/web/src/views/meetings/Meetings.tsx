@@ -1,7 +1,8 @@
-// Meetings: every meeting this window may see (the project's, the flowie's, each hive's), the next one
-// with its countdown, a month calendar with the agenda ring of the chosen meeting, and the people of
-// each hive (presence: opt-in, no history). j/k walk the list, v switches list and calendar, [ and ]
-// change the month.
+// Meetings: every meeting this window may see (the project's, the flowie's, each hive's), the dates of
+// every recurring series (Series.tsx: a date without a file opens its date dialog), the next one with
+// its countdown, a month calendar with the agenda ring of the chosen meeting, and the people of each
+// hive (presence: opt-in, no history). j/k walk the list, v switches list and calendar, [ and ]
+// change the month, n starts a new series.
 
 import { useEffect, useState } from 'preact/hooks'
 import { postJson } from '../../api/client'
@@ -16,8 +17,9 @@ import { api } from '../../store/data'
 import { Loading, PageHead, Section } from '../parts'
 import { meetingPath, meetingsApi } from './data'
 import {
-  STATE_GLYPH, STATE_WORD, agendaItems, byLevel, countdownText, iso, meetingsOn, monthGrid, secondsUntil, shiftMonth, whenText,
+  STATE_GLYPH, STATE_WORD, agendaItems, byLevel, countdownText, iso, meetingsOn, monthGrid, rowKey, secondsUntil, shiftMonth, whenText,
 } from './model'
+import { ChosenDate, DateDialog, SeriesSection, dateFor, dateOfRow, newSeries, seriesDialog } from './Series'
 import type { MeetingRow, MeetingsAll, Presence } from './types'
 import './meetings.css'
 
@@ -44,15 +46,25 @@ export function StateMark({ row, now }: { row: Pick<MeetingRow, 'state' | 'start
 }
 
 function Row({ row, now }: { row: MeetingRow; now: Date }) {
+  const date = dateOfRow(row)
+  const inner = (
+    <>
+      <span class="ap-mrow__when ap-mono" data-meeting={row.file ?? undefined}>{whenText(row.start)}</span>
+      <span class="ap-mrow__title">{row.title}</span>
+      {row.cancelled && row.reason && <span class="ap-mrow__reason">{row.reason}</span>}
+    </>
+  )
   return (
-    <li class={`ap-mrow is-${row.state}`}>
-      <Link to={href(meetingPath(row.level, row.file))} class="ap-mrow__link" peek>
-        <span class="ap-mrow__when ap-mono" data-meeting={row.file}>{whenText(row.start)}</span>
-        <span class="ap-mrow__title">{row.title}</span>
-      </Link>
+    <li class={`ap-mrow is-${row.state}`} data-series={row.series ?? undefined} data-date={row.occurrence ?? undefined}>
+      {row.file
+        ? <Link to={href(meetingPath(row.level, row.file))} class="ap-mrow__link" peek>{inner}</Link>
+        : <button type="button" class="ap-mrow__link" aria-haspopup="dialog" onClick={() => (dateFor.value = date)}>{inner}</button>}
       <StateMark row={row} now={now} />
-      <span class="ap-mrow__level">{row.private && <span class="ap-sr">private: </span>}{row.level_name}</span>
-      <span class="ap-mrow__people">{row.attendees.length ? `${row.attendees.length} ${row.attendees.length === 1 ? 'person' : 'people'}` : ''}{row.live && <span class="ap-chip">live</span>}</span>
+      <span class="ap-mrow__level">{row.private && <span class="ap-sr">private: </span>}{row.level_name}{row.location ? ` · ${row.location}` : ''}</span>
+      <span class="ap-mrow__people">
+        {row.attendees.length ? `${row.attendees.length} ${row.attendees.length === 1 ? 'person' : 'people'}` : ''}{row.live && <span class="ap-chip">live</span>}
+        {row.file && date && <button type="button" class="ap-btn is-quiet is-small" aria-label={`This date of ${row.title}`} onClick={() => (dateFor.value = date)}>This date…</button>}
+      </span>
     </li>
   )
 }
@@ -60,12 +72,15 @@ function Row({ row, now }: { row: MeetingRow; now: Date }) {
 function NextBanner({ data, now }: { data: MeetingsAll; now: Date }) {
   const next = data.next
   if (!next) return <p class="ap-quiet">No meeting ahead. /neuroflow:meeting --new in Claude Code schedules one.</p>
-  const row = data.meetings.find(m => m.file === next.file && m.level === next.level)
+  const row = data.meetings.find(m => rowKey(m) === rowKey(next))
+  const date = row ? dateOfRow(row) : null
   const s = secondsUntil(next.start, now)
   return (
     <div class={`ap-mnext is-${next.state}`}>
       <span class="ap-label">{next.state === 'now' ? 'Now' : 'Next meeting'}</span>
-      <Link to={href(meetingPath(next.level, next.file))} class="ap-mnext__title">{next.title}</Link>
+      {next.file
+        ? <Link to={href(meetingPath(next.level, next.file))} class="ap-mnext__title">{next.title}</Link>
+        : <button type="button" class="ap-mnext__title ap-mnext__date" aria-haspopup="dialog" onClick={() => (dateFor.value = date)}>{next.title}</button>}
       <span class="ap-mnext__facts">
         <span class="ap-mono">{whenText(next.start)}</span>
         <span>{row?.level_name}</span>
@@ -80,8 +95,8 @@ function Calendar({ rows, month, onMonth }: { rows: MeetingRow[]; month: string;
   const grid = monthGrid(y, m - 1)
   const today = iso(new Date())
   const firstNext = rows.find(r => r.state === 'next' || r.state === 'now')
-  const [picked, setPicked] = useState<{ level: string; file: string } | null>(firstNext ? { level: firstNext.level, file: firstNext.file } : null)
-  const chosen = rows.find(r => picked && r.level === picked.level && r.file === picked.file) ?? null
+  const [picked, setPicked] = useState<string | null>(firstNext ? rowKey(firstNext) : null)
+  const chosen = rows.find(r => rowKey(r) === picked) ?? null
   const label = dateFormat('en-GB', { month: 'long', year: 'numeric' }).format(new Date(y, m - 1, 1))
   return (
     <div class="ap-cal">
@@ -104,10 +119,10 @@ function Calendar({ rows, month, onMonth }: { rows: MeetingRow[]; month: string;
                     <td key={day} class={`${out ? 'is-out' : ''}${day === today ? ' is-today' : ''}`}>
                       <span class="ap-cal__day">{Number(day.slice(8))}{day === today && <span class="ap-sr"> (today)</span>}</span>
                       {on.map(r => (
-                        <button key={r.level + r.file} type="button"
+                        <button key={rowKey(r)} type="button"
                           class={`ap-cal__meeting is-${r.state}${chosen === r ? ' is-chosen' : ''}`}
                           aria-pressed={chosen === r}
-                          onClick={() => setPicked({ level: r.level, file: r.file })}>
+                          onClick={() => setPicked(rowKey(r))}>
                           <Glyph name={STATE_GLYPH[r.state]} />
                           <span class="ap-cal__time">{r.start?.slice(11, 16)}</span>
                           <span class="ap-cal__title">{r.title}</span>
@@ -123,14 +138,14 @@ function Calendar({ rows, month, onMonth }: { rows: MeetingRow[]; month: string;
         </table>
       </div>
       <div class="ap-cal__side">
-        {chosen ? <ChosenMeeting row={chosen} /> : <p class="ap-quiet">Pick a meeting to see its agenda ring.</p>}
+        {chosen ? chosen.file ? <ChosenMeeting row={chosen} file={chosen.file} /> : <ChosenDate row={chosen} /> : <p class="ap-quiet">Pick a meeting to see its agenda ring.</p>}
       </div>
     </div>
   )
 }
 
-function ChosenMeeting({ row }: { row: MeetingRow }) {
-  const q = meetingsApi.detail(row.level, row.file)
+function ChosenMeeting({ row, file }: { row: MeetingRow; file: string }) {
+  const q = meetingsApi.detail(row.level, file)
   useEffect(() => {
     void q.load()
   }, [q.url])
@@ -140,7 +155,7 @@ function ChosenMeeting({ row }: { row: MeetingRow }) {
   return (
     <div class="ap-cal__chosen">
       <span class="ap-label">{row.level_name} · {whenText(row.start)} · {row.minutes} min</span>
-      <h3 class="ap-cal__chosen-title"><Link to={href(meetingPath(row.level, row.file))}>{row.title}</Link></h3>
+      <h3 class="ap-cal__chosen-title"><Link to={href(meetingPath(row.level, file))}>{row.title}</Link></h3>
       {items.length > 0
         ? <AgendaRing items={items} size={200} label={`Agenda of ${row.title}`} />
         : <p class="ap-quiet">{detail ? 'No agenda yet: /neuroflow:meeting --prepare fills it.' : 'Reading the agenda…'}</p>}
@@ -227,7 +242,7 @@ export function Meetings({ peek = false }: { peek?: boolean }) {
 
   useEffect(() => {
     if (peek) return
-    const active = () => !dialogOpen.value && route.value.name === 'meetings'
+    const active = () => !dialogOpen.value && !seriesDialog() && route.value.name === 'meetings'
     const rows = () => [...document.querySelectorAll<HTMLElement>('.ap-mrow__link')]
     const move = (by: 1 | -1) => () => {
       const list = rows()
@@ -245,6 +260,11 @@ export function Meetings({ peek = false }: { peek?: boolean }) {
       { id: 'meetings.v', keys: 'v', label: 'List or calendar', group: 'Meetings', when: active, run: () => go({ view: route.value.query.get('view') === 'calendar' ? null : 'calendar' }) },
       { id: 'meetings.prev', keys: '[', label: 'Calendar: the month before', group: 'Meetings', when: active, run: () => setMonth(m => shiftMonth(m, -1)) },
       { id: 'meetings.nextmonth', keys: ']', label: 'Calendar: the month after', group: 'Meetings', when: active, run: () => setMonth(m => shiftMonth(m, 1)) },
+      {
+        id: 'meetings.n', keys: 'n', label: 'A new recurring series', group: 'Meetings',
+        when: () => active() && !api.context().data.value?.screen && !!meetingsApi.all().data.value,
+        run: () => newSeries(meetingsApi.all().data.value!.levels),
+      },
     ])
   }, [])
 
@@ -274,8 +294,9 @@ export function Meetings({ peek = false }: { peek?: boolean }) {
               {view === 'calendar'
                 ? <Calendar rows={rows} month={month} onMonth={setMonth} />
                 : rows.length
-                  ? <ul class="ap-mrows" aria-label="Meetings">{rows.map(r => <Row key={r.level + r.file} row={r} now={now} />)}</ul>
+                  ? <ul class="ap-mrows" aria-label="Meetings">{rows.map(r => <Row key={rowKey(r)} row={r} now={now} />)}</ul>
                   : <p class="ap-quiet">No meetings at this level yet. /neuroflow:meeting --new schedules one.</p>}
+              <SeriesSection data={data} screen={!!ctx?.screen} />
             </>
           )
         }}
@@ -283,9 +304,10 @@ export function Meetings({ peek = false }: { peek?: boolean }) {
       <Section label="People">
         <Loading q={pq} what="presence">{data => <People data={data} screen={!!ctx?.screen} />}</Loading>
       </Section>
+      <DateDialog />
       <p class="ap-legend">
-        <Kbd keys="j" /><Kbd keys="k" /> walk the list · <Kbd keys="enter" /> open · <Kbd keys="v" /> calendar ·
-        <Glyph name="current" /> now · <Glyph name="next" /> next · <Glyph name="not-started" /> upcoming · <Glyph name="warn" /> not closed · <Glyph name="visited" /> closed
+        <Kbd keys="j" /><Kbd keys="k" /> walk the list · <Kbd keys="enter" /> open · <Kbd keys="v" /> calendar · <Kbd keys="n" /> new series ·
+        <Glyph name="current" /> now · <Glyph name="next" /> next · <Glyph name="not-started" /> upcoming · <Glyph name="warn" /> not closed · <Glyph name="visited" /> closed · <Glyph name="none" /> cancelled
       </p>
     </div>
   )

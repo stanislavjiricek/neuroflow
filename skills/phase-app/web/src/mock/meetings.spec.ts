@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest'
 import type { WireRepo } from '../api/wire'
-import type { CloseResult, LiveState, MeetingDetail, MeetingsAll, Presence } from '../views/meetings/types'
+import type { CloseResult, LiveState, MeetingDetail, MeetingsAll, OccurrenceResult, Presence, SeriesResult } from '../views/meetings/types'
 import { MockApi } from './server'
 
 const api = () => new MockApi({ today: '2026-11-27' })
@@ -17,11 +17,11 @@ const pending = (m: MockApi) => json<{ repos: WireRepo[] }>(m.handle('GET', '/ap
 describe('mock meetings: reads', () => {
   it('lists every level with states, the next meeting first', () => {
     const all = json<MeetingsAll>(api().handle('GET', '/api/meetings/all'))
-    expect(Object.keys(all).sort()).toEqual(['levels', 'meetings', 'next', 'now'])
+    expect(Object.keys(all).sort()).toEqual(['levels', 'meetings', 'next', 'now', 'series'])
     expect(all.meetings[0]).toMatchObject({ file: LAB.file, state: 'next', starts_in: 480, minutes: 45, level_name: 'Example Lab' })
     expect(all.meetings.map(m => m.state)).toEqual(['next', 'not-closed', 'upcoming', 'upcoming', 'closed'])
     expect(all.next).toMatchObject({ file: LAB.file, start: '2026-11-27T10:08' })
-    expect(Object.keys(all.meetings[0]!).sort()).toEqual(['attendees', 'closed', 'date', 'duration', 'file', 'level', 'level_kind', 'level_name', 'live', 'location', 'minutes', 'private', 'start', 'starts_in', 'state', 'tags', 'template', 'title'])
+    expect(Object.keys(all.meetings[0]!).sort()).toEqual(['attendees', 'cancelled', 'closed', 'date', 'duration', 'file', 'level', 'level_kind', 'level_name', 'live', 'location', 'minutes', 'occurrence', 'private', 'reason', 'series', 'start', 'starts_in', 'state', 'tags', 'template', 'title'])
   })
 
   it('a shared screen sees no flowie meeting and no private item', () => {
@@ -118,5 +118,87 @@ describe('mock meetings: tasks and the close', () => {
     expect(on.people.map(p => p.handle)).toEqual(['alex', 'jana'])
     expect(Object.keys(on.people[0]!).sort()).toEqual(['at', 'handle', 'level', 'state'])
     expect(m.handle('GET', '/api/presence?level=hive:nope').status).toBe(404)
+  })
+})
+
+describe('mock meetings: recurring series', () => {
+  const HIVE = 'hive:example-lab'
+  const MONDAY = {
+    level: HIVE, name: 'Monday meeting', weekday: 'mon', time: '10:00', interval: 1, duration: 60, location: 'Room 301',
+    starts: '2026-11-27', agenda_template: '### Updates\n### Programme\n- Paper of the week\n### Action Items',
+  }
+  const date = (m: MockApi, action: string, day: string, extra: Record<string, unknown> = {}) =>
+    post(m, '/api/meetings/occurrence', { level: HIVE, series: 'monday-meeting', date: day, action, ...extra })
+  const mondays = (m: MockApi, query = '') => json<MeetingsAll>(m.handle('GET', `/api/meetings/all${query}`)).meetings.filter(r => r.series === 'monday-meeting')
+
+  it('a defined series shows its dates on its own, as the server lists them', () => {
+    const m = api()
+    const made = json<SeriesResult>(post(m, '/api/meetings/series', MONDAY))
+    expect(made).toMatchObject({ created: true, written: ['meetings/config.json'], sync: 'pending', needs_push: true, series: { slug: 'monday-meeting' } })
+    expect(pending(m)).toContain('meetings/config.json')
+    const rows = mondays(m)
+    expect(rows.map(r => r.occurrence)).toEqual(['2026-11-30', '2026-12-07', '2026-12-14', '2026-12-21', '2026-12-28', '2027-01-04', '2027-01-11', '2027-01-18', '2027-01-25'])
+    expect(rows[0]).toMatchObject({ file: null, state: 'upcoming', start: '2026-11-30T10:00', location: 'Room 301', cancelled: false, reason: null, starts_in: 3 * 86400 })
+    const all = json<MeetingsAll>(m.handle('GET', '/api/meetings/all'))
+    expect(all.series.map(s => [s.slug, s.level, s.schedule.weekday])).toEqual([['monday-meeting', HIVE, 'mon']])
+    const coming = all.meetings.slice(2).filter(r => r.state === 'upcoming').map(r => r.start!)
+    expect(coming).toEqual([...coming].sort())
+  })
+
+  it('one date is cancelled with a reason, restored, given another room and time', () => {
+    const m = api()
+    post(m, '/api/meetings/series', MONDAY)
+    const done = json<OccurrenceResult>(date(m, 'cancel', '2026-12-07', { reason: 'Lab retreat' }))
+    expect(done).toMatchObject({ written: ['meetings/series/monday-meeting/2026-12-07.json'], sync: 'pending', occurrence: { cancelled: true, reason: 'Lab retreat' } })
+    expect(mondays(m).find(r => r.occurrence === '2026-12-07')).toMatchObject({ state: 'cancelled', reason: 'Lab retreat', starts_in: null })
+    date(m, 'restore', '2026-12-07')
+    expect(mondays(m).find(r => r.occurrence === '2026-12-07')!.state).toBe('upcoming')
+    date(m, 'set', '2026-12-14', { location: 'Room 2.14', time: '11:30' })
+    expect(mondays(m).find(r => r.occurrence === '2026-12-14')).toMatchObject({ location: 'Room 2.14', start: '2026-12-14T11:30' })
+    expect(mondays(m).find(r => r.occurrence === '2026-12-21')).toMatchObject({ location: 'Room 301', start: '2026-12-21T10:00' })
+    expect(date(m, 'cancel', '2026-12-08').status).toBe(409)
+    expect(post(m, '/api/meetings/occurrence', { level: HIVE, series: 'nope', date: '2026-12-07', action: 'cancel' }).status).toBe(404)
+    expect(date(m, 'explode', '2026-12-07').status).toBe(400)
+    expect(date(m, 'set', '2026-12-07', { time: '25:00' }).status).toBe(400)
+    expect(date(m, 'cancel', '2026-12-07', { reason: 'two\nlines' }).status).toBe(400)
+  })
+
+  it('opening a date writes its meeting with the programme, once', () => {
+    const m = api()
+    post(m, '/api/meetings/series', MONDAY)
+    const opened = json<OccurrenceResult>(date(m, 'open', '2026-11-30'))
+    expect(opened).toMatchObject({ created: true, file: '2026-11-30-monday-meeting.md', written: ['meetings/2026-11-30-monday-meeting.md'] })
+    expect(json<OccurrenceResult>(date(m, 'open', '2026-11-30'))).toMatchObject({ created: false, written: [] })
+    const row = mondays(m).find(r => r.occurrence === '2026-11-30')!
+    expect(row).toMatchObject({ file: '2026-11-30-monday-meeting.md', series: 'monday-meeting' })
+    const d = json<MeetingDetail>(m.handle('GET', `/api/meetings/detail?level=${HIVE}&file=2026-11-30-monday-meeting.md`))
+    expect(d).toMatchObject({ series: 'monday-meeting', occurrence: '2026-11-30', location: 'Room 301', cancelled: false })
+    expect(d.agenda.map(b => [b.heading, b.lines.map(l => l.text)])).toEqual([['Programme', ['Paper of the week']]])
+    date(m, 'set', '2026-11-30', { location: 'Room 9' })
+    expect(json<MeetingDetail>(m.handle('GET', `/api/meetings/detail?level=${HIVE}&file=2026-11-30-monday-meeting.md`)).location).toBe('Room 9')
+    date(m, 'cancel', '2026-12-07')
+    expect(date(m, 'open', '2026-12-07').status).toBe(409)
+  })
+
+  it('a shared screen sees no flowie series and changes no date', () => {
+    const m = api()
+    post(m, '/api/meetings/series', MONDAY)
+    post(m, '/api/meetings/series', { ...MONDAY, level: 'flowie', name: 'My Monday' })
+    expect(mondays(m).length).toBeGreaterThan(0)
+    const screen = json<MeetingsAll>(m.handle('GET', '/api/meetings/all?screen=1'))
+    expect(screen.series.map(s => s.slug)).toEqual(['monday-meeting'])
+    expect(screen.meetings.some(r => r.series === 'my-monday')).toBe(false)
+    expect(post(m, '/api/meetings/occurrence?screen=1', { level: HIVE, series: 'monday-meeting', date: '2026-12-07', action: 'cancel' }).status).toBe(403)
+    expect(post(m, '/api/meetings/series?screen=1', MONDAY).status).toBe(403)
+    expect(post(m, '/api/meetings/occurrence?screen=1', { level: HIVE, series: 'monday-meeting', date: '2026-12-07', action: 'open' }).status).toBe(200)
+  })
+
+  it('a line pulled into a meeting shows once the meeting event is read again', () => {
+    const m = api()
+    const before = json<MeetingDetail>(m.handle('GET', detailUrl)).stops.length
+    expect(m.meetings.addLine('hive:example-lab', LAB.file, 'tensions', 'Who books the room? — @alex')).toBe(true)
+    const after = json<MeetingDetail>(m.handle('GET', detailUrl))
+    expect(after.stops.length).toBe(before + 1)
+    expect(after.stops.some(s => s.text === 'Who books the room? — @alex')).toBe(true)
   })
 })

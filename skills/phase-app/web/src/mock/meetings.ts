@@ -3,13 +3,16 @@
 // 10:08 (eight minutes after the end-to-end tests' clock), a project meeting not closed, a closed
 // kick-off, the person's own 1:1 and a journal club. Live events, tasks from items and the close
 // behave like the server: a hive write outside live sync waits in the repository's pending list,
-// nothing is pushed without POST /api/push {confirm: true}.
+// nothing is pushed without POST /api/push {confirm: true}. Recurring series (meeting_series.py):
+// none at first; POST /api/meetings/series defines one, its dates join the list, and
+// POST /api/meetings/occurrence opens, cancels, restores or changes one date. The date arithmetic is
+// the least the mock needs to answer as the server does (weekly steps from the first weekday).
 
 import type { Card } from '../api/types'
 import type { WireRepo } from '../api/wire'
 import { parseAction } from '../views/meetings/model'
 import type {
-  CloseResult, LiveEvent, LiveLine, LiveState, MeetingDetail, MeetingRow, MeetingState, Presence, Stop,
+  CloseResult, LiveEvent, LiveLine, LiveState, MeetingDetail, MeetingRow, MeetingState, Occurrence, Presence, Schedule, Series, Stop, Weekday,
 } from '../views/meetings/types'
 import { isoDay, type Fixtures } from './fixtures'
 
@@ -47,6 +50,28 @@ interface MeetingFile {
   notes: string[]
   decisions: string[]
   linked: string[]
+  /** the agenda's other sections (a series' programme): heading and bullet lines */
+  blocks?: { heading: string; lines: string[] }[]
+  /** `cancelled:` in the frontmatter: the reason, or true */
+  cancelled?: string | true | null
+}
+
+interface MockSeries {
+  level: string
+  slug: string
+  name: string
+  duration: number
+  location: string | null
+  agenda_template: string
+  default_tags: string[]
+  schedule: Schedule
+}
+
+interface Override {
+  cancelled?: true
+  reason?: string
+  location?: string
+  time?: string
 }
 
 interface Row {
@@ -67,6 +92,9 @@ interface State {
   team: Record<string, boolean>
   created: Record<string, string[]>
   logged: string[]
+  series: MockSeries[]
+  /** level|slug|date → that date's changes (meetings/series/{slug}/{date}.json) */
+  overrides: Record<string, Override>
 }
 
 const states = new WeakMap<Fixtures, State>()
@@ -138,7 +166,64 @@ function makeState(today: string): State {
     team: { [HIVE]: true },
     created: {},
     logged: [],
+    series: [],
+    overrides: {},
   }
+}
+
+const WEEKDAY_KEYS: Weekday[] = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/
+const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,80}$/
+const OWN_SECTIONS = ['notes', 'decisions', 'action items']
+
+function validDay(day: unknown): day is string {
+  return typeof day === 'string' && DAY_RE.test(day) && isoDay(day, 0) === day
+}
+
+/** meeting_series.dates_of: weekly steps from the first `weekday` on or after `starts`, up to `until`. */
+function datesOf(s: Schedule, from: string, to: string): string[] {
+  const weekday = (new Date(`${s.starts}T12:00:00Z`).getUTCDay() + 6) % 7
+  const first = isoDay(s.starts, (WEEKDAY_KEYS.indexOf(s.weekday) - weekday + 7) % 7)
+  const last = s.until && s.until < to ? s.until : to
+  const out: string[] = []
+  for (let d = first; d <= last; d = isoDay(d, 7 * s.interval)) if (d >= from) out.push(d)
+  return out
+}
+
+/** meeting_series.slugify */
+function seriesSlug(name: string): string {
+  const slug = name.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+  return slug.slice(0, 60).replace(/-+$/, '') || 'meeting'
+}
+
+/** A programme as the server reads the opened file: ### sections (Updates and Tensions are stops), bullet lines. */
+function programme(text: string): { blocks: { heading: string; lines: string[] }[]; updates: Line[]; tensions: Line[] } {
+  const blocks: { heading: string; lines: string[] }[] = []
+  const updates: Line[] = []
+  const tensions: Line[] = []
+  let into: string[] | Line[] | null = null
+  for (const line of text.replace(/\r\n/g, '\n').split('\n')) {
+    const h = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line)
+    if (h) {
+      const name = h[2]!.trim().replace(/:$/, '').toLowerCase()
+      if (name === 'agenda') continue
+      if (OWN_SECTIONS.includes(name)) into = null
+      else if (name === 'updates') into = updates
+      else if (name === 'tensions') into = tensions
+      else {
+        const block = { heading: h[2]!.trim(), lines: [] as string[] }
+        blocks.push(block)
+        into = block.lines
+      }
+      continue
+    }
+    const b = /^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s*)?(.*?)\s*$/.exec(line)
+    if (!b || !b[1] || !into) continue
+    if (into === updates || into === tensions) (into as Line[]).push({ text: b[1] })
+    else (into as string[]).push(b[1])
+  }
+  return { blocks, updates, tensions }
 }
 
 function slugify(title: string): string {
@@ -235,30 +320,64 @@ export class MeetingsMock {
     const now = this.now()
     const levels = this.levels(screen)
     const rows: MeetingRow[] = []
+    const byFile = new Map<string, MeetingRow>()
     for (const f of this.state.files) {
       const lv = levels.find(l => l.key === f.level)
       if (!lv) continue
       const start = f.date ? new Date(f.date) : null
       const end = start ? new Date(start.getTime() + f.duration * 60000) : null
       const state: MeetingState = f.closed ? 'closed' : !start ? 'undated' : start <= now && now < end! ? 'now' : start > now ? 'upcoming' : 'not-closed'
-      rows.push({
+      const row: MeetingRow = {
         file: f.file, title: f.title, date: f.date, duration: f.duration, location: f.location, tags: f.tags, closed: f.closed,
         template: f.template, attendees: f.attendees, live: !!this.state.live[`${f.level}|${f.file}`], level: f.level,
         level_kind: lv.kind, level_name: lv.name, private: lv.kind === 'flowie', start: f.date ? f.date.slice(0, 16) : null,
         minutes: f.duration, starts_in: start && state === 'upcoming' ? Math.round((start.getTime() - now.getTime()) / 1000) : null, state,
+        series: null, occurrence: null, cancelled: false, reason: null,
+      }
+      rows.push(row)
+      byFile.set(`${f.level}|${f.file}`, row)
+    }
+    const seriesList: Series[] = []
+    for (const s of this.state.series) {
+      const lv = levels.find(l => l.key === s.level)
+      if (!lv) continue // a shared screen never sees a flowie series
+      seriesList.push({
+        level: s.level, level_kind: lv.kind, level_name: lv.name, private: lv.kind === 'flowie', slug: s.slug, name: s.name,
+        duration: s.duration, location: s.location, agenda_template: s.agenda_template, tags: s.default_tags, schedule: s.schedule,
       })
+      for (const day of datesOf(s.schedule, isoDay(this.host.today, -14), isoDay(this.host.today, 60))) {
+        const occ = this.occurrence(s, day)
+        const row = occ.file ? byFile.get(`${s.level}|${occ.file}`) : undefined
+        if (row) {
+          Object.assign(row, { series: s.slug, occurrence: day })
+          if (occ.cancelled) Object.assign(row, { state: 'cancelled', cancelled: true, reason: occ.reason, starts_in: null })
+          continue
+        }
+        const start = new Date(`${occ.start}:00`)
+        const end = new Date(start.getTime() + occ.duration * 60000)
+        const state: MeetingState = occ.cancelled ? 'cancelled' : start <= now && now < end ? 'now' : start > now ? 'upcoming' : 'past'
+        rows.push({
+          file: null, title: s.name, date: `${occ.start}:00`, duration: occ.duration, location: occ.location, tags: s.default_tags,
+          closed: null, template: s.slug, attendees: [], live: false, level: s.level, level_kind: lv.kind, level_name: lv.name,
+          private: lv.kind === 'flowie', start: occ.start, minutes: occ.duration,
+          starts_in: state === 'upcoming' ? Math.round((start.getTime() - now.getTime()) / 1000) : null, state,
+          series: s.slug, occurrence: day, cancelled: occ.cancelled, reason: occ.reason,
+        })
+      }
     }
     const upcoming = rows.filter(r => r.state === 'now' || r.state === 'upcoming').sort((a, b) => (a.start ?? '').localeCompare(b.start ?? ''))
     const next = upcoming[0] ?? null
     if (next && next.state === 'upcoming') next.state = 'next'
     const order: Record<string, number> = { now: 0, next: 1, 'not-closed': 2 }
     const head = rows.filter(r => r.state in order).sort((a, b) => order[a.state]! - order[b.state]! || (a.start ?? '').localeCompare(b.start ?? ''))
-    const rest = rows.filter(r => !(r.state in order)).sort((a, b) => (b.start ?? '').localeCompare(a.start ?? ''))
     const pad = (n: number) => String(n).padStart(2, '0')
+    const stamp = `${this.host.today}T${pad(now.getHours())}:${pad(now.getMinutes())}`
+    const ahead = rows.filter(r => !(r.state in order) && (r.start ?? '') > stamp).sort((a, b) => a.start!.localeCompare(b.start!))
+    const rest = rows.filter(r => !(r.state in order) && (r.start ?? '') <= stamp).sort((a, b) => (b.start ?? '').localeCompare(a.start ?? ''))
     return ok({
-      now: `${this.host.today}T${pad(now.getHours())}:${pad(now.getMinutes())}:00`,
-      levels, meetings: [...head, ...rest],
-      next: next ? { level: next.level, file: next.file, title: next.title, start: next.start, minutes: next.minutes, state: next.state } : null,
+      now: `${stamp}:00`,
+      levels, meetings: [...head, ...ahead, ...rest], series: seriesList,
+      next: next ? { level: next.level, file: next.file, title: next.title, start: next.start, minutes: next.minutes, state: next.state, series: next.series, occurrence: next.occurrence } : null,
     })
   }
 
@@ -304,6 +423,10 @@ export class MeetingsMock {
       }
     })
     let agenda = f.facts.length ? [{ heading: 'Project status', lines: f.facts.map(text => ({ text, private: false })) }] : []
+    agenda = [...agenda, ...(f.blocks ?? []).map(b => ({ heading: b.heading, lines: b.lines.map(text => ({ text, private: false })) }))]
+    const s = this.state.series.find(x => x.level === lv.key && x.slug === f.template)
+    const day = f.date?.slice(0, 10) ?? ''
+    const ofSeries = !!s && datesOf(s.schedule, day, day).length === 1
     let linked = f.linked
     if (screen) {
       stops = stops.filter(s => !s.private)
@@ -313,6 +436,8 @@ export class MeetingsMock {
     }
     const tensions = lv.key === HIVE ? [{ line: 3, text: `Average or mastoid reference for the ERP? — @jana ${isoDay(this.host.today, -1)}` }] : []
     const detail: MeetingDetail = {
+      series: ofSeries ? s!.slug : null, occurrence: ofSeries ? day : null, cancelled: !!f.cancelled,
+      reason: typeof f.cancelled === 'string' ? f.cancelled : null,
       level: lv.key, level_kind: lv.kind, level_name: lv.name, file: f.file, title: f.title, date: f.date,
       start: f.date ? f.date.slice(0, 16) : null, minutes: f.duration, location: f.location, attendees: f.attendees, tags: f.tags,
       closed: f.closed, template: f.template, live: !!this.state.live[`${f.level}|${f.file}`], private: lv.kind === 'flowie',
@@ -577,6 +702,186 @@ export class MeetingsMock {
     return ok(result)
   }
 
+  // ── recurring series ──
+  private occurrence(s: MockSeries, day: string): Occurrence {
+    const over = this.state.overrides[`${s.level}|${s.slug}|${day}`] ?? {}
+    const time = over.time ?? s.schedule.time
+    const file = this.state.files.find(f => f.level === s.level && (f.file === `${day}-${s.slug}.md` || (f.template === s.slug && !!f.date?.startsWith(day))))
+    return {
+      series: s.slug, name: s.name, date: day, time, start: `${day}T${time}`, duration: s.duration,
+      location: over.location ?? s.location, cancelled: !!over.cancelled, reason: over.reason ?? null, moved: 'time' in over,
+      room_changed: 'location' in over, file: file?.file ?? null,
+    }
+  }
+
+  /** Where a write lands, as app_sync.record decides: a hive's waits for a push, the flowie's is private. */
+  private wrote(level: string, paths: string[]): { sync: 'local' | 'private' | 'pending' | 'none'; needs_push: boolean } {
+    if (!paths.length) return { sync: 'none', needs_push: false }
+    this.host.emit({ type: 'meeting', level, changed: paths, removed: [] })
+    if (level.startsWith('hive:')) {
+      this.pending(level, paths)
+      return { sync: 'pending', needs_push: true }
+    }
+    return { sync: level === 'flowie' ? 'private' : 'local', needs_push: false }
+  }
+
+  // ── POST /api/meetings/occurrence ──
+  changeDate(data: Record<string, unknown>, screen: boolean): Response {
+    const action = data['action']
+    if (action !== 'open' && action !== 'cancel' && action !== 'restore' && action !== 'set') return err(400, 'action is one of open, cancel, restore, set')
+    if (screen && action !== 'open') return err(403, 'not on a shared screen: change a date from your own window')
+    const lv = this.level(data['level'], screen)
+    if ('status' in lv) return lv
+    for (const name of ['reason', 'location', 'time']) {
+      const v = data[name]
+      if (v !== undefined && v !== null && typeof v !== 'string') return err(400, `${name} must be text`)
+      if (typeof v === 'string' && (v.trim().length > 200 || /[\x00-\x1f]/.test(v.trim()))) return err(400, `${name} must be one line of at most 200 characters`)
+    }
+    const slug = data['series']
+    if (typeof slug !== 'string' || !SLUG_RE.test(slug)) return err(400, 'series must be a slug (a-z, 0-9 and -)')
+    const day = data['date']
+    if (!validDay(day)) return err(400, 'date must be YYYY-MM-DD')
+    const s = this.state.series.find(x => x.level === lv.key && x.slug === slug)
+    if (!s) return err(404, `no series ${slug} in meetings/config.json`)
+    if (datesOf(s.schedule, day, day).length !== 1) {
+      const msg = `${day} is not a date of ${slug}`
+      return err(409, msg, msg)
+    }
+    const key = `${lv.key}|${slug}|${day}`
+    const over: Override = { ...this.state.overrides[key] }
+    const rel = `meetings/series/${slug}/${day}.json`
+    const file = this.state.files.find(f => f.level === lv.key && f.file === this.occurrence(s, day).file)
+    const written: string[] = []
+    if (action === 'open') {
+      const occ = this.occurrence(s, day)
+      if (occ.cancelled) {
+        const msg = `${day} of ${slug} is cancelled${occ.reason ? ` (${occ.reason})` : ''}: restore it first`
+        return err(409, msg, msg)
+      }
+      if (file) return ok({ level: lv.key, action, created: false, written: [], file: file.file, occurrence: occ, sync: 'none', needs_push: false })
+      const p = programme(s.agenda_template)
+      const made: MeetingFile = {
+        level: lv.key, file: `${day}-${slug}.md`, title: s.name, date: `${occ.start}:00`, duration: s.duration, location: occ.location,
+        attendees: [], tags: s.default_tags, closed: null, template: slug, facts: [], updates: p.updates, tensions: p.tensions,
+        actions: [], notes: [], decisions: [], linked: [], blocks: p.blocks, cancelled: null,
+      }
+      this.state.files.push(made)
+      const sync = this.wrote(lv.key, [`meetings/${made.file}`])
+      return ok({ level: lv.key, action, created: true, written: [`meetings/${made.file}`], file: made.file, occurrence: this.occurrence(s, day), ...sync })
+    }
+    if (action === 'cancel') {
+      const reason = typeof data['reason'] === 'string' ? data['reason'].trim() : ''
+      over.cancelled = true
+      if (reason) over.reason = reason
+      else delete over.reason
+      if (file) file.cancelled = reason || true
+    } else if (action === 'restore') {
+      delete over.cancelled
+      delete over.reason
+      if (file) file.cancelled = null
+    } else {
+      const location = data['location']
+      const time = data['time']
+      if (typeof location !== 'string' && typeof time !== 'string') return err(400, 'set needs location or time')
+      if (typeof time === 'string' && time.trim() && !TIME_RE.test(time.trim())) return err(400, 'time must be HH:MM (24 h)')
+      if (typeof location === 'string') {
+        const room = location.trim()
+        if (room && room !== (s.location ?? '')) over.location = room
+        else delete over.location
+        if (file) file.location = room || s.location
+      }
+      if (typeof time === 'string') {
+        const at = time.trim()
+        if (at && at !== s.schedule.time) over.time = at
+        else delete over.time
+        if (file) file.date = `${day}T${at || s.schedule.time}:00`
+      }
+    }
+    if (Object.keys(over).length) this.state.overrides[key] = over
+    else delete this.state.overrides[key]
+    written.push(rel)
+    if (file) written.push(`meetings/${file.file}`)
+    const sync = this.wrote(lv.key, written)
+    return ok({ level: lv.key, action, written, occurrence: this.occurrence(s, day), ...sync })
+  }
+
+  // ── POST /api/meetings/series ──
+  define(data: Record<string, unknown>, screen: boolean): Response {
+    if (screen) return err(403, 'not on a shared screen: define a series from your own window')
+    const lv = this.level(data['level'], screen)
+    if ('status' in lv) return lv
+    const name = data['name']
+    const slug = typeof data['slug'] === 'string' && data['slug'] ? data['slug'] : typeof name === 'string' && name.trim() ? seriesSlug(name) : null
+    if (!slug || !SLUG_RE.test(slug)) return err(400, 'slug must be a slug (a-z, 0-9 and -)')
+    const old = this.state.series.find(x => x.level === lv.key && x.slug === slug)
+    const s: MockSeries = old ? { ...old, schedule: { ...old.schedule } } : {
+      level: lv.key, slug, name: slug, duration: 60, location: null, agenda_template: '', default_tags: [],
+      schedule: { every: 'week', interval: 1, weekday: 'mon', time: '', starts: this.host.today },
+    }
+    const line = (v: unknown, field: string): string | Response => {
+      if (typeof v !== 'string' || v.trim().length > 200 || /[\x00-\x1f]/.test(v.trim())) return err(400, `${field} must be one line of at most 200 characters`)
+      return v.trim()
+    }
+    if (name !== undefined && name !== null) {
+      const n = line(name, 'name')
+      if (typeof n !== 'string') return n
+      if (!n) return err(400, 'name must not be empty')
+      s.name = n
+    }
+    if (data['location'] !== undefined && data['location'] !== null) {
+      const room = line(data['location'], 'location')
+      if (typeof room !== 'string') return room
+      s.location = room || null
+    }
+    if (data['duration'] !== undefined && data['duration'] !== null) {
+      const minutes = Number(data['duration'])
+      if (!Number.isInteger(minutes) || minutes < 1 || minutes > 480) return err(400, 'duration must be minutes (1-480)')
+      s.duration = minutes
+    }
+    if (typeof data['agenda_template'] === 'string') s.agenda_template = data['agenda_template'].replace(/\r\n/g, '\n').replace(/^\n+|\n+$/g, '')
+    const weekday = data['weekday']
+    if (weekday !== undefined && weekday !== null) {
+      if (typeof weekday !== 'string' || !WEEKDAY_KEYS.includes(weekday as Weekday)) return err(400, `schedule.weekday must be one of ${WEEKDAY_KEYS.join(', ')}`)
+      s.schedule.weekday = weekday as Weekday
+    }
+    const time = data['time']
+    if (time !== undefined && time !== null) {
+      if (typeof time !== 'string' || !TIME_RE.test(time.trim())) return err(400, 'schedule.time must be HH:MM (24 h)')
+      s.schedule.time = time.trim()
+    }
+    const interval = data['interval']
+    if (interval !== undefined && interval !== null) {
+      if (!Number.isInteger(interval) || (interval as number) < 1 || (interval as number) > 4) return err(400, 'schedule.interval must be 1 (every week) to 4')
+      s.schedule.interval = interval as number
+    }
+    for (const field of ['starts', 'until'] as const) {
+      const v = data[field]
+      if (v === undefined || v === null) continue
+      if (field === 'until' && v === '') { delete s.schedule.until; continue }
+      if (!validDay(v)) return err(400, `schedule.${field} must be YYYY-MM-DD`)
+      s.schedule[field] = v
+    }
+    if (!s.schedule.time) return err(400, 'a new series needs --weekday and --time')
+    if (s.schedule.until && s.schedule.until < s.schedule.starts) return err(400, 'schedule.until is before schedule.starts')
+    if (old) Object.assign(old, s)
+    else this.state.series.push(s)
+    const sync = this.wrote(lv.key, ['meetings/config.json'])
+    const kind = lv.kind
+    return ok({
+      level: lv.key, action: 'define', created: !old, written: ['meetings/config.json'],
+      series: { name: s.name, slug: s.slug, level: kind, duration: s.duration, ...(s.location ? { location: s.location } : {}), agenda_template: s.agenda_template, default_tags: s.default_tags, schedule: s.schedule },
+      ...sync,
+    })
+  }
+
+  /** A test hook: someone else's line in a meeting's Updates or Tensions, as a pull brings it (no event). */
+  addLine(level: string, file: string, section: 'updates' | 'tensions', text: string): boolean {
+    const f = this.state.files.find(x => x.level === level && x.file === file)
+    if (!f || !text.trim()) return false
+    f[section] = [...f[section], { text: text.trim() }]
+    return true
+  }
+
   // ── GET /api/presence ──
   presence(levelKey: string | null, screen: boolean): Response {
     const hives = this.levels(screen).filter(l => l.kind === 'hive' && (!levelKey || l.key === levelKey))
@@ -600,6 +905,8 @@ export class MeetingsMock {
       case 'POST /api/meetings/live': return this.postLive(data, screen)
       case 'POST /api/meetings/task': return this.task(data, screen)
       case 'POST /api/meetings/close': return this.close(data, screen)
+      case 'POST /api/meetings/occurrence': return this.changeDate(data, screen)
+      case 'POST /api/meetings/series': return this.define(data, screen)
       case 'GET /api/presence': return this.presence(q.get('level'), screen)
       default: return null
     }

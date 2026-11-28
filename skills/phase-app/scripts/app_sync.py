@@ -3,8 +3,9 @@ Sharing tiers → Live sync).
 
 Per repository (the project, the flowie, each hive clone):
 
-  - change detection with `git ls-remote` against the remote-tracking ref: every 5 s while an app window is visible,
-    every 30 s while none is, paused while no window is open;
+  - change detection with `git ls-remote` against the remote-tracking ref: every 5 s while an app window is visible
+    (every 2 s for a repository in `fast`: a hive whose meeting runs now), every 30 s while none is, paused while no
+    window is open;
   - a pull when the remote moved: `pull --rebase --autostash` for the flowie and the hives; for the project, a
     fast-forward only, and only when its working tree is clean and nothing is waiting to be pushed (the project is
     the person's code: the app never rebases their work);
@@ -54,6 +55,7 @@ STATES = ("synced", "syncing", "behind", "resolving", "needs-you", "offline", "a
 LIVE_CATEGORIES = ("presence", "live", "task", "chat")
 TRAILER = "Neuroflow-Live"
 VISIBLE_EVERY = 5.0
+MEETING_EVERY = 2.0  # a visible window, a hive whose meeting runs now (App.meeting_pace)
 HIDDEN_EVERY = 30.0
 DEBOUNCE = 2.0
 PRESENCE_EVERY = 60.0
@@ -158,6 +160,7 @@ class SyncEngine:
         self._everything_consent = everything_consent
         self._handle = handle
         self.offline = offline
+        self.fast: set[str] = set()  # repositories checked every MEETING_EVERY while a window is visible
         self.lock = threading.RLock()
 
     # ── repositories ──
@@ -667,6 +670,21 @@ class SyncEngine:
 
     # ── the loop ──
 
+    def set_fast(self, keys: set[str]) -> None:
+        """The repositories checked every MEETING_EVERY seconds (a hive whose meeting runs now); one that just joined
+        is checked within that time."""
+        now = self.clock()
+        for key in keys - self.fast:
+            repo = self.repos.get(key)
+            if repo is not None:
+                repo.next_check = min(repo.next_check, now + MEETING_EVERY)
+        self.fast = set(keys)
+
+    def interval(self, repo: Repo, visible: bool) -> float:
+        if not visible:
+            return HIDDEN_EVERY
+        return MEETING_EVERY if repo.key in self.fast else VISIBLE_EVERY
+
     def tick(self, clients: int, visible: bool) -> None:
         """One scheduler step: flush due pushes; check each repository when its interval passed (paused without a
         window); refresh presence while a window is open."""
@@ -679,7 +697,7 @@ class SyncEngine:
             if clients <= 0 or repo.state == "needs-you":
                 continue
             if now >= repo.next_check:
-                repo.next_check = now + (VISIBLE_EVERY if visible else HIDDEN_EVERY)
+                repo.next_check = now + self.interval(repo, visible)
                 self.check(repo.key)
                 if repo.kind == "hive" and repo.remote and now - repo.presence_at >= PRESENCE_EVERY and self.live_allowed(repo) \
                         and person_presence(self.home):

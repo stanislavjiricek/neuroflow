@@ -1,6 +1,6 @@
 ---
 name: phase-meeting
-description: Phase guidance for the /meeting command. Covers meeting file structure, recurring templates, attendee resolution from profiles, Google Calendar MCP integration, agenda preparation with project context, and action-item-to-task conversion at all three levels (project, flowie, hive).
+description: Phase guidance for the /meeting command. Covers meeting file structure, recurring templates and their dates (a series, one date cancelled, moved or in another room), attendee resolution from profiles, Google Calendar MCP integration, agenda preparation with project context, and action-item-to-task conversion at all three levels (project, flowie, hive).
 reads:
   - .neuroflow/project_config.md
   - .neuroflow/tasks/**
@@ -57,6 +57,7 @@ linked_tasks: []            # {level}:{slug} entries written by --close
 closed: ""                  # YYYY-MM-DD, stamped by --close
 calendar_event_id: ""
 template: {slug of recurring template, or omit}
+cancelled: "{reason}"       # only on a series' date that was cancelled (meeting_series.py writes and removes it)
 ---
 
 ## Agenda
@@ -112,10 +113,48 @@ Templates live in:
 
 `report_from` (optional) lists the levels (`project`, `flowie`, `hive`) whose `meeting` column feeds the Updates of this template's meetings; without it, `--prepare` follows its table.
 
+### A series: the template's dates
+
+A template with a `schedule` is a **series**: its dates come on their own, in `--list` and in the app, without anyone making a meeting file first.
+
+```json
+{
+  "name": "Weekly Lab Meeting",
+  "slug": "weekly-lab",
+  "duration": 60,
+  "location": "Room 301",
+  "agenda_template": "### Updates\n\n### Papers\n\n### Tensions",
+  "schedule": {"every": "week", "interval": 1, "weekday": "mon", "time": "10:00", "starts": "2026-11-30", "until": "2027-06-28"}
+}
+```
+
+- `interval` is 1 (every week) or 2 (every two weeks; up to 4). `starts` is the first possible date: the first date is the first `weekday` on or after it. `until` is optional. Times are local wall time without a zone, like meeting files.
+- The template's other keys (`location`, `duration`, `agenda_template`, `default_tags`, `default_attendees`, `report_from`) stay as they are; they are every date's defaults.
+- **One date's changes** are one small file per date, `meetings/series/{slug}/{YYYY-MM-DD}.json`: `{"cancelled": true, "reason": "Lab retreat"}`, `{"location": "Room 2.14"}`, `{"time": "11:30"}` (every key optional). Two people changing two dates never edit the same file, and a date's file goes away when nothing is left in it.
+- **The meeting file** of a date is `meetings/{YYYY-MM-DD}-{slug}.md`, written once when the date is opened: the title, `date:` with that date's time, duration, that date's room, level, tags, `template:`, and the agenda template under `## Agenda` (its top headings become `###`; its own Notes, Decisions and Action Items are the file's). A date with a file is that file: cancelling it also writes `cancelled: "{reason}"` into its frontmatter, and another room or time also changes its `location:` and `date:`.
+
+`scripts/meeting_series.py` is the one executable home of all of this; the app runs the same functions. Run it from anywhere with the level root (`.neuroflow`, `~/.neuroflow/flowie` or the hive clone):
+
+```bash
+python <skill base dir>/scripts/meeting_series.py occurrences --root <level root> [--from YYYY-MM-DD] [--to YYYY-MM-DD] --json
+python <skill base dir>/scripts/meeting_series.py open    --root <level root> --series <slug> --date <YYYY-MM-DD> --json
+python <skill base dir>/scripts/meeting_series.py cancel  --root <level root> --series <slug> --date <YYYY-MM-DD> [--reason "…"] --json
+python <skill base dir>/scripts/meeting_series.py restore --root <level root> --series <slug> --date <YYYY-MM-DD> --json
+python <skill base dir>/scripts/meeting_series.py set     --root <level root> --series <slug> --date <YYYY-MM-DD> [--location "…"] [--time HH:MM] --json
+python <skill base dir>/scripts/meeting_series.py define  --root <level root> --slug <slug> [--name …] [--weekday mon] [--time 10:00] [--interval 1] [--starts …] [--until …] [--duration 60] [--location …] [--agenda …] [--tags a,b] --json
+```
+
+- `occurrences` lists every series' dates (default: 14 days back, 60 ahead), each with its time, room, `cancelled` and `reason`, and its meeting `file` when one exists; `problems` names a schedule it cannot read.
+- `open` is idempotent: a second run finds the file and writes nothing. `set --location ""` or `--time ""` goes back to the series' own value.
+- `define` adds a series or updates one, and keeps every other key of it, every other template and every other key of `config.json`.
+- Exit `0`: done; `written` lists the files it wrote (relative to the level root). Exit `1`: a finding to show the person (a cancelled date to open, a date that is not one of the series', no such series). Exit `2`: bad input — report it and stop.
+- It writes only under `{level root}/meetings/` and never commits or pushes. Sync afterwards as any change at that level: the flowie Sync step; a hive file is committed by path and pushed only after the person's yes (EGRESS-CONFIRM below, in `--close`); a project file stays in the working tree.
+
 ---
 
 ## Mode: --new
 
+0. **A series' date:** when the person names a date of a series ("Monday's lab meeting"), run `meeting_series.py open` for that date instead of the steps below, show the file it wrote (or found), and go on with step 6 for invites.
 1. **Check for templates:** read all `config.json` files at the relevant level(s). If any recurring templates exist, show a picker:
    ```
    Create meeting from template?
@@ -318,16 +357,32 @@ The meeting while it runs: `--notes`, plus the agenda walked item by item, and a
 
 ## Mode: --list
 
-Show all meetings at the active level. Put the next upcoming meeting first (`next`), then past meetings that are not closed — no `closed:` date and unchecked action items left (`not closed — run --close`), then the rest by date (newest first):
+Show all meetings at the active level, with the coming dates of every series (`meeting_series.py occurrences --root <level root> --json`; a date with a meeting file is listed once, as that file). Put the next upcoming meeting first (`next`), then past meetings that are not closed — no `closed:` date and unchecked action items left (`not closed — run --close`), then the coming dates (soonest first), then the rest by date (newest first). A cancelled date shows as `cancelled` with its reason:
 
 ```
-next        [project]  2026-04-27  Weekly Lab Meeting   weekly-lab-2026-04-27
-not closed  [project]  2026-04-20  Weekly Lab Meeting   weekly-lab-2026-04-20
-            [flowie]   2026-04-17  Supervisor 1:1       supervisor-1on1-2026-04-17
-            [project]  2026-04-13  Weekly Lab Meeting   weekly-lab-2026-04-13
+next        [hive]     2026-11-30 10:00  Weekly Lab Meeting   (date of weekly-lab)
+not closed  [project]  2026-11-20 14:00  Preprocessing check  2026-11-20-preprocessing-check
+cancelled   [hive]     2026-12-07 10:00  Weekly Lab Meeting   Lab retreat
+            [hive]     2026-12-14 11:30  Weekly Lab Meeting   Room 2.14 (moved)
+            [project]  2026-11-13 09:00  Kick-off             2026-11-13-kick-off
 ```
 
 Meeting dates have no timezone; compare them with the local date and time. If `--level` not given: show project and flowie levels together.
+
+---
+
+## Mode: --cancel \<series\> \<date\> ["reason"], --restore, --room, --move
+
+One date of a series, through `meeting_series.py` (A series: the template's dates):
+
+| Mode | Runs | Then |
+|---|---|---|
+| `--cancel {series} {date} ["reason"]` | `cancel --series … --date … --reason …` | the date shows as cancelled, everywhere; its meeting file (if any) gets `cancelled:` |
+| `--restore {series} {date}` | `restore` | the date is on again |
+| `--room {series} {date} {room}` | `set --location …` | another room for that date only; `""` goes back to the series' room |
+| `--move {series} {date} {HH:MM}` | `set --time …` | another time on the same day; to move a meeting to another day, cancel this date and `--new` a one-off meeting |
+
+Find the series by its slug or name at the level (`--level`, else every level). A date that is not one of the series' (exit 1) is said in one line with the series' rhythm. Sync the file it wrote as `--init` does; tell the team when a date is cancelled — the invites, if any, are the person's to update (`--invite`).
 
 ---
 
@@ -408,13 +463,14 @@ Set up recurring meeting templates for the current level.
 2. Walk through template creation:
    - Name? (e.g. "Weekly Lab Meeting")
    - Slug? (auto-suggested from name, editable)
+   - Does it repeat? If yes: weekday, time (HH:MM), every week or every two weeks (AskUserQuestion), and from which date (default: today); an end date only if the person has one.
    - Duration (minutes)?
    - Location?
    - Default attendees? (emails, "all-hive-members", "all-project-collaborators")
    - Default tags?
-   - Agenda template? (section headings, freeform)
-3. Write to `config.json` at the appropriate location
-4. Confirm: `Template saved: {slug}`
+   - Agenda template? (section headings, freeform: this is the programme every date starts with)
+3. Write it with `meeting_series.py define --root <level root> --slug … --name … [--weekday … --time … --interval … --starts …] --duration … --location … --agenda … --tags … --json` (it keeps every other template and key of `config.json`); add `default_attendees` and `report_from` to that template in `config.json` by hand, since `define` leaves them as they are. Then sync as at that level (A series: the template's dates).
+4. Confirm: `Template saved: {slug}`, and for a series its next three dates (`occurrences`).
 5. Ask *"Add another template? [y/N]"*
 
 ---
