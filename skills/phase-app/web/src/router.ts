@@ -3,6 +3,7 @@
 // it on hover or focus and the view paints from the cache.
 
 import { signal } from '@preact/signals'
+import { AI } from './api/ai'
 import { api } from './store/data'
 import { prefetch } from './store/query'
 import { kapi } from './views/knowledge/data'
@@ -15,6 +16,7 @@ export type RouteName =
   | 'decisions' | 'paper' | 'figures' | 'integrity' | 'finance' | 'release'
   | 'meeting' | 'projector'
   | 'team' | 'notifications'
+  | 'ai'
 
 export interface RouteInfo {
   name: RouteName
@@ -42,6 +44,7 @@ export const ROUTES: RouteInfo[] = [
   { name: 'project', path: '/project', label: 'Project', keys: 'g p', data: q => [api.project().url, ...(q.get('phase') ? [api.reasoning(q.get('phase')!).url] : [])] },
   { name: 'board', path: '/board', label: 'Board', keys: 'g b', data: q => [api.board(q.get('level') ?? 'project').url] },
   { name: 'inbox', path: '/inbox', label: 'Inbox', keys: 'g i', private: true, data: () => [api.inbox().url, api.settings().url] },
+  { name: 'ai', path: '/ai', label: 'Claude', keys: 'g q', private: true, data: () => [AI.threads, AI.agent] },
   { name: 'meetings', path: '/meetings', label: 'Meetings', keys: 'g m', data: () => [meetingsApi.all().url, meetingsApi.presence().url] },
   { name: 'meeting', path: '/meetings/view', label: 'Meeting', keys: '', hidden: true, data: q => meetingData(q) },
   { name: 'projector', path: '/meetings/projector', label: 'Projector', keys: '', hidden: true, data: q => meetingData(q) },

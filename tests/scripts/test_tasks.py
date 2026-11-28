@@ -455,5 +455,101 @@ class AddEditTest(unittest.TestCase):
         self.assertNotIn("updated:", pointer.read_text(encoding="utf-8"))
 
 
+class AgentTest(unittest.TestCase):
+    """owner: agent (the reserved roster handle) and its `agent:` block (commands/tasks.md → The agent as an assignee)."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        base = Path(self._tmp.name)
+        self.home = base / "home"
+        self.home.mkdir()
+        self.project = base / "work" / "oddball"
+        self.nf = self.project / ".neuroflow"
+        (self.nf / "tasks" / "inbox").mkdir(parents=True)
+        (self.nf / "project_config.md").write_text("---\nnf_schema: 1\nproject_name: Oddball\n---\n", encoding="utf-8")
+        (self.nf / "tasks" / "inbox" / "plot-erps.md").write_bytes(
+            TASK.replace("status: active", "status: inbox").replace("\n", "\r\n").encode("utf-8"))
+        self.flowie = self.home / ".neuroflow" / "flowie"
+        (self.flowie / "tasks" / "inbox").mkdir(parents=True)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def cli(self, *args: str, level: str = "project") -> tuple[int, dict | str]:
+        return run(*args[:1], "--level", level, "--root", str(self.project), "--home", str(self.home),
+                   "--today", "2026-11-28", "--json", *args[1:])
+
+    def test_add_with_owner_agent_writes_the_default_block(self) -> None:
+        code, result = self.cli("add", "--title", "Draft the methods", "--owner", "agent")
+        self.assertEqual(code, 0, result)
+        self.assertIn("agent", result["changed"])
+        text = (self.nf / result["path"]).read_text(encoding="utf-8")
+        self.assertIn('owner: agent\n', text)
+        self.assertIn('agent:\n  mode: background\n  tools: ["Read", "Glob", "Grep", "Edit", "Write"]\n', text)
+        self.assertEqual(tasks.agent_of(text), tasks.agent_block())
+        board = tasks.board("project", self.nf, self.home)
+        card = next(c for c in board["cards"] if c["slug"] == "draft-the-methods")
+        self.assertEqual((card["owner"], card["agent"]["mode"]), ("agent", "background"))
+
+    def test_edit_assigns_changes_the_block_and_keeps_crlf_and_notes(self) -> None:
+        block = '{"mode": "session", "tools": ["Read", "Bash(python scripts/qc/*)"], "limits": [{"metric": "usd", "max": 2, "per": "run"}], "data": "pseudonymised"}'
+        code, result = self.cli("edit", "--slug", "plot-erps", "--set", "owner=agent", "--set", f"agent={block}")
+        self.assertEqual(code, 0, result)
+        data = (self.nf / "tasks" / "inbox" / "plot-erps.md").read_bytes()
+        self.assertNotIn(b"\n", data.replace(b"\r\n", b""))
+        text = data.decode("utf-8")
+        self.assertIn("Notes stay.", text)
+        self.assertEqual(tasks.agent_of(text), {"mode": "session", "tools": ["Read", "Bash(python scripts/qc/*)"],
+                                                "limits": [{"metric": "usd", "max": 2, "per": "run"}], "data": "pseudonymised"})
+        code, result = self.cli("edit", "--slug", "plot-erps", "--set", 'agent={"mode": "background"}')
+        self.assertEqual(code, 0, result)
+        text = (self.nf / "tasks" / "inbox" / "plot-erps.md").read_text(encoding="utf-8")
+        self.assertEqual(text.count("agent:"), 1)
+        self.assertEqual(tasks.agent_of(text)["mode"], "background")
+        # another owner takes the task back: the block goes with it
+        code, result = self.cli("edit", "--slug", "plot-erps", "--set", "owner=jana")
+        self.assertEqual(code, 0, result)
+        self.assertIn("agent", result["changed"])
+        text = (self.nf / "tasks" / "inbox" / "plot-erps.md").read_text(encoding="utf-8")
+        self.assertIsNone(tasks.agent_of(text))
+        self.assertNotIn("mode:", text)
+
+    def test_the_block_is_checked_with_glias_limit_model_and_tool_rules(self) -> None:
+        self.cli("edit", "--slug", "plot-erps", "--set", "owner=agent")
+        before = (self.nf / "tasks" / "inbox" / "plot-erps.md").read_bytes()
+        for block in ('{"mode": "always"}', '{"tools": ["Bash"]}', '{"tools": ["Bash(git push:*)"]}', '{"tools": ["WebFetch"]}',
+                      '{"limits": [{"metric": "beers", "max": 1, "per": "run"}]}', '{"limits": [{"metric": "turns", "max": 0, "per": "run"}]}',
+                      '{"data": "everything"}', '{"branch": "main"}', 'not json', '[1]'):
+            code, result = self.cli("edit", "--slug", "plot-erps", "--set", f"agent={block}")
+            self.assertEqual(code, 1, block)
+            self.assertIn("finding", result)
+        self.assertEqual((self.nf / "tasks" / "inbox" / "plot-erps.md").read_bytes(), before, "a refused block changes nothing")
+
+    def test_a_block_needs_owner_agent_and_a_project_task(self) -> None:
+        code, result = self.cli("edit", "--slug", "plot-erps", "--set", 'agent={"mode": "background"}')
+        self.assertEqual(code, 1)
+        self.assertIn("owner: agent", result["finding"])
+        self.cli("edit", "--slug", "plot-erps", "--set", "owner=agent")
+        code, result = self.cli("edit", "--slug", "plot-erps", "--unset", "agent")
+        self.assertEqual(code, 1, "the agent's task keeps its block until another owner takes it")
+        code, result = self.run_flowie_add()
+        self.assertEqual(code, 1)
+        self.assertIn("project tasks only", result["finding"])
+
+    def run_flowie_add(self):
+        return run("add", "--level", "flowie", "--home", str(self.home), "--today", "2026-11-28", "--json",
+                   "--title", "Mine", "--owner", "agent")
+
+    def test_other_readers_take_the_agent_as_an_owner(self) -> None:
+        self.cli("edit", "--slug", "plot-erps", "--set", "owner=agent")
+        text = (self.nf / "tasks" / "inbox" / "plot-erps.md").read_text(encoding="utf-8")
+        self.assertEqual(tasks.frontmatter(text)["owner"], "agent")
+        self.assertEqual(tasks.frontmatter(text)["updated"], "2026-11-28", "the indented block is no top-level key")
+        code, moved = self.cli("move", "--slug", "plot-erps", "--to", "active")
+        self.assertEqual(code, 0, moved)
+        self.assertEqual(tasks.agent_of((self.nf / "tasks" / "active" / "plot-erps.md").read_text(encoding="utf-8"))["mode"],
+                         "background")
+
+
 if __name__ == "__main__":
     unittest.main()

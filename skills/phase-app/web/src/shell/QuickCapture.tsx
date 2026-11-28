@@ -8,6 +8,8 @@ import { levelName } from '../api/normalize'
 import { api } from '../store/data'
 import { appSettings } from '../store/settings'
 import { addTask } from '../store/tasks'
+import { DEFAULT_FORM } from '../views/ai/ai-model'
+import { assign } from '../views/ai/ai-store'
 import { Dialog } from './Dialog'
 import { Kbd } from './Link'
 import { captureOpen } from './ui'
@@ -41,6 +43,11 @@ function CaptureBody({ close }: { close: () => void }) {
   const save = () => {
     if (!parsed.title.trim()) return
     close()
+    if (parsed.owner === 'agent' && level === 'project') {
+      // `@agent`: Claude takes the new task (commands/tasks.md → The agent as an assignee)
+      void assign({ title: parsed.title, due: parsed.due, tags: parsed.tags, ...(parsed.time ? { notes: `at ${parsed.time}` } : {}) }, DEFAULT_FORM)
+      return
+    }
     void addTask(level, {
       title: parsed.title, due: parsed.due, tags: parsed.tags, owner: parsed.owner,
       ...(parsed.time ? { notes: `at ${parsed.time}` } : {}),

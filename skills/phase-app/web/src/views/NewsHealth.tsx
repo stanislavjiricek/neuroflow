@@ -15,6 +15,7 @@ import { sendToClaude } from '../shell/bridge'
 import { api } from '../store/data'
 import { live } from '../store/events'
 import { Loading, PageHead, Section } from './parts'
+import { FixThis } from './ai/FixThis'
 
 export function News(_: { peek?: boolean }) {
   const q = api.news()
@@ -81,6 +82,9 @@ function RepoRow({ repo }: { repo: RepoSync }) {
       <td>
         {repo.error && <p class="ap-error">{repo.error}</p>}
         {repo.conflict && <p class="ap-quiet">Conflict in {repo.conflict.files.join(', ')}: {repo.conflict.reason}</p>}
+        {(repo.conflict || repo.state === 'needs-you') && (
+          <FixThis kind="conflict" text={`${repo.name ?? repo.key}: ${repo.conflict?.reason ?? repo.error ?? 'needs you'}`} files={repo.conflict?.files} level={level} />
+        )}
         {pending.length > 0 && <p class="ap-quiet">{pending.length} {pending.length === 1 ? 'file waits' : 'files wait'} for your push</p>}
         <p class="ap-quiet">{SYNC_HELP[repo.state] ?? ''}</p>
         {repo.state !== 'synced' && repo.state !== 'syncing' && (

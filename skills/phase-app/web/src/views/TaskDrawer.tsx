@@ -11,6 +11,7 @@ import { Kbd } from '../shell/Link'
 import { api } from '../store/data'
 import { editTask, moveCard, openTask, takeTask, type EditableField } from '../store/tasks'
 import { runLatestAction } from '../store/toasts'
+import { AgentPanel } from './ai/AgentPanel'
 
 function TextField({ label, value, field, onSave, type = 'text', placeholder }: {
   label: string; value: string; field: EditableField; onSave: (field: EditableField, value: string) => void; type?: string; placeholder?: string
@@ -88,6 +89,7 @@ function DrawerBody({ level, card }: { level: string; card: Card }) {
         </label>
       </div>
       <TextField label="Meeting note (one line for the next meeting)" field="meeting_note" value={card.meeting_note ?? ''} onSave={save} />
+      <AgentPanel level={level} card={card} />
       <h3 class="ap-label">Notes</h3>
       {detail.data.value?.notes
         ? <div class="ap-drawer__notes">{detail.data.value.notes.split(/\n{2,}/).map((p, i) => <p key={i}>{p}</p>)}</div>

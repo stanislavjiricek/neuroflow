@@ -9,6 +9,7 @@
 
 import type { ApiError, Card, CommandInfo } from '../api/types'
 import type { WriteSync } from '../api/wire'
+import { AiMock } from './ai'
 import { CONTEXT_ID, makeFixtures, type Fixtures } from './fixtures'
 import { labRoute } from './lab'
 
@@ -28,6 +29,8 @@ export type Listener = (event: Record<string, unknown>) => void
 export interface MockOptions {
   today?: string
   commands?: CommandInfo[]
+  /** the AI area: how long a mock agent run takes (0: it finishes at once) */
+  agentDelayMs?: number
 }
 
 const MAX_BODY = 1024 * 1024
@@ -72,16 +75,21 @@ export class MockApi {
 
   /** the meetings area (app_area_meetings.py) */
   readonly meetings = new MeetingsMock(this)
+  private readonly agentDelayMs: number | undefined
+  /** the AI area's routes (mock/ai.ts) */
+  ai!: AiMock
 
   constructor(options: MockOptions = {}) {
     this.today = options.today ?? new Date().toISOString().slice(0, 10)
     this.commands = options.commands
+    this.agentDelayMs = options.agentDelayMs
     this.reset()
   }
 
   reset(): void {
     this.fx = makeFixtures(this.today, this.commands)
     this.knowledge = new KnowledgeMock(() => this.fx, this.today)
+    this.ai = new AiMock(() => this.fx, event => this.emit(event), this.today, this.agentDelayMs)
     this.counter = 0
     this.lastContext = null
     resetTeam(this)
@@ -228,10 +236,11 @@ export class MockApi {
       case 'POST /api/stop':
         return ok({ ok: true, stopping: true })
       case 'POST /api/claude/ask':
-        return ok({ job: `j-${String(++this.counter).padStart(12, '0')}`, thread: null, stream: '/api/jobs/x/stream' })
+        return this.ai.ask(data, screen)
       default:
         return this.meetings.handle(method, path, q, data, screen)
-          ?? teamRoute(this, method, path, q, data, screen) ?? err(404, `no route ${path}`)
+          ?? teamRoute(this, method, path, q, data, screen)
+          ?? this.ai.handle(method, path, q, data, screen) ?? err(404, `no route ${path}`)
     }
   }
 

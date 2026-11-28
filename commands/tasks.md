@@ -16,6 +16,7 @@ writes:
   - .neuroflow/tasks/
   - ~/.neuroflow/flowie/tasks/
   - ~/.neuroflow/hives/{org-repo}/tasks/
+  - ~/.neuroflow/app/ai/                    # --agent: the agent's queue, run ledger and worktrees (machine-local)
   - .neuroflow/sessions/YYYY-MM-DD.md
 lifecycle: light
 produces:
@@ -78,7 +79,7 @@ Free-form task notes below the frontmatter.
 
 - **Slug** — the file name and the task's id. Built from the title: lowercase ASCII, accents dropped, every other run of characters → `-`, at most 40 characters (`task` if nothing is left). If `{slug}.md` already exists in any column of that level, append `-2`, `-3`, … Never rename or renumber a slug once written.
 - **`status` mirrors the folder.** If they disagree, the folder wins; fix `status` on the next write.
-- **`owner`** is a handle from the roster: `collaborators:` in `project_config.md`, the hive's `members.md`, or the person's own flowie handle. If a name does not match the roster, ask — never invent a handle or an email address.
+- **`owner`** is a handle from the roster: `collaborators:` in `project_config.md`, the hive's `members.md`, or the person's own flowie handle. If a name does not match the roster, ask — never invent a handle or an email address. `agent` is a reserved handle that is always on the roster: Claude as the assignee (**The agent as an assignee**, below). No person takes it as their handle.
 - **No machine-local paths** (`C:/Users/…`, `/home/…`) in task files: flowie and hive tasks sync to other machines and people. Refer to projects by name (`project:`), to files by repo-relative path.
 - **Legacy files** (`{id}-{slug}.md` flat in `tasks/`, or `id:` / `assignee:` / `responsible:` / `level:` keys) stay readable: read `assignee` or `responsible` as `owner` and `status` as the column (`archived` = `archive`). The next write to such a task moves it into its column folder under its slug and writes the keys above. If `assignee`, `responsible` and `owner` name different people, ask who owns the task before that write — never drop a person. If its name has to change (a `-2` suffix, or a file name that is not a slug), update the `blocked_by` entries at that level that name it.
 
@@ -106,6 +107,65 @@ Private notes. They stay in the flowie only.
   - `dangling`: the hive task is gone; `projects.py check` reports it as `dangling-ref`, and the person removes or repoints it.
 - **Drawn with** `⬡` and the word *team* in the board's footer.
 - **An older copy** of a hive task (the same slug and title) becomes a pointer through `/neuroflow:migrate`, after the person's yes. Its notes are kept, and the hive's values win.
+
+## The agent as an assignee
+
+A project task can be given to Claude: `owner: agent` plus an `agent:` block that says how the work runs.
+
+```markdown
+---
+title: "Plot the grand-average ERPs"
+status: ready
+owner: agent                    # the reserved handle
+created: 2026-11-28
+updated: 2026-11-28
+agent:
+  mode: background              # session: in the live Claude Code session; background: a headless claude -p run
+  tools: ["Read", "Glob", "Grep", "Edit", "Write"]       # the allowed tools; Bash only with a pattern
+  limits: [{"metric": "turns", "max": 40, "per": "run"}, {"metric": "minutes", "max": 30, "per": "run"}]
+  data: none                    # none | pseudonymised | participant: what the run may read
+---
+
+Instructions for the agent, in the task's notes.
+```
+
+- **Writing it:** only through `tasks.py`, which checks the block: `add --owner agent` writes the defaults above,
+  `edit --set owner=agent [--set 'agent={…JSON…}']` assigns, and `edit --set owner={handle}` takes the task back and
+  drops the block. Project level only. The lists are JSON, which is valid YAML. The limits use glia's limit model
+  (neuroflow-core → **glia**: `metric` `runs | turns | tokens | usd | minutes | files`, `per`, `scope`, `on_hit`).
+  The tools follow glia's rules: no bare `Bash`, no `git push` or `git commit`, no web or MCP tools. Exit `1` names a
+  refused value, and nothing is written.
+- **Assigning** is the person's act: in the app (the board's `Shift+A`, the task drawer, quick capture with `@agent`), or here
+  with `edit` as above after their yes. A task that comes in with `owner: agent` from a teammate's push does not start
+  on this machine on its own.
+- **The run** works on its own branch `agent/{slug}`, in a git worktree outside the project folder, never on the main
+  branch and never in the person's checkout. The model never commits and never pushes: the app (or `agent-done`
+  below) commits the worktree to that branch. It never writes the flowie or a hive. `ai_processing` gates what it may
+  read: a `data` the project's ethics status does not allow is refused before the run starts (neuroflow-core →
+  **Participant data**). The run follows the neuroflow command that fits the task's `phase`.
+- **The board:** `ready` or `inbox` while it waits, `active` while it runs, `review` when it is done. Review shows a
+  summary, the diff of `agent/{slug}` against where it started, and the questions the agent could not answer. They
+  are also appended to the task's notes under `## Agent run {n} — {date}`. The person accepts (the branch is merged
+  into their current branch, the task goes to `done`), asks for changes (a follow-up run with their comments), or
+  rejects (the branch is deleted, the task goes back to where it was, without an owner).
+- **The queue:** tasks wait for the agent in assignment order and run one at a time, unless the person allows more
+  in the app. The queue is machine-local (`~/.neuroflow/app/ai/`).
+
+### `--agent {slug}`: a session-mode task, in this session
+
+The app sends `/neuroflow:tasks --agent {slug}` through the bridge for a task whose `mode` is `session`, and the
+person starts it here. `<phase-app>` means `python <phase-app skill base dir>/scripts/app_area_ai.py`:
+
+1. `<phase-app> agent-start --root . --slug {slug} --json`. It checks the task (`owner: agent`, a `session` block, a
+   git repository), checks `ai_processing` for the block's `data`, creates the worktree on `agent/{slug}`, moves the
+   task to `active`, and prints `{worktree, branch, prompt, tools, limits}`. Exit `1`: a finding, nothing changed:
+   show it and stop. Exit `2`: show the error and stop.
+2. Do the work in `worktree` only, as `prompt` says, with the tools in `tools` and within `limits`. Follow the command
+   of the task's phase. Never commit and never push. Leave the flowie and the hives alone.
+3. `<phase-app> agent-done --root . --slug {slug} --summary "{what you did}" [--question "{one open question}" …]
+   --json`. It commits the worktree to `agent/{slug}`, moves the task to `review` and appends the summary and the
+   questions to its notes. Exit `0`: say the one line it prints. The person reviews in the app, or with
+   `git diff {base}...agent/{slug}`.
 
 ## Columns
 
@@ -138,6 +198,7 @@ boards again, `q` closes. Any argument (`--list`, `--add`, `--move`, `--level`, 
 | `--move {slug} {column}` | Move the task to another column (see Moves) |
 | `--done {slug}` | Same as `--move {slug} done` |
 | `--take {slug}` | Flowie level: put a hive task on your board as a pointer (`--hive {org-repo}` when several are cached; see Pointer tasks) |
+| `--agent {slug}` | Project level: work on a task assigned to the agent with `mode: session`, in this session (see The agent as an assignee) |
 | `--archive` | Move `done` tasks whose `updated` is older than `archive_after_days` to `archive` |
 | `--apply-web` | Removed with the claude.ai workbench (see Web changes) |
 | `--project {id}` | One project across every level: run `python <neuroflow-core skill base dir>/scripts/projects.py view --project {id} --root . --json` (exit `0`; `1` — some repository's board could not be read: name it with the script's reason and show the rest; `2` — show the error). It pulls nothing in the flowie or the hives; it refreshes the machine-local cache of the card's other repositories (`~/.neuroflow/boards/`) from their remotes each time. Render one section per level (the card's place first, then the flowie, each hive, this repository and each other repository, naming where it was read from and, for a cached board, when it was fetched), open tasks only, overdue first; then the card's status and phase in one line, and each of the script's `problems` (two cards, a pointer that leads nowhere) as a line pointing at `/neuroflow:migrate` or `/sentinel`. With `--level`, it filters that level's board to the project instead |

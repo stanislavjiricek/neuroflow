@@ -4,6 +4,7 @@
 import type { Route } from '../router'
 import { routeInfo } from '../router'
 import { Mark } from '../shell/Frame'
+import { AiView } from './ai/AiView'
 import { Board } from './Board'
 import { Home } from './Home'
 import { Inbox } from './Inbox'
@@ -76,6 +77,7 @@ export function ViewFor({ route, peek = false }: { route: Route; peek?: boolean 
     case 'lounge': return <Lounge peek={peek} />
     case 'team': return <Team peek={peek} />
     case 'notifications': return <Notifications peek={peek} />
+    case 'ai': return <AiView peek={peek} />
     default: return <Later name={route.name} />
   }
 }

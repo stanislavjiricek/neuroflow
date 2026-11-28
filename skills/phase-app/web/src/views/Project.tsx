@@ -12,6 +12,7 @@ import { sendToClaude } from '../shell/bridge'
 import { Kbd } from '../shell/Link'
 import { api } from '../store/data'
 import { Due, Loading, PageHead, Section } from './parts'
+import { FixThis } from './ai/FixThis'
 
 const INTEGRITY_GLYPH = { ok: 'visited', warn: 'warn', fail: 'warn', info: 'none' } as const
 
@@ -162,7 +163,7 @@ export function Project({ peek = false }: { peek?: boolean }) {
                 <Section label="Needs attention">
                   {project.attention.length
                     ? <ul class="ap-attention">{project.attention.map((a, i) => (
-                      <li key={i} class={`is-${a.severity ?? 'info'}`}><Glyph name={a.severity === 'info' ? 'none' : 'warn'} /> <span>{a.text}</span></li>
+                      <li key={i} class={`is-${a.severity ?? 'info'}`}><Glyph name={a.severity === 'info' ? 'none' : 'warn'} /> <span>{a.text}</span> <FixThis kind="attention" text={a.text} /></li>
                     ))}</ul>
                     : <p class="ap-quiet">Nothing needs you here.</p>}
                   <h3 class="ap-label ap-sub">Integrity</h3>

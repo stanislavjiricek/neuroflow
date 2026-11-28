@@ -447,6 +447,16 @@ class BoardDetailsTests(unittest.TestCase):
         # a status line in the notes is the notes' own text, not the move's
         self.assertNotEqual(pj.task_hash(text + "status: x\n"), base)
 
+    def test_the_agent_is_an_owner_and_its_block_no_top_level_key(self) -> None:
+        """owner: agent is the reserved roster handle (commands/tasks.md → The agent as an assignee)."""
+        self.write("active/plot-erps.md", "---\ntitle: \"Plot ERPs\"\nstatus: active\nowner: agent\ncreated: 2026-11-27\n"
+                                         "updated: 2026-11-28\nagent:\n  mode: background\n  tools: [\"Read\", \"Grep\"]\n"
+                                         "  limits: [{\"metric\": \"turns\", \"max\": 40, \"per\": \"run\"}]\n  data: none\n---\n\nPlot them.\n")
+        task = pj.read_board(self.tasks, details=True)[0]
+        self.assertEqual((task["owner"], task["column"], task["updated"], task["notes"]),
+                         ("agent", "active", "2026-11-28", "Plot them."))
+        self.assertFalse(task["legacy"] or task["conflicted"])
+
     def test_legacy_and_conflicted_files_are_marked(self) -> None:
         self.write("T-001-old-task.md", "---\ntitle: Old\nstatus: ready\nassignee: jana\n---\n")
         self.write("inbox/broken.md", "---\ntitle: Broken\nstatus: inbox\n<<<<<<< HEAD\nowner: a\n=======\nowner: b\n>>>>>>> x\n---\n")

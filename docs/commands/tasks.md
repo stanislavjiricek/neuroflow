@@ -36,6 +36,7 @@ At flowie and hive level, the tasks of **this project** come first in each colum
 | `--archive` | Archive done tasks older than `archive_after_days` (default 90) |
 | `--project {id}` | One project across every board: your flowie, each hive, this repository and the project's other repositories (their boards fetched into a local cache in `~/.neuroflow/boards/` each time, never synced) |
 | `--apply-web` | Removed with the claude.ai workbench in 0.2.32 (see below) |
+| `--agent {slug}` | Work on a project task assigned to Claude (`owner: agent`, `mode: session`) in this session (see below) |
 
 **Where a task goes.** On the narrowest board that everyone who must see it can read: only you — your flowie; the team — the hive (the default for a team project); the people working in this repository, about its code or files — the project board. `--add` proposes the board and says why; you can pick another.
 
@@ -80,6 +81,22 @@ One markdown file per task at `tasks/{column}/{slug}.md` — the folder is the c
 Frontmatter: `title`, `status` (always the column), optional `owner`, `due`, `phase`, `tags`, `blocked_by`, then `created`, `updated`, and at flowie/hive level `project`. Tasks created from meeting action items carry a `source:` pointing at the meeting file (e.g. `project:meetings/2026-08-12-lab-meeting.md`). Owners are roster handles — never invented — and task files never contain machine-local paths.
 
 Older task files (`{id}-{slug}.md`, `assignee:` or `responsible:`) stay readable and are moved into the new layout the next time they are written, under the same slug when `/tasks` accepts it. If one names two people, you are asked who owns the task first, so nobody is dropped.
+
+---
+
+## Claude as the assignee
+
+A project task can be given to Claude: `owner: agent` (a reserved handle, always on the roster) plus an `agent:` block
+that says how the work runs. The block holds `mode` (`session`: in your live Claude Code session; `background`: a headless
+run started by [the app](app.md)), the allowed tools, and limits in glia's limit model (turns, minutes, cost). It also
+says which data the run may read, which your project's `ai_processing` must allow. You assign from the app (the board,
+the task drawer, or quick capture with `@agent`), and `tasks.py` checks every block.
+
+The agent works on its own branch `agent/{slug}`, in a separate worktree. It never touches your main branch, never
+pushes and never writes your flowie or a hive. When it is done, the task moves to `review` with a summary, the diff
+and the questions it could not answer. You accept it (merged into your branch), ask for changes (another run with
+your comments) or reject it. Tasks wait in a queue and run one at a time unless you allow more. `/tasks --agent {slug}`
+is how a session-mode task starts in Claude Code, when the app sends it there.
 
 ---
 

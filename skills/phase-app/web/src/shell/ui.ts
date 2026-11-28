@@ -2,6 +2,7 @@
 
 import { computed, signal } from '@preact/signals'
 import { openTask, pushQueue } from '../store/tasks'
+import { askOpen, assignOpen } from '../views/ai/ai-store'
 
 export const paletteOpen = signal(false)
 export const captureOpen = signal(false)
@@ -34,4 +35,5 @@ export function closePeek(): void {
 /** True while any dialog holds the keys: view keys stay quiet then. */
 export const dialogOpen = computed(() =>
   paletteOpen.value || captureOpen.value || shortcutsOpen.value || peek.value !== null
-  || openTask.value !== null || pushQueue.value.length > 0)
+  || openTask.value !== null || pushQueue.value.length > 0
+  || askOpen.value !== null || assignOpen.value !== null)

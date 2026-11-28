@@ -277,3 +277,34 @@ notifications (`/notifications`, the header's "Enable notifications", a section 
   a desktop notification pops up only while the app is in the background, and the Notifications page keeps every
   notice of the window. A refused permission shows how to allow it in the browser; "Send a test notification"
   proves it works. A shared screen shows no notices and has no message box.
+
+## The AI area (A5)
+
+`scripts/app_area_ai.py` is an area module (`app_areas.py`): its routes live under `/api/ai/`, and it is also the
+script the live session runs (`agent-start`, `agent-done`, `reply`; `--help` lists them).
+
+- **Threads:** `GET /api/ai/threads`, `GET /api/ai/thread?id=`. One file per thread in the flowie's `app/threads/`,
+  kept by the server's `POST /api/claude/ask` (a background `claude -p` run, read-only tools, the answer streamed on
+  `/api/jobs/{id}/stream`) and by `POST /api/ai/session`, which asks the live session instead: it appends
+  `/neuroflow:app --ask {thread}` to the bridge, and the session's answer comes back through `reply`.
+- **Ask bubbles:** the app's Ask button (`a`) sends what the person is looking at (the view, the open task) as the
+  question's `context`.
+- **Fix this:** `POST /api/ai/fix {kind, text, files?, level?}` hands a finding, a needs-attention line or a sync
+  conflict to the live session the same way.
+- **Triage and health drafts:** `POST /api/ai/triage {items}` asks a background run to suggest an action for each
+  inbox item (`now`, `snooze`, `done`, `board`, `agent`); `GET /api/ai/triage` returns them, unknown ids and actions
+  dropped. `POST /api/ai/health-draft` drafts a project health update from the project's own facts, kept as a thread.
+  The person decides what to apply or post; nothing is sent on its own.
+- **The agent as an assignee** (commands/tasks.md → **The agent as an assignee**): `POST /api/ai/agent/assign`
+  sets `owner: agent` and the `agent:` block through `tasks.py` and queues the task; `accept`, `changes`, `reject`,
+  `cancel`, `retry` and `settings {parallel}` follow; `GET /api/ai/agent`, `/agent/diff?slug=` and `/agent/log?slug=`
+  read. The queue, the run ledger (glia's limit model), the logs and the worktrees are machine-local, in
+  `~/.neuroflow/app/ai/`. A background run gets glia's command line (`--allowedTools` from the block, glia's
+  denials, `--max-turns` and `--max-budget-usd` from the limits, a minutes cap that stops it) with `stream-json`
+  output, in a worktree on `agent/{slug}`; read rules keep it out of `raw_roots` unless `ai_processing` allows
+  participant data. The app commits the worktree as `neuroflow agent`. Accept merges the branch into the person's
+  checked-out branch: the merge commit is built from trees and checked out with a two-way read-tree, so the board's
+  staged moves and every other local change stay as they were, and a conflict changes nothing.
+- **Never:** a run on the person's branch, a push, a commit by the model, a write to the flowie or a hive, an agent
+  run that starts on its own from a task that arrived by pull. Every AI route answers 403 on a shared screen, and every
+  GET only reads.
