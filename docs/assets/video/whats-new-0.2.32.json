@@ -1,0 +1,95 @@
+{
+  "version": "0.2.32",
+  "duration": "6:44",
+  "size_mb": 24.7,
+  "chapters": [
+    {
+      "at": "0:00",
+      "title": "What's new"
+    },
+    {
+      "at": "0:23",
+      "title": "The app",
+      "covers": "/app — a local app beside Claude Code"
+    },
+    {
+      "at": "1:08",
+      "title": "Meetings in the app",
+      "covers": "Meetings in the app — every meeting"
+    },
+    {
+      "at": "1:35",
+      "title": "Claude in the app",
+      "covers": "Claude in the app — ask about any view"
+    },
+    {
+      "at": "2:05",
+      "title": "The team in the app",
+      "covers": "The team in the app — a lounge with"
+    },
+    {
+      "at": "2:29",
+      "title": "Knowledge in the app",
+      "covers": "Knowledge in the app — the wiki as"
+    },
+    {
+      "at": "2:56",
+      "title": "Lab operations in the app",
+      "covers": "Lab operations in the app — run mode"
+    },
+    {
+      "at": "3:27",
+      "title": "glia",
+      "covers": "/glia — a per-project folder watcher"
+    },
+    {
+      "at": "3:59",
+      "title": "Memory that finds things",
+      "covers": "Memory that finds things — a recall"
+    },
+    {
+      "at": "4:21",
+      "title": "What's new: /news",
+      "covers": "/news — after an update, the band says"
+    },
+    {
+      "at": "4:40",
+      "title": "Meetings in Claude Code",
+      "covers": "Meetings in Claude Code — /meeting"
+    },
+    {
+      "at": "4:59",
+      "title": "Tasks",
+      "covers": "Tasks — pointer tasks: a hive task"
+    },
+    {
+      "at": "5:19",
+      "title": "Outside a project",
+      "covers": "/flowie, /hive and /meeting work outside"
+    },
+    {
+      "at": "5:29",
+      "title": "The mod",
+      "covers": "The mod — runs on the newest Claude"
+    },
+    {
+      "at": "5:57",
+      "title": "The workbench is gone",
+      "covers": "The claude.ai workbench is gone — /app"
+    },
+    {
+      "at": "6:09",
+      "title": "No window on Windows",
+      "covers": "On Windows no terminal window pops"
+    },
+    {
+      "at": "6:17",
+      "title": "Checks",
+      "covers": "Checks — new repo checks V16 to V19"
+    },
+    {
+      "at": "6:31",
+      "title": "Try it: /neuroflow:app"
+    }
+  ]
+}

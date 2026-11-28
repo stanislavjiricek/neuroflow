@@ -13,10 +13,11 @@
 </div>
 
 <a id="whats-new"></a>
-## What's new in 0.2.31
+## What's new in 0.2.32
 
-- **Checked over SSH** — the mod's views work from the keys alone over SSH (Claude Code 2.1.306, inside tmux at 80×24), as in a local terminal. A pane without the keys says how to give them back: run its command again, typed or with one chord per view; `d` on the band shows the dashboard, but the band keeps the keys ([Keyboard and SSH](https://stanislavjiricek.github.io/neuroflow/concepts/mods/#keyboard-and-ssh))
-- **The mod, from the keyboard, in a new look** (0.2.27, finished in 0.2.28–0.2.30) — one key map for every view, holding the keys over SSH without a mouse; anything that writes, consents or starts a turn asks first, and a pane takes the keys back after *Not now*
+- **The neuroflow app** — [`/app`](commands/app.md) opens the whole lab on one fast local page beside Claude Code: project, boards, inbox, meetings with live mode and a projector, the team lounge, the wiki and search, the paper, lab operations, and Claude as an assignee. It syncs over plain git, with nothing to install
+- **glia** — [`/glia`](commands/glia.md) watches a project's folders and runs the jobs you approved on new files, inside limits you set, on Windows, macOS and Linux
+- **A memory that finds things** — a recall index over all of neuroflow's memory, consolidation of old decisions into the wiki, and [`/news`](commands/news.md) with a What's new video after every update
 
 Every earlier release is in the [changelog](https://stanislavjiricek.github.io/neuroflow/changelog/).
 

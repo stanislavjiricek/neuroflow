@@ -6,6 +6,36 @@ title: Changelog
 
 Every neuroflow release, newest first. The README on GitHub shows only the newest one.
 
+## 0.2.32
+
+**In short:** neuroflow gets its own app beside Claude Code — the whole lab on one fast page, kept in sync over plain git — plus a folder watcher that runs your approved jobs while you are away, and a memory that finds what you decided months ago.
+**Try:** `/neuroflow:app`
+
+<figure class="nf-video" id="whats-new-0.2.32" data-chapters="../assets/video/whats-new-0.2.32.json">
+<video controls preload="none" playsinline width="1920" height="1080" poster="../assets/video/whats-new-0.2.32.jpg" aria-label="What's new in neuroflow 0.2.32, 6 minutes 44 seconds">
+<source src="../assets/video/whats-new-0.2.32.mp4" type="video/mp4">
+<a href="https://github.com/stanislavjiricek/neuroflow/releases/download/whats-new-0.2.32/whats-new-0.2.32.mp4">Download the video (MP4, 24.7 MB)</a>
+</video>
+<figcaption>What's new in 0.2.32, 6:44: every change below, chapter by chapter. The voice is synthetic. <a href="https://github.com/stanislavjiricek/neuroflow/releases/download/whats-new-0.2.32/whats-new-0.2.32.mp4">Download the MP4</a> (24.7 MB).</figcaption>
+</figure>
+
+- **[`/app`](commands/app.md)** — a local app beside Claude Code, opened in a moment with nothing to install: Home, Project, Board, Inbox, the task drawer, News, Health and Settings in neuroflow's look, with the ring in every view. It runs on `127.0.0.1` behind a one-time sign-in, works entirely over plain git (no GitHub API), and keeps every repository in sync on its own: a status light per repository, conflicts settled by the task files' shape, a field-level merge driver, then Claude, then you. Live sync is a narrow consent per person and hive; everything else still waits for your yes before it leaves
+- **Meetings in the app** — every meeting at every level, a calendar, a countdown in the tab, live meetings several people join at once (each person's own file, merged), tasks made straight from an agenda item (several from one tension, as the group decides), a projector view with follow-me and a privacy curtain, opt-in presence, and closing with one confirmed push
+- **Claude in the app** — ask about any view from the Ask bubble (A), to the live Claude Code session or a background run; give any project task to Claude (`owner: agent`): it works on its own `agent/{slug}` branch inside the limits you set, never pushes, and hands the task back for review with a summary, the diff and its questions; triage suggestions for the inbox, drafted health updates, and "fix this" on any finding or conflict
+- **The team in the app** — a lounge with rooms (files in the hive, one per person), a feed of the team's commits, a weekly review, the lab pulse ring (team totals, never per person), health updates and named milestones, saved views, an invite text, and desktop notifications you switch on with one button and tune per kind
+- **Knowledge in the app** — the wiki as a ring with its consolidation review, search across every level, decisions, the paper (living paper, X-ray, citation cards), figures with their provenance, integrity, finance (never synced), the DOI register, release readiness, and the glia view with its 24-hour dial; the opt-ins that would reach a network stay off until you say yes
+- **Lab operations in the app** — run mode for a participant's session (a checklist from a session template, timers, notes, deviations, every press logged), a roster by code only (the code-to-identity link never enters git or a model unless `ai_processing` allows it), slots and bookings with double bookings marked, the consent cap and its history, consumables, sign-offs, onboarding paths and a departure radar
+- **[`/glia`](commands/glia.md)** — a per-project folder watcher that runs the rules you approved (a script, a command or a Claude prompt) on new files once they have settled, inside limits you define on any metric, period and scope (runs, files, tokens, turns, cost, minutes). One small per-user service, installed without administrator rights and without a window on Windows, macOS and Linux; with the mod, a session in a glia project says so at once, with what glia did
+- **Memory that finds things** — a recall index over all of neuroflow's memory (`recall.py`, SQLite FTS5): `/search memory` and, with the mod, a few snippets beside a typed prompt; old reasoning logs are offered for consolidation into the wiki ([`/wiki`](commands/wiki.md) `--consolidate`); [`/doctor`](commands/doctor.md) reports the index
+- **[`/news`](commands/news.md)** — after an update, the band says what's new for three days from the install, and `i` (or `/news`) shows it, read from the installed changelog; every release from now on opens with **In short** and **Try**, and has a What's new video covering all of it
+- **Meetings in Claude Code** — [`/meeting`](commands/meeting.md) collects updates and tensions from the tasks (`meeting_item`, `meeting_note`), runs a live meeting for several people, makes tasks straight from the meeting, imports a Claude Meetings meeting, logs its decisions to `general.jsonl` and pushes once at the end
+- **Tasks** — [pointer tasks](commands/tasks.md): a hive task on your flowie board without a copy; a task's `project:` is always the project's card id; neuroflow proposes moving a task when the work behind it is finished (`task_finish`), and learns where your team's finished tasks go; every task write goes through `tasks.py`
+- **[`/flowie`](commands/flowie.md), [`/hive`](commands/hive.md) and [`/meeting`](commands/meeting.md) work outside a project**, and finding the project stops at the git root, never at or above your home folder
+- **The mod** — runs on the newest Claude Code (CI checks both ends; a daily canary opens an issue when a new release breaks it); the spinner alternates Claude Code's words with neuroscience verbs in neuroflow's own look (`spiking ~`, weighted by your phase, `neuro_verbs: off` to stop); new panes for glia and live meetings, pointer cards and a take key on hive boards, `N` to report to the next meeting, and `/neuroflow:app` without a model turn
+- **The claude.ai workbench is gone** — `/app` replaces it; `/dashboard --web` and `/tasks --apply-web` say so, and [`/migrate`](commands/migrate.md) clears what the workbench left, once, after your yes
+- **On Windows no terminal window pops up**: the app's server and glia start every program they run without one
+- **Checks** — new repo checks V16 to V19 (project-optional commands, In short, the release video, mod tests only in the mod); `mod_types.py` and the mod canary
+
 ## 0.2.31
 
 From a check of the mod over SSH (OpenSSH 9.6, inside tmux at 80×24, Claude Code 2.1.306):

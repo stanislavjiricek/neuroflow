@@ -59,6 +59,8 @@ Replace `{version}` with the `version` from the **installed plugin's** manifest:
 - *let's do some magic today*
 - *let's go hack some stuff*
 - *I heard HARKing is fun*
+- *glia is watching the folder, go get a coffee*
+- *spiking ~*
 
 Print the ring, the version and tagline line, and the selected one-liner together as one block, then continue.
 
