@@ -30,6 +30,25 @@ Without Claude Code, the same from a terminal:
 python <neuroflow plugin folder>/skills/phase-app/scripts/app.py open
 ```
 
+## Other machines
+
+Run projects on a laptop and on a lab server? List the server in `machines:` and Home shows it beside your own
+projects: reachable or why not (*unreachable — VPN?*), when it was last seen, its projects with their git state, and
+Claude's work there. *Give to Claude* on one of its projects runs the task on that server, next to the data, under
+its own consent and limits; the result waits in the command centre, marked *on lab-server*, to accept or send back.
+
+1. **An ssh alias.** In `~/.ssh/config` on your computer, a `Host` entry for the server (its `HostName`, `User`, and
+   the key it takes; a jump host if you need one), and that `ssh {alias}` signs in without asking for anything. Then
+   list it in `~/.neuroflow/user.yaml`: `machines: [{label: lab-server, ssh: {alias}}]`.
+2. **The server's yes.** On the server, `agent_remote: on` in its own `~/.neuroflow/user.yaml`. Without it the server
+   only shows what it holds and takes no task.
+3. **Claude Code there.** neuroflow installed in Claude Code on the server, and Claude Code signed in there once
+   (`claude`, then sign in): the tasks run with that machine's own account and limits.
+4. **The VPN on.** A server reachable only through the VPN shows as *unreachable — VPN?* until it is on.
+
+The app reaches the server only with `ssh -o BatchMode=yes -o ConnectTimeout=6` and one fixed neuroflow command:
+never a password prompt, never a credential, never an open port.
+
 ## What it shows
 
 | Opened in | Shows |

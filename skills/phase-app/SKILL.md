@@ -20,11 +20,11 @@ All in `scripts/` of this skill, Python 3.10+, standard library only:
 
 | File | What it holds |
 |---|---|
-| `app.py` | The command line: `open`, `serve`, `stop`, `status`, `mark`, `session-end` (`--json`, exit `0` / `1` / `2` — `commands/app.md` says what each means) |
+| `app.py` | The command line: `open`, `serve`, `stop`, `status`, `mark`, `session-end`, and `machine probe\|give\|act` (this machine's side of another machine's app, **Machines** below) (`--json`, exit `0` / `1` / `2` — `commands/app.md` says what each means) |
 | `app_server.py` | HTTP on `127.0.0.1`, sign-in, the API, server-sent events, the Claude jobs, the bridge |
 | `app_data.py` | Every read, through neuroflow's scripts — `tasks.py`, `projects.py`, `news.py`, `recall.py`, `glia.py`, `meeting_close.py`, `nf_check.py` — never a second parser; change signatures and the warm cache |
 | `app_sync.py` | The sync engine (below) |
-| `app_areas.py` | Loads the areas: each `app_area_<name>.py` (meetings, team, knowledge, lab, AI) declares its own API routes, so an area never edits the server; two areas claiming one route stop the server at start |
+| `app_areas.py` | Loads the areas: each `app_area_<name>.py` (meetings, team, knowledge, lab, AI, machines) declares its own API routes, so an area never edits the server; two areas claiming one route stop the server at start. An area may declare `start(app)`, which the server calls once it listens (the machines' probe loop) |
 
 The page itself is `assets/app/` (the committed build of `web/`). Its colours are `docs/stylesheets/nf.css`, served
 as `/nf.css` — never copied (neuroflow-develop → **Visual style**). Without a build, the server shows a short
@@ -40,7 +40,8 @@ placeholder page and the API still answers.
 - Its machine-local files are in `~/.neuroflow/app/` (local tier, neuroflow-core → **Sharing tiers**): `token`,
   `state.json` (process and port), `contexts.json` (the folders windows were opened from), `cache/` (the warm cache,
   rebuildable), `requests.jsonl` (the bridge), `sessions/` (the live sessions' heartbeats), `ai/` (the agent's queue,
-  run ledger, logs and worktrees), `inbox.jsonl` (the agent's questions), `server.log`.
+  run ledger, logs and worktrees), `inbox.jsonl` (the agent's questions), `machines.json` (the last probe of each
+  other machine), `server.log`.
 
 ## Security
 
@@ -98,6 +99,10 @@ JSON; errors are `{error, finding?}` with a 4xx or 5xx status. Levels are `proje
 | `POST /api/sync/retry` `{level}` | after the person settled a conflict card, pull again |
 | `POST /api/sync/all` `{confirm: true, files: {level: [files]}}` | the header's Sync button: every repository the window shows, at once. `files` names, per level, exactly what is pending there in `GET /api/sync` (the project never sends, so it is never named); any mismatch is a 409 `pending-mismatch` and nothing leaves anywhere. Then each repository sends what waits (its pending files, the flowie's commits, live commits) and pulls. Answers `{results: [{level, pushed, files, state, error?}], sent, errors}`. 403 on a shared screen, 409 `offline` while offline |
 | `POST /api/sync/offline` `{on}` | offline on or off: while on, nothing is checked, pulled or pushed (the flowie and live sync included); what the app writes meanwhile leaves once it is off. `app.py open --offline` starts offline and turns a running server offline |
+| `GET /api/machines` | the person's other machines (`machines:` in `user.yaml`) from their last probe, never ssh in the request: `{machines: [{label, ssh, state, why, checked, last_seen, version, host, agent_remote, claude, spent_today, budget_today, probing, running, needs, queued, projects: [{project, name, phase, branch, ahead, behind, dirty, tasks_open, running, needs, queued}]}], ignored, every}`; `state` is `ok`, `unreachable`, `auth`, `no-neuroflow`, `version`, `error` or `unknown` (**Machines**) |
+| `POST /api/machines/check` `{label?}` | probe one machine or all now, in the background; the answer comes as a `machines` event |
+| `POST /api/machines/{label}/give` `{project, slug \| title+notes, object?}` | a task to Claude on that machine (`app.py machine give` there over ssh); `POST /api/ai/give` with `to: "machine", machine: label` comes here too. Answers `{route: "machine", machine, slug, project, item}`; an unreachable machine is a 503 `unreachable`, the machine's refusal (no `agent_remote`, no such project or task) a 409 `remote` |
+| `POST /api/machines/{label}/act` `{project, slug, action, comments?}` | `accept`, `changes` (with `comments`), `reject`, `cancel` or `retry` on that machine's queue item, there |
 | `GET /api/health` | without sign-in: `{ok, pid, port, version, clients}` |
 
 ## Sync
@@ -133,6 +138,41 @@ JSON; errors are `{error, finding?}` with a 4xx or 5xx status. Levels are `proje
    files, never run git.
 3. **Then the person:** what the agent cannot settle is aborted — the person's commits stay as they were — and becomes
    a conflict card (`needs-you`, with the files and the reason) in `GET /api/sync` and as an event.
+
+## Machines
+
+The person's other machines — a lab server with the data, reachable only with the VPN on — are `machines:` in
+`~/.neuroflow/user.yaml`, each `{label, ssh}` with `ssh` a host alias from `~/.ssh/config` (neuroflow-core →
+**Personal layer**). `scripts/app_area_machines.py` reaches them; nothing else in the app runs ssh.
+
+- **The one command line:** `ssh -o BatchMode=yes -o ConnectTimeout=6 {alias} {REMOTE}`, where `REMOTE` is a fixed
+  POSIX line: it finds the newest neuroflow under `~/.claude/plugins/cache/*/neuroflow/{version}/` there (exit 3 and
+  `neuroflow-machine: no-neuroflow` without one) and runs `python3 "$f" machine {probe|give|act} --json` with its
+  arguments, each a `--name=value` checked first (card id, slug and action by pattern; free text bounded, no control
+  character) and quoted with `shlex.quote`. An alias that is not a plain name is refused, so it is never read as an
+  option. Never a password prompt (BatchMode), a credential or an open port.
+- **The remote side** (`app.py machine`, Python 3.10 there): `probe` reads only — `{protocol, version, host,
+  agent_remote, claude, worker, spent_today, budget_today, projects: [{project, name, phase, branch, ahead, behind,
+  dirty, tasks_open}], queue: [command-centre items]}`, every folder of that machine scrubbed from the answer; `give`
+  queues a task for the agent there with `via: machine` and starts the worker; `act` accepts (the merge happens
+  there), asks for changes, rejects, cancels or retries. `give` and `act` run only with `agent_remote: on` in that
+  machine's own `user.yaml` (exit 1 with the finding otherwise).
+- **The worker** (`app_area_ai.py worker`, started detached in a new session): runs the queue's `via: machine` tasks
+  of that machine one at a time — the given project's first — within each task's limits, the machine's daily budget
+  and its `ai_processing`, while `agent_remote` stays on, then exits. It holds `~/.neuroflow/app/ai/worker.json`
+  (made with `O_EXCL`; a dead worker's lock is taken over), so two workers never run at once, and the app on that
+  machine neither starts nor stops such a task. A run's stream lines go to its log as they come, so a probe shows its
+  last steps; `cancel` from the other machine stops it within seconds.
+- **Probing:** the server probes every machine every 60 s while a window is open, and on *Check now*, keeping the last
+  state with its time in `~/.neuroflow/app/machines.json`. A failure keeps the last projects (shown as last seen) and
+  names its kind: `unreachable` (a timeout, no route, a name that does not resolve: the VPN?), `auth` (`Permission
+  denied`, `Host key verification failed`), `no-neuroflow` (none installed, or no `python3`), `version` (another
+  `protocol` there, or a neuroflow without `machine`), `error`.
+- **In the app:** Home has a card per machine (reachable or why not, last seen, its projects with their git state,
+  Claude's work there); the command centre lists every reachable machine's queue items with *on {label}*, and their
+  accept, changes, reject, cancel and retry go through `act`; *Give to Claude* on a project that a reachable machine
+  with `agent_remote` holds offers *on {label}*. Settings shows `machines` and this machine's `agent_remote`, read
+  only.
 
 ## What the app never does
 

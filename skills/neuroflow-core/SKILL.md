@@ -20,7 +20,7 @@ Defines the shared structure and lifecycle that every neuroflow command and agen
 ├── local-projects.json              ← machine-local project registry (flowie project name → local folder), written by /flowie --link, never synced
 ├── boards/                          ← machine-local cache of other repositories' task boards (shallow, sparse clones holding only .neuroflow/tasks/), written by projects.py view/refresh, never synced
 ├── glia/                            ← this machine's glia service (glia): the launcher, the list of projects, the machine budget ledger — never synced
-├── app/                             ← this machine's neuroflow app (/app): token, state.json, contexts.json, cache/, requests.jsonl, sessions/, ai/, inbox.jsonl, server.log — never synced (The app's folders)
+├── app/                             ← this machine's neuroflow app (/app): token, state.json, contexts.json, cache/, requests.jsonl, sessions/, ai/, inbox.jsonl, machines.json, server.log — never synced (The app's folders)
 ├── flowie-sync.log                  ← one line per failed flowie auto-sync, plus one per sync the neuroflow mod attempts (its `synced` lines are no failure), machine-local, cleared by /flowie --sync
 ├── index/                           ← the recall index (recall.sqlite): derived from your memory, machine-local, rebuildable, never synced (Recall index)
 ├── flowie/                          ← ONE global clone of github.com/{handle}/flowie
@@ -136,6 +136,10 @@ glia_limits:                      # optional: this person's glia limits on this 
 app_live: [example-lab/hive]       # optional: the hives whose live sync this person allows (Sharing tiers → Live sync); absent means none
 app_live_all: []                  # optional: the hives where everything this person changes in the app leaves on its own (Live sync → Everything live); absent means none
 app_presence: on                  # optional: on | off — show others in those hives that this person has the app open; absent means off
+machines:                         # optional: this person's other machines, reached over ssh by the app (commands/app.md → Other machines)
+  - label: lab-server             #   the name the app shows (letters, digits, . _ -)
+    ssh: my-lab-alias             #   a Host alias from ~/.ssh/config, never user@host or an option
+agent_remote: off                 # optional: on | off — on THIS machine: Claude may run tasks here that the person gives from another machine; absent means off
 ```
 
 - Consent is read **only** from this file. An `auto_issue_reporting` value in a project file is a legacy leftover: ignore it and offer `/neuroflow:migrate`, which moves personal fields here after asking.
@@ -146,6 +150,8 @@ app_presence: on                  # optional: on | off — show others in those 
 - Merge, never replace: when writing a key, keep every other line of the file.
 - `news_seen` and `news_since` belong to the what's-new notice (**Command lifecycle**, step 3). Only `news.py` writes them (`skills/neuroflow-core/scripts/news.py`, run by `/news`, by the notice step and by the neuroflow mod), and it writes no other key.
 - `app_live`, `app_live_all` and `app_presence` are this person's own consents for the app's live sync (**Sharing tiers** → **Live sync**); the app's Settings writes them, merged like every other key. A hive in `app_live_all` counts as in `app_live` too.
+- `machines` is a list of `{label, ssh}`, inline (`machines: [{label: lab-server, ssh: my-lab-alias}]`) or one `- label: …` block per machine, as above; readers take both forms. The app only reads it: `ssh` must be a plain host alias from `~/.ssh/config` (the key, the user and the jump host live there), and an entry with anything else is ignored and shown with why. The app reaches a machine only with `ssh -o BatchMode=yes -o ConnectTimeout=6 {alias}` and a fixed command — never a password prompt, never a credential, never an open port.
+- `agent_remote` is the consent of the machine whose file it is: with `on`, a task this person gives from another machine (`app.py machine give`, `act`) runs here, next to the data, under this machine's own limits, daily budget and `ai_processing`; without it the machine only answers what it holds (read-only) and refuses every task. It belongs to that machine's `user.yaml`, so a person who syncs `user.yaml` between machines keeps it out of the copy, like `glia_host`.
 - `glia`, `glia_host` and `glia_limits` are this person's own switch, machine label and limits for glia (**glia**); a machine label differs per machine, so a person who syncs `user.yaml` between machines keeps `glia_host` out of the copy.
 - `pii_config` is this person's own: the path of their pii_scan.py config (ID patterns, a participant roster built with `pii_scan.py --build-roster`).
 - The `workbench*` keys of the claude.ai workbench, removed in 0.2.32 (`/app` replaced it), and a team's `workbench_mirror` in a shared file are read by nothing; `/neuroflow:migrate` removes them once, after the person's yes.
@@ -363,7 +369,7 @@ The app keeps its shared files in an `app/` folder at the flowie's and each hive
 | `~/.neuroflow/private/participants/{project}.json` | the app's participant code → identity key: outside every repository, never on a shared screen, never to a model unless `ai_processing` allows it | `local` |
 | flowie `app/settings.json` | the person's app preferences (notifications, layout) | the person's flowie |
 | flowie `app/inbox.jsonl`, `app/views/`, `app/threads/`, `app/scratchpad.md` | quick capture, saved views, Claude threads, a scratchpad | the person's flowie |
-| `~/.neuroflow/app/` | `token`, `state.json`, `contexts.json`, `cache/` (rebuildable), `requests.jsonl` (the bridge to the live session), `sessions/` (the live Claude Code sessions' heartbeats, `{session, cwd, at, version}`), `ai/` (the agent's queue, run ledger, logs and worktrees), `inbox.jsonl` (the agent's questions for the person), `server.log` | `local` |
+| `~/.neuroflow/app/` | `token`, `state.json`, `contexts.json`, `cache/` (rebuildable), `requests.jsonl` (the bridge to the live session), `sessions/` (the live Claude Code sessions' heartbeats, `{session, cwd, at, version}`), `ai/` (the agent's queue, run ledger, logs and worktrees; `worker.json`, the lock of the worker that runs tasks another machine gave), `inbox.jsonl` (the agent's questions for the person), `machines.json` (the last probe of each of the person's other machines, with its time), `server.log` | `local` |
 
 The `.jsonl` files merge with `merge=union` (**Merge safety**). Consents never live in these folders: the person's are in `user.yaml`, the team's in `app/app.json`.
 
