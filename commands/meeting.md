@@ -67,10 +67,13 @@ If no flag given: default to `--list` if any meeting files exist, otherwise `--n
 | `--live <slug>` | Run the meeting live: notes, the agenda item by item, action items written as tasks at once, one push at the end |
 | `--tension "text"` | Note something to discuss at the next meeting (`meetings/tensions.md` at the level) |
 | `--view <slug>` | Show meeting file with task status inline |
-| `--list` | List meetings at current level — next upcoming and not-yet-closed first |
+| `--list` | List meetings at current level — next upcoming and not-yet-closed first, then the coming dates of every series |
+| `--cancel <series> <date> ["reason"]` | Cancel one date of a recurring series (`scripts/meeting_series.py`); `--restore <series> <date>` undoes it |
+| `--room <series> <date> <room>` | Another room for one date of a series |
+| `--move <series> <date> <HH:MM>` | Another time for one date of a series, on the same day |
 | `--invite <slug>` | (Re)send calendar invites — only after the person confirms the recipient list |
 | `--close <slug>` | Finalize the meeting: action items become tasks (`scripts/meeting_close.py`, dry run first), reported tasks move on, tensions get an outcome, decisions go to the reasoning log |
-| `--init` | Set up recurring meeting templates |
+| `--init` | Set up recurring meeting templates; one with a weekday, time and every 1 or 2 weeks is a series whose dates come on their own |
 
 Parse `--level project|flowie|hive` (default: `project` inside a project; outside one, Step 0).
 
@@ -92,6 +95,7 @@ If there is a project, append to `.neuroflow/sessions/YYYY-MM-DD.md` (canonical 
 
 Examples:
 ```
+## 08:45 — [meeting] --cancel weekly-lab 2026-12-07: cancelled (lab retreat)
 ## 09:00 — [meeting] --new: created Weekly Lab Meeting 2026-04-20 (hive level), sent invites to 4 attendees
 ## 09:30 — [meeting] --prepare weekly-lab-2026-04-20: populated agenda with 3 active tasks and 2 hive directions
 ## 10:00 — [meeting] --close weekly-lab-2026-04-20: created 3 project tasks from action items

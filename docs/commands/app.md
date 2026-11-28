@@ -158,6 +158,14 @@ switches to a month calendar with the agenda ring of the meeting you pick.
   The privacy curtain (`p`) hides your own items, and on a shared screen (`/app --screen`) they are never sent at all.
 - **Presence** is off until you switch it on; it shows who is online now, never when or for how long.
 
+**Recurring meetings.** A series (*New series*, `n`: name, weekday, time, every one or two weeks, room, programme)
+puts its dates in the list and the calendar on its own. Click a date for its dialog: *Open the meeting* writes the
+meeting with the series' programme, *Room on this date* and *Time on this date* change that date only, *Cancel this
+date* takes a reason and strikes it through, *Restore this date* brings it back. An opened meeting shows its room and
+changes it with *Room and time*. While a team meeting runs, the app checks its hive every 2 seconds, so what others add
+shows on the projector within seconds of their push. The same script does this for `/meeting` ([`/meeting`](meeting.md)
+→ A recurring meeting).
+
 ## The team
 
 - **Lounge:** your hive's chat, in rooms. Write `@` and a handle to mention someone: they get a notification.

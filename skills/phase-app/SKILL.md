@@ -231,12 +231,14 @@ top like the current phase, the last day's runs counter-clockwise and the next d
 
 ## Meetings and presence (area A4)
 
-`scripts/app_area_meetings.py` adds the meetings view; every write goes through `tasks.py`, `meeting_close.py` or the
-sync engine, and the prose of `/meeting` (`neuroflow:phase-meeting`) stays the source of truth.
+`scripts/app_area_meetings.py` adds the meetings view; every write goes through `tasks.py`, `meeting_close.py`,
+`meeting_series.py` or the sync engine, and the prose of `/meeting` (`neuroflow:phase-meeting`) stays the source of truth.
 
 | Route | What |
 |---|---|
-| `GET /api/meetings/all` | every meeting this window may see, each with `state` (`now`, `next`, `upcoming`, `not-closed`, `closed`, `undated`), `start` (local wall time), `minutes`, `starts_in` |
+| `GET /api/meetings/all` | every meeting this window may see, each with `state` (`now`, `next`, `upcoming`, `not-closed`, `closed`, `undated`, `cancelled`, `past`), `start` (local wall time), `minutes`, `starts_in`; and the dates of every series (`meeting_series.py occurrences`, 14 days back and 60 ahead) as rows with `file: null`, `series`, `occurrence` (the date), `cancelled`, `reason`. A date with a meeting file is that file's row, which carries `series` and `occurrence`. `series` lists every series (slug, name, schedule, duration, room, programme); a shared screen never gets a flowie one |
+| `POST /api/meetings/occurrence` `{level, series, date, action, reason?, location?, time?}` | one date of a series: `open` writes its meeting file from the template once (`created`, `file`), `cancel` (with a reason), `restore`, `set` (another room or time for that date, and the file's frontmatter when it exists). Every file goes through the sync rules: a hive's waits for a confirmed push, or leaves at once under everything-live. A cancelled date refuses `open` (409); a shared screen may only `open` |
+| `POST /api/meetings/series` `{level, slug?, name, weekday, time, interval, duration, location, agenda_template, starts?, until?}` | a series added to `meetings/config.json` or one updated (`meeting_series.py define`): only the keys it names change |
 | `GET /api/meetings/detail?level=&file=` | the agenda as stops (`u{line}` updates, `t{line}` tensions, `a{line}` open action items) read with `meeting_close.py`'s parsers, each named task with its column now; notes, decisions, the level's open tensions |
 | `GET /api/meetings/live?level=&file=` | a hive meeting's live events, merged: who is in it (`here`), the `presenter` and their `position`, notes, actions (with the task made from each), decisions, tensions (with `tasks`, every task made from each: a tension can end in several), and the live-sync consent |
 | `POST /api/meetings/live` `{level, file, kind, text?, item?, on?}` | one event (`join`, `leave`, `note`, `action`, `decision`, `tension`, `goto`, `present`, `start`, `end`) in the person's own `app/live/{meeting}/{handle}.jsonl`, through the sync engine (category `live`) |
@@ -253,6 +255,10 @@ sync engine, and the prose of `/meeting` (`neuroflow:phase-meeting`) stays the s
   team meeting) and starts closed; on a shared screen (`--screen`) the server never sends them.
 - **Presence** is opt-in (`app_presence: on`), one commit replaced each time, never history or statistics. The tab
   title counts down a meeting that starts within ten minutes.
+- **Live updates.** The projector and the meeting view reread on every `meeting` event: the watcher sees `meetings/`
+  and `app/live/` change after a pull. While a hive's meeting runs (ten minutes before its start to half an hour after
+  its end, a series' date included), the sync engine checks that hive every 2 s instead of 5 (`App.meeting_pace`,
+  `app_sync.MEETING_EVERY`), so a line someone pushes reaches the projector within seconds.
 - **Import from a meeting-notes connector** (Claude Meetings) stays in the prose (`/meeting --notes`): the app has no
   connector of its own.
 
