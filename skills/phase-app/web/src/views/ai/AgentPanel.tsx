@@ -7,7 +7,7 @@ import { aiApi, type AgentItem } from '../../api/ai'
 import type { Card } from '../../api/types'
 import { Glyph } from '../../design/Glyph'
 import { when } from '../../lib/dates'
-import { AGENT, STATE, answerOf, formFrom, stepOfLine } from './ai-model'
+import { AGENT, OPEN, STATE, answerOf, formFrom, stepOfLine } from './ai-model'
 import { accept, askChanges, assignOpen, cancelAgent, jobs, reject, retryAgent, watchJob } from './ai-store'
 
 export function AgentState({ item }: { item: Pick<AgentItem, 'state'> }) {
@@ -39,9 +39,9 @@ function Progress({ item }: { item: AgentItem }) {
   )
 }
 
-function Diff({ slug }: { slug: string }) {
-  const q = aiApi.diff(slug)
-  useEffect(() => { void q.load() }, [slug])
+function Diff({ slug, project }: { slug: string; project?: string | null }) {
+  const q = aiApi.diff(slug, project)
+  useEffect(() => { void q.load() }, [slug, project])
   const diff = q.data.value
   if (!diff) return <p class="ap-quiet">{q.error.value ?? 'Reading the diff…'}</p>
   if (!diff.patch) return <p class="ap-quiet">No changes on {diff.branch}.</p>
@@ -53,17 +53,28 @@ function Diff({ slug }: { slug: string }) {
   )
 }
 
-function Review({ item }: { item: AgentItem }) {
+/** The review of a run (state review) or of a run that could not go on (state blocked): its outcome, summary,
+ *  questions, changed files and diff, with Accept, Ask for changes (Run again for a blocked one), Retry and Reject. */
+export function Review({ item }: { item: AgentItem }) {
   const [changes, setChanges] = useState('')
   const [showDiff, setShowDiff] = useState(false)
   const files = item.files ?? []
+  const blocked = item.state === 'blocked'
   return (
     <div class="ap-agent__review">
+      {blocked && <p class="ap-error"><Glyph name="warn" /> Blocked: {item.reason ?? 'no reason given'}</p>}
+      {item.outcome === 'meeting' && item.meeting && <p class="ap-agent__outcome">For the next meeting ({item.meeting.item}): {item.meeting.note}</p>}
       {item.summary && <div class="ap-agent__summary">{item.summary.split(/\n{2,}/).map((p, i) => <p key={i}>{p}</p>)}</div>}
       {(item.questions ?? []).length > 0 && (
         <>
-          <h4 class="ap-label">Open questions</h4>
+          <h4 class="ap-label">{item.outcome === 'question' ? 'Claude asks you' : 'Open questions'}</h4>
           <ul class="ap-agent__questions">{item.questions!.map((q, i) => <li key={i}>{q}</li>)}</ul>
+        </>
+      )}
+      {(item.followups ?? []).length > 0 && (
+        <>
+          <h4 class="ap-label">Follow-up tasks, drafts in inbox</h4>
+          <ul class="ap-agent__questions">{item.followups!.map(f => <li key={f.slug}>{f.title}</li>)}</ul>
         </>
       )}
       <h4 class="ap-label">Changed on {item.branch ?? `agent/${item.slug}`}</h4>
@@ -71,14 +82,15 @@ function Review({ item }: { item: AgentItem }) {
         ? <ul class="ap-agent__files">{files.map(f => <li key={f.path}><span class="ap-mono">{f.path}</span> <span class="ap-quiet">+{f.added ?? '?'} −{f.removed ?? '?'}</span></li>)}</ul>
         : <p class="ap-quiet">No file changed.</p>}
       <button type="button" class="ap-btn is-quiet is-small" aria-expanded={showDiff} onClick={() => setShowDiff(!showDiff)}>{showDiff ? 'Hide the diff' : 'Show the diff'}</button>
-      {showDiff && <Diff slug={item.slug} />}
+      {showDiff && <Diff slug={item.slug} project={item.project} />}
       <label class="ap-field">
-        <span class="ap-label">What to change (for Ask for changes)</span>
-        <textarea rows={2} value={changes} onInput={e => setChanges((e.currentTarget as HTMLTextAreaElement).value)} placeholder="Baseline −200 to 0 ms, please." />
+        <span class="ap-label">{blocked ? 'What unblocks it (for Run again)' : 'What to change (for Ask for changes)'}</span>
+        <textarea rows={2} value={changes} onInput={e => setChanges((e.currentTarget as HTMLTextAreaElement).value)} placeholder={blocked ? 'The cleaned epochs are in derivatives/epochs/ now.' : 'Baseline −200 to 0 ms, please.'} />
       </label>
       <div class="ap-agent__acts">
-        <button type="button" class="ap-btn" onClick={() => void accept(item)}>Accept and merge</button>
-        <button type="button" class="ap-btn is-quiet" disabled={!changes.trim()} onClick={() => void askChanges(item, changes.trim()).then(ok => ok && setChanges(''))}>Ask for changes</button>
+        {!blocked && <button type="button" class="ap-btn" onClick={() => void accept(item)}>Accept and merge</button>}
+        <button type="button" class={`ap-btn${blocked ? '' : ' is-quiet'}`} disabled={!changes.trim()} onClick={() => void askChanges(item, changes.trim()).then(ok => ok && setChanges(''))}>{blocked ? 'Run again' : 'Ask for changes'}</button>
+        {blocked && <button type="button" class="ap-btn is-quiet" onClick={() => void retryAgent(item)}>Retry as it is</button>}
         <button type="button" class="ap-btn is-quiet" onClick={() => void reject(item)}>Reject</button>
       </div>
     </div>
@@ -100,7 +112,7 @@ export function AgentPanel({ level, card }: { level: string; card: Card }) {
       </section>
     )
   }
-  const open = item && ['queued', 'sent', 'running', 'waiting', 'review'].includes(item.state) ? item : undefined
+  const open = item && OPEN.includes(item.state) ? item : undefined
   return (
     <section class="ap-agent" aria-labelledby="ap-agent-head">
       <h3 class="ap-label" id="ap-agent-head">Claude{card.agent ? ` · ${card.agent.mode === 'session' ? 'in Claude Code' : 'in the background'}` : ''}</h3>
@@ -116,8 +128,8 @@ export function AgentPanel({ level, card }: { level: string; card: Card }) {
           {open.state === 'sent' && <p class="ap-quiet">Waiting in Claude Code: start /neuroflow:tasks --agent {open.slug} there.</p>}
           {open.state === 'waiting' && <p class="ap-error">{open.reason ?? 'It waits.'}</p>}
           {open.state === 'running' && <Progress item={open} />}
-          {open.state === 'review' && <Review item={open} />}
-          {open.state !== 'review' && (
+          {(open.state === 'review' || open.state === 'blocked') && <Review item={open} />}
+          {open.state !== 'review' && open.state !== 'blocked' && (
             <div class="ap-agent__acts">
               {open.state === 'waiting' && <button type="button" class="ap-btn is-small" onClick={() => void retryAgent(open)}>Retry</button>}
               <button type="button" class="ap-btn is-quiet is-small" onClick={() => void cancelAgent(open)}>Take it back</button>

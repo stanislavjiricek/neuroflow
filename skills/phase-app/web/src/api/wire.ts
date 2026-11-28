@@ -101,7 +101,7 @@ export interface WireTask {
 export interface WireInbox {
   items: {
     id: string
-    kind: 'assignment' | 'mention' | 'job' | 'conflict'
+    kind: 'assignment' | 'mention' | 'job' | 'conflict' | 'question'
     title: string
     at: string
     detail?: string

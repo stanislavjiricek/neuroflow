@@ -40,7 +40,12 @@ export interface Thread {
   rows: ThreadRow[]
 }
 
-export type AgentState = 'queued' | 'sent' | 'running' | 'waiting' | 'review' | 'accepted' | 'rejected' | 'cancelled'
+export type AgentState = 'queued' | 'sent' | 'running' | 'waiting' | 'review' | 'blocked' | 'accepted' | 'rejected' | 'cancelled'
+
+/** How a run ended (commands/tasks.md → The agent as an assignee, Outcomes). */
+export type Outcome = 'review' | 'meeting' | 'followup' | 'blocked' | 'question'
+
+export type AgentLimit = AgentBlock['limits'][number]
 
 export interface AgentItem {
   slug: string
@@ -61,12 +66,66 @@ export interface AgentItem {
   request?: string | null
   status?: string
   from_column?: string
+  /** the queue's key: `{project folder's id}:{slug}` (never a folder) */
+  key?: string
+  /** the project's card id on this machine (local-projects.json), null when it is not registered */
+  project?: string | null
+  project_name?: string | null
+  /** F2: the machine it runs on, absent for this machine */
+  machine?: string
+  outcome?: Outcome
+  followups?: { slug: string; title: string }[]
+  meeting?: { item: 'update' | 'tension' | 'question'; note: string } | null
+  started?: string | null
+  finished?: string | null
 }
 
-export interface AgentQueue {
+/** A queue item as the command centre shows it (GET /api/ai/centre). */
+export interface CentreItem extends AgentItem {
+  key: string
+  project: string | null
+  project_name: string | null
+  usd: number
+  turns: number
+  limits: AgentLimit[]
+  log_tail: string[]
+}
+
+/** A live Claude Code session (the mod's heartbeat), per project: never a folder. */
+export interface LiveSession {
+  project: string | null
+  root_key: string
+  at: string
+}
+
+export interface Spend {
+  spent_today: number
+  budget_today: number | null
+  /** `budget` while the day's budget is spent: nothing new starts in the background */
+  held: 'budget' | null
+}
+
+export interface AgentQueue extends Partial<Spend> {
   project: boolean
   parallel: number
   items: AgentItem[]
+  all?: boolean
+  /** the project has a live Claude Code session now: `auto` gives a task to it */
+  live_session?: boolean
+}
+
+export interface Centre extends Spend {
+  items: CentreItem[]
+  parallel: number
+  sessions: LiveSession[]
+}
+
+/** POST /api/ai/give: where the task went. */
+export interface GiveResult {
+  route: 'session' | 'background' | 'machine'
+  slug: string
+  project: string | null
+  item: AgentItem | null
 }
 
 export interface AgentDiff {
@@ -118,14 +177,21 @@ export const AI = {
   threads: '/api/ai/threads',
   agent: '/api/ai/agent',
   triage: '/api/ai/triage',
+  centre: '/api/ai/centre',
+  sessions: '/api/ai/sessions',
 }
+
+/** `&project=` for an item of another project on this machine (its card id); nothing for the window's own. */
+const inProject = (project?: string | null) => (project ? `&project=${enc(project)}` : '')
 
 export const aiApi = {
   threads: (): Query<{ threads: ThreadSummary[] }> => query(AI.threads),
   thread: (id: string): Query<Thread> => query(`/api/ai/thread?id=${enc(id)}`),
   agent: (): Query<AgentQueue> => query(AI.agent),
   triage: (): Query<Triage> => query(AI.triage),
-  diff: (slug: string): Query<AgentDiff> => query(`/api/ai/agent/diff?slug=${enc(slug)}`),
-  log: (slug: string): Query<{ slug: string; job: string | null; running: boolean; lines: Record<string, unknown>[] }> =>
-    query(`/api/ai/agent/log?slug=${enc(slug)}`),
+  centre: (): Query<Centre> => query(AI.centre),
+  sessions: (): Query<LiveSession[]> => query(AI.sessions),
+  diff: (slug: string, project?: string | null): Query<AgentDiff> => query(`/api/ai/agent/diff?slug=${enc(slug)}${inProject(project)}`),
+  log: (slug: string, project?: string | null): Query<{ slug: string; job: string | null; running: boolean; lines: Record<string, unknown>[] }> =>
+    query(`/api/ai/agent/log?slug=${enc(slug)}${inProject(project)}`),
 }

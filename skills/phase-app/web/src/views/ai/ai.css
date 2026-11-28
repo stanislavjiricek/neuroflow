@@ -66,6 +66,29 @@
 .ap-inline { display: inline-flex; align-items: center; gap: var(--ap-2); }
 .ap-inline select { padding: 2px var(--ap-2); border: 1px solid var(--ap-rule); border-radius: var(--ap-r-field); background: var(--ap-field); color: var(--ap-ink); }
 @media (max-width: 900px) { .ap-ai__threads { grid-template-columns: minmax(0, 1fr); } }
+
+/* the command centre */
+.ap-cc { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--ap-6); align-items: start; margin-bottom: var(--ap-6); }
+@media (max-width: 900px) { .ap-cc { grid-template-columns: minmax(0, 1fr); } }
+.ap-cc__bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--ap-3); margin-bottom: var(--ap-4); }
+.ap-cc__sessions { display: inline-flex; align-items: center; gap: var(--ap-2); margin: 0; font-size: var(--ap-t-data); }
+.ap-cc__controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ap-4); }
+.ap-cc__budget { width: 6.5em; padding: 2px var(--ap-2); border: 1px solid var(--ap-rule); border-radius: var(--ap-r-field); background: var(--ap-field); color: var(--ap-ink); font: inherit; }
+.ap-cc__row { display: flex; flex-direction: column; gap: var(--ap-2); }
+.ap-cc__body { padding: 0 var(--ap-3) var(--ap-3); }
+.ap-cc__badge { display: inline-flex; align-items: center; gap: var(--ap-1); padding: 1px var(--ap-2); border: 1px solid var(--ap-rule); border-radius: var(--ap-r-pill); font: 400 var(--ap-t-small) / 1.4 var(--ap-sans); color: var(--ap-body); }
+.ap-agent__state.is-blocked { color: var(--ap-warn); }
+.ap-agent__outcome { margin: 0; font-size: var(--ap-t-data); color: var(--ap-body); }
+.ap-assign__route { margin: 0; font-size: var(--ap-t-data); color: var(--ap-body); }
+.ap-givedlg { width: min(440px, calc(100vw - 32px)); }
+.ap-givemenu { display: flex; flex-direction: column; gap: var(--ap-3); padding: var(--ap-5) var(--ap-6) var(--ap-6); }
+.ap-givemenu__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--ap-1); }
+.ap-givemenu__item {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--ap-2); width: 100%; min-height: 40px; padding: var(--ap-2) var(--ap-3);
+  border: 1px solid var(--ap-rule); border-radius: var(--ap-r-field); background: var(--ap-panel); color: var(--ap-ink); font: inherit; text-align: left; cursor: pointer;
+}
+.ap-givemenu__item:hover, .ap-givemenu__item:focus-visible { border-color: var(--ap-quiet); }
+.ap-givemenu__item .ap-quiet { color: var(--ap-quiet); }
 /* on a raised panel or the wash, the quieter ink would fall under AA contrast: one step up */
 .ap-thread__row .ap-label, .ap-threadlink .ap-quiet, .ap-queue__main .ap-quiet { color: var(--ap-quiet); }
 .ap-ai__threads .ap-section > .ap-btn { align-self: flex-start; }

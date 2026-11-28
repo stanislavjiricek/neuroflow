@@ -5,7 +5,8 @@
 // Test hooks: POST /__mock/reset restores the fixtures, POST /__mock/emit sends its body as one SSE
 // event, POST /__mock/sync changes a repository's sync state (and says so on the stream),
 // GET /__mock/clients counts the open event streams and reports their visibility and the last
-// X-NF-Context seen; POST /__mock/live appends a live-meeting event as another person ({as, level, file, kind, …}).
+// X-NF-Context seen; POST /__mock/live appends a live-meeting event as another person ({as, level, file, kind, …});
+// POST /__mock/session starts a live Claude Code session (a heartbeat) in the window's project.
 
 import { readFileSync, readdirSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -128,6 +129,12 @@ export function mockApiPlugin(options: { repo: string; today?: string; latency?:
           const event = JSON.parse(body || '{}') as Record<string, unknown>
           const answer = api.meetings.postLive(event, false, String(event['as'] ?? 'alex'))
           return send(res, answer.status, answer.json)
+        }
+        if (path === '/__mock/session') {
+          // a live Claude Code session in the window's project (the mod's heartbeat), so `auto` goes there
+          const session = { project: 'oddball-eeg', root_key: 'a1f0c3e5b2d4', at: new Date().toISOString() }
+          api.ai.sessions = [...api.ai.sessions.filter(s => s.project !== session.project), session]
+          return send(res, 200, session)
         }
         if (path === '/__mock/sync') {
           // another machine's change: a repository's state as the sync engine would report it

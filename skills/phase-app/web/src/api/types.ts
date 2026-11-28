@@ -326,7 +326,7 @@ export interface Settings {
 }
 
 // ── beyond v1: GET /api/inbox (flowie/app/inbox.jsonl, {items}) ───────────────────────────────
-export type InboxKind = 'assignment' | 'mention' | 'job' | 'conflict'
+export type InboxKind = 'assignment' | 'mention' | 'job' | 'conflict' | 'question'
 
 export interface InboxItem {
   id: string
