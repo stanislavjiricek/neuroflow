@@ -673,3 +673,45 @@ class ExamplesTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+APP_GLIAS = ROOT / "skills" / "phase-app" / "scripts" / "app_area_glias.py"
+_GSPEC = importlib.util.spec_from_file_location("app_area_glias_for_agents", APP_GLIAS)
+app_glias = importlib.util.module_from_spec(_GSPEC)
+sys.modules[_GSPEC.name] = app_glias
+_GSPEC.loader.exec_module(app_glias)
+
+
+class AppAndGliaTest(Base):
+    """The two sides of one contract: what the app writes, the glia runs; what the glia writes, the app reads."""
+
+    def test_a_task_the_app_sends_is_run_by_the_glia_and_the_app_reads_its_result(self):
+        self.make()
+        self.deploy()
+        view = self.viewer("app")
+        tid = app_glias.write_task(view, "Count the recordings", "How many came in this week?", "alice", WED_NOON,
+                                   obj={"kind": "figure", "id": "figures/erp.png", "title": "ERP figure"})
+        git(view, "add", "-A")
+        git(view, *IDENTITY, "commit", "-q", "-m", f"glia: task {tid}")
+        git(view, "push", "-q", "origin", "HEAD")
+        self.tick()
+        files = self.remote_files()
+        self.assertIn(f"done/{tid}.md", files, "the glia ran the task the app wrote")
+        self.assertNotIn(f"inbox/{tid}.md", files)
+        self.assertIn("Count the recordings", self.runner.prompts[-1])
+        self.assertIn("How many came in this week?", self.runner.prompts[-1])
+        git(view, "pull", "-q", "--rebase")
+        git(view, "fetch", "-q", "--force", "origin", f"+{app_glias.HEARTBEAT_REF}:{app_glias.HEARTBEAT_REF}")
+        done = {d["id"]: d for d in app_glias.read_done(view)}
+        self.assertEqual(done[tid]["outcome"], "question")
+        self.assertIn("Which threshold should the QC use?", done[tid]["questions"])
+        self.assertEqual(app_glias.read_inbox(view), [])
+        beat = app_glias.read_heartbeat(view)
+        self.assertEqual((beat["name"], beat["machine"]), (NAME, "lab-server"))
+
+    def test_a_task_glia_send_writes_reads_in_the_app(self):
+        self.make()
+        tid = self.send("Tidy the scratch folder", "--body", "Only the temp files.", "--project", "oddball-eeg")
+        view = self.viewer()
+        tasks = app_glias.read_inbox(view)
+        self.assertEqual([(t["id"], t["title"], t["from"], t["project"]) for t in tasks],
+                         [(tid, "Tidy the scratch folder", "alice", "oddball-eeg")])
