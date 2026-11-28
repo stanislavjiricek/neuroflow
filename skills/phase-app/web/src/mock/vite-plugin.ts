@@ -8,6 +8,7 @@
 // X-NF-Context seen; POST /__mock/live appends a live-meeting event as another person ({as, level, file, kind, …});
 // POST /__mock/meeting-line adds a line to a meeting's Updates or Tensions as a pull would ({level, file, section, text}),
 // without an event: the test sends the `meeting` event itself (POST /__mock/emit).
+// POST /__mock/hive joins the person to one more hive ({key, name, repo}), so a test sees hive tabs (before the page loads);
 // POST /__mock/session starts a live Claude Code session (a heartbeat) in the window's project, or in {project};
 // {project, live: false} ends it (POST /api/ai/give's auto route follows it).
 
@@ -146,6 +147,12 @@ export function mockApiPlugin(options: { repo: string; today?: string; latency?:
           api.ai.sessions = [...api.ai.sessions, session]
           api.ai.liveSessions.add(project)
           return send(res, 200, { ...session, live: [...api.ai.liveSessions] })
+        }
+        if (path === '/__mock/hive') {
+          const hive = JSON.parse(body || '{}') as { key?: string; name?: string; repo?: string }
+          if (!hive.key?.startsWith('hive:') || !hive.name) return send(res, 400, { error: 'a hive is {key: hive:…, name, repo}' })
+          api.fixtures.context.hives = [...api.fixtures.context.hives.filter(h => h.key !== hive.key), { key: hive.key, name: hive.name, repo: hive.repo ?? hive.name }]
+          return send(res, 200, { hives: api.fixtures.context.hives })
         }
         if (path === '/__mock/meeting-line') {
           const line = JSON.parse(body || '{}') as Record<string, unknown>

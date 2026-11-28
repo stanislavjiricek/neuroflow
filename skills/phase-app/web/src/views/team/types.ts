@@ -67,17 +67,20 @@ export interface FeedEntry {
   source: FeedSource
 }
 
-/** GET /api/team/feed?days= */
+/** GET /api/team/feed?days=&level= */
 export interface Feed {
   days: number
+  /** the hive the feed covers (with its projects); null for every hive and project of the context */
+  level?: string | null
   entries: FeedEntry[]
   sources: FeedSource[]
 }
 
-/** GET /api/team/pulse?days= */
+/** GET /api/team/pulse?days=&level= */
 export interface Pulse {
   from: string
   to: string
+  level?: string | null
   days: { date: string; count: number; level: 0 | 1 | 2 | 3 | 4 }[]
   total: number
 }
@@ -116,10 +119,11 @@ export interface TeamHealth {
   projects: ProjectHealth[]
 }
 
-/** GET /api/team/review?days= */
+/** GET /api/team/review?days=&level= */
 export interface Review {
   from: string
   to: string
+  level?: string | null
   done: { title: string; slug: string; level: string; source: string }[]
   milestones: (Milestone & { project: string; source: string })[]
   health: (HealthUpdate & { project: string; source: string })[]

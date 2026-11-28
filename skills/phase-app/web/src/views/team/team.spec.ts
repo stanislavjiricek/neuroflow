@@ -11,7 +11,8 @@ import {
   mergeMessages, newlyAssigned, ownedOpen, pulseDots, segments, startingSoon, toCelebrate,
 } from './team-model'
 import { appInBack, center, deliver, dismissed, enableNotifications, permission, unread } from './notify'
-import type { ChatEvent, ChatMessage, Lounge, Pulse, Room, TeamHealth } from './types'
+import { teamApi } from './api'
+import type { ChatEvent, ChatMessage, Feed, Lounge, Pulse, Review, Room, SavedView, TeamHealth } from './types'
 
 const msg = (id: string, at: string, by: string, text: string): ChatMessage => ({ id, at, by, text, mentions: mentionsIn(text, by), month: at.slice(0, 7) })
 const room = (messages: ChatMessage[]): Room => ({ level: 'hive:lab', room: 'general', messages, older: false, handle: 'jana' })
@@ -240,5 +241,47 @@ describe('mock: the Team routes', () => {
     const views = m.handle('GET', '/api/views?screen=1').json as { views: { level: string }[] }
     expect(views.views.every(v => v.level !== 'flowie')).toBe(true)
     expect((m.handle('GET', '/api/team/invite?level=hive:example-lab').json as { text: string }).text).toContain('example-lab/hive')
+  })
+})
+
+describe('the hive tabs', () => {
+  const SECOND = 'hive:second-lab'
+  const mock = () => {
+    const m = new MockApi({ today: '2026-11-27' })
+    m.fixtures.context.hives.push({ key: SECOND, name: 'Second Lab', repo: 'second-lab/hive' })
+    return m
+  }
+  const get = <T>(m: MockApi, path: string) => m.handle('GET', path).json as T
+
+  it("asks for the tab's hive, and for the whole context without one", () => {
+    expect(teamApi.feed(SECOND).url).toBe('/api/team/feed?level=hive%3Asecond-lab')
+    expect(teamApi.pulse(SECOND).url).toBe('/api/team/pulse?level=hive%3Asecond-lab')
+    expect(teamApi.review(SECOND).url).toBe('/api/team/review?level=hive%3Asecond-lab')
+    expect(teamApi.views(SECOND).url).toBe('/api/views?level=hive%3Asecond-lab')
+    expect(teamApi.feed().url).toBe('/api/team/feed')
+    expect(teamApi.feed(SECOND)).not.toBe(teamApi.feed('hive:example-lab'))
+  })
+
+  it('narrows the pulse, the week, the feed, health and the saved views to that hive', () => {
+    const m = mock()
+    const lab = 'hive:example-lab'
+    expect(get<Feed>(m, `/api/team/feed?level=${lab}`).entries.length).toBeGreaterThan(0)
+    expect(get<Feed>(m, `/api/team/feed?level=${SECOND}`)).toMatchObject({ level: SECOND, entries: [] })
+    expect(get<Pulse>(m, `/api/team/pulse?level=${lab}`).total).toBe(get<Pulse>(m, '/api/team/pulse').total)
+    expect(get<Pulse>(m, `/api/team/pulse?level=${SECOND}`).total).toBe(0)
+    expect(get<Review>(m, `/api/team/review?level=${lab}`).done.length).toBeGreaterThan(0)
+    expect(get<Review>(m, `/api/team/review?level=${SECOND}`).done).toEqual([])
+    expect(get<TeamHealth>(m, `/api/team/health?level=${SECOND}`)).toMatchObject({ name: 'Second Lab', projects: [] })
+    const levels = (q: string) => new Set(get<{ views: SavedView[] }>(m, `/api/views${q}`).views.map(v => v.level))
+    expect(levels(`?level=${SECOND}`)).toEqual(new Set(['flowie']))
+    expect(levels(`?level=${lab}`)).toEqual(new Set(['flowie', lab]))
+  })
+
+  it("refuses a level that is not one of the context's hives", () => {
+    const m = mock()
+    for (const route of ['/api/team/feed', '/api/team/pulse', '/api/team/review', '/api/views']) {
+      expect(m.handle('GET', `${route}?level=hive:nowhere`).status).toBe(404)
+      expect(m.handle('GET', `${route}?level=flowie`).status).toBe(400)
+    }
   })
 })

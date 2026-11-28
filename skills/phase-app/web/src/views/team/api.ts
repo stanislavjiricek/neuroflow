@@ -6,15 +6,18 @@ import { query, type Query } from '../../store/query'
 import type { Feed, Invite, Lounge, Pulse, Review, Room, SavedView, TeamHealth } from './types'
 
 const enc = encodeURIComponent
+/** `?level=` for a hive tab's reads; nothing for the whole context. */
+const scoped = (path: string, level?: string | null): string => (level ? `${path}?level=${enc(level)}` : path)
 
 export const teamApi = {
   lounge: (level: string): Query<Lounge> => query(`/api/lounge?level=${enc(level)}`),
   room: (level: string, room: string): Query<Room> => query(`/api/lounge/${enc(room)}?level=${enc(level)}`),
-  feed: (): Query<Feed> => query('/api/team/feed'),
-  pulse: (): Query<Pulse> => query('/api/team/pulse'),
-  review: (): Query<Review> => query('/api/team/review'),
+  /** each of these four follows a hive tab: that hive and its projects (the flowie's views too); none, the context */
+  feed: (level?: string | null): Query<Feed> => query(scoped('/api/team/feed', level)),
+  pulse: (level?: string | null): Query<Pulse> => query(scoped('/api/team/pulse', level)),
+  review: (level?: string | null): Query<Review> => query(scoped('/api/team/review', level)),
   health: (level: string): Query<TeamHealth> => query(`/api/team/health?level=${enc(level)}`),
-  views: (): Query<{ views: SavedView[] }> => query('/api/views'),
+  views: (level?: string | null): Query<{ views: SavedView[] }> => query(scoped('/api/views', level)),
   invite: (level: string): Query<Invite> => query(`/api/team/invite?level=${enc(level)}`),
 }
 
@@ -40,5 +43,5 @@ export function teamRouteData(name: 'lounge' | 'team', q: URLSearchParams): stri
   const ctx = api.context().data.value
   const hive = pickHive(ctx, q.get('hive'))
   if (name === 'lounge') return hive ? [teamApi.lounge(hive).url, teamApi.room(hive, pickRoom(q.get('room'))).url] : []
-  return [teamApi.pulse().url, teamApi.review().url, teamApi.feed().url, teamApi.views().url, ...(hive ? [teamApi.health(hive).url] : [])]
+  return [teamApi.pulse(hive).url, teamApi.review(hive).url, teamApi.feed(hive).url, teamApi.views(hive).url, ...(hive ? [teamApi.health(hive).url] : [])]
 }

@@ -266,6 +266,109 @@ class TeamTest(unittest.TestCase):
         self.assertNotIn(self.app.token, json.dumps(body))
 
 
+SECOND = "hive:second-lab-hive"
+
+
+@unittest.skipUnless(shutil.which("git"), "needs git")
+class HiveTabsTest(unittest.TestCase):
+    """Two hives, each with a project of its own: a Team view's hive tab (`?level=hive:{key}`) narrows the feed, the
+    pulse, the weekly review and the saved views to that hive and its projects (issue #272)."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        base = Path(cls._tmp.name)
+        world = fx.make_world(base)
+        home, nf = world["home"], world["home"] / ".neuroflow"
+        project = world["project"]
+        fx.git(project, "init", "-q", "-b", "main")
+        fx.configure(project, "Ana Example")
+        fx.git(project, "add", "-A")
+        fx.git(project, "commit", "-q", "-m", "Add the ERP pipeline")
+        second = nf / "hives" / "second-lab-hive"
+        fx.bare_with_clone(base, "second", second, {
+            "hive.md": "---\nname: Second Lab\n---\n# Second Lab\n",
+            "tasks/done/order-coils.md": fx.task_text("Order the coils", "done", "ben").replace(
+                "updated: 2026-11-01", f"updated: {today()}"),
+            "projects/projects.json": json.dumps({"projects": [{"id": "memory-fmri", "description": "Memory fMRI",
+                                                                "repos": [], "current_phase": "data",
+                                                                "status": "active"}]}),
+        }, url="https://example.org/second-lab/hive")
+        fx.write(second / "notes.md", "plan\n")
+        fx.git(second, "add", "-A")
+        fx.git(second, "commit", "-q", "-m", "Plan the scanner slots")
+        memory = base / "work" / "memory"
+        fx.write(memory / ".neuroflow" / "project_config.md", "---\nnf_schema: 1\nproject_name: Memory fMRI\n"
+                 "active_phase: data\n---\n\n# Memory\n")
+        fx.git(memory, "init", "-q", "-b", "main")
+        fx.configure(memory, "Ben Example")
+        fx.git(memory, "add", "-A")
+        fx.git(memory, "commit", "-q", "-m", "Scan the pilot")
+        fx.write(nf / "local-projects.json", json.dumps({"projects": [{"id": "oddball-eeg", "path": str(project)},
+                                                                       {"id": "memory-fmri", "path": str(memory)}]}))
+        cls.app = app_server.App(home, root=None, runner=no_claude, agent=None, sync=False, sig_ttl=0.0)
+        cls.app.start(port=0)
+        cls.client = fx.Client(cls.app.port, cls.app.token, cls.app.default_ctx.id)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.app.close()
+        cls._tmp.cleanup()
+
+    def subjects(self, level: str | None) -> set[str]:
+        status, body = self.client.get("/api/team/feed" + (f"?level={level}" if level else ""))
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["level"], level)
+        return {e["subject"] for e in body["entries"]}
+
+    def test_the_feed_follows_the_hive_tab(self) -> None:
+        everything = self.subjects(None)
+        self.assertTrue({"Add the ERP pipeline", "Plan the scanner slots", "Scan the pilot"} <= everything,
+                        "without a level: every hive and project, as before")
+        lab = self.subjects(HIVE)
+        self.assertIn("Add the ERP pipeline", lab, "the project whose card lives in the hive")
+        self.assertFalse({"Plan the scanner slots", "Scan the pilot"} & lab, "never the other hive or its projects")
+        second = self.subjects(SECOND)
+        self.assertTrue({"Plan the scanner slots", "Scan the pilot"} <= second)
+        self.assertNotIn("Add the ERP pipeline", second)
+        names = {s["name"] for s in self.client.get(f"/api/team/feed?level={SECOND}")[1]["sources"]}
+        self.assertEqual(names, {"Second Lab", "Memory fMRI"})
+
+    def test_the_pulse_follows_the_hive_tab(self) -> None:
+        totals = {}
+        for level in (None, HIVE, SECOND):
+            status, body = self.client.get("/api/team/pulse" + (f"?level={level}" if level else ""))
+            self.assertEqual(status, 200, body)
+            self.assertEqual(body["level"], level)
+            totals[level] = body["total"]
+        self.assertEqual(totals[None], totals[HIVE] + totals[SECOND], "the two tabs split the whole")
+        self.assertGreater(totals[SECOND], 0)
+
+    def test_the_weekly_review_follows_the_hive_tab(self) -> None:
+        def done(level: str | None) -> list[str]:
+            status, body = self.client.get("/api/team/review" + (f"?level={level}" if level else ""))
+            self.assertEqual(status, 200, body)
+            self.assertEqual(body["level"], level)
+            return [d["title"] for d in body["done"]]
+        self.assertIn("Order the coils", done(None))
+        self.assertIn("Order the coils", done(SECOND))
+        self.assertNotIn("Order the coils", done(HIVE))
+
+    def test_saved_views_are_the_flowies_and_the_selected_hives(self) -> None:
+        for level, name in (("flowie", "Mine"), (HIVE, "Lab board"), (SECOND, "Scanner board")):
+            status, body = self.client.post("/api/views", {"level": level, "name": name, "path": "/board"})
+            self.assertEqual(status, 200, body)
+        levels = lambda q: {v["level"] for v in self.client.get("/api/views" + q)[1]["views"]}  # noqa: E731
+        self.assertEqual(levels(""), {"flowie", HIVE, SECOND})
+        self.assertEqual(levels(f"?level={SECOND}"), {"flowie", SECOND})
+        self.assertEqual(levels(f"?level={HIVE}"), {"flowie", HIVE})
+
+    def test_an_unknown_or_wrong_level_is_refused(self) -> None:
+        for route in ("/api/team/feed", "/api/team/pulse", "/api/team/review", "/api/views"):
+            self.assertEqual(self.client.get(f"{route}?level=hive:nowhere")[0], 404, route)
+            self.assertEqual(self.client.get(f"{route}?level=flowie")[0], 400, route)
+
+
 @unittest.skipUnless(shutil.which("git"), "needs git")
 class LiveChatTest(unittest.TestCase):
     def test_with_both_consents_chat_is_committed_with_the_live_trailer(self) -> None:

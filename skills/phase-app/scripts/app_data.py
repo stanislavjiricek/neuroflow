@@ -381,6 +381,17 @@ class AppData:
 
     def linked_hives(self, root: Path) -> set[str]:
         """The keys of a project's own hives: the hive holding its card and every hive its `hive_repo` names."""
+        return self.project_hive_keys(root)
+
+    def project_hive_keys(self, root: Path, cache: float = 0.0) -> set[str]:
+        """The hives a project folder belongs to, as level keys `hive:{folder}`: the hive holding its card, and every
+        hive its project_config.md names in `hive_repo`. One rule for levels() and the Team area's hive scope, which
+        asks for many projects at once and keeps each answer `cache` seconds."""
+        if cache > 0:
+            return set(self.ttl(f"project-hives|{root}", cache, lambda: self._project_hive_keys(root)))
+        return self._project_hive_keys(root)
+
+    def _project_hive_keys(self, root: Path) -> set[str]:
         wanted: set[str] = set()
         _, card_level, _ = self.card_of(root)
         if card_level is not None and getattr(card_level, "kind", "") == "hive":
