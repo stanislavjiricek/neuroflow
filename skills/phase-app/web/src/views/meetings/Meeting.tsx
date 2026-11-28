@@ -33,6 +33,10 @@ export interface TaskDraft {
   due: string
   meeting_item: '' | 'update' | 'tension'
   meeting_note: string
+  /** the tension the tasks come out of (a tension can end in several tasks) */
+  from?: string
+  /** how many tasks this dialog has added so far */
+  made?: number
 }
 export const taskDraft = signal<TaskDraft | null>(null)
 export const closing = signal(false)
@@ -67,7 +71,11 @@ export function draftFrom(detail: MeetingDetail, source: { id?: string; kind?: s
     : wanted && levels.includes(wanted) ? wanted : detail.level
   return {
     item: source.id, title: text.trim(), task_level: level && levels.includes(level) ? level : levels[0] ?? detail.level,
-    owner: parsed?.owner ?? '', due: parsed?.due ?? '', meeting_item: source.kind === 'tension' ? 'tension' : '', meeting_note: '',
+    // a task out of a tension is one of its outcomes, not another tension: nothing to report unless chosen, and the
+    // tension it came from as its note
+    owner: parsed?.owner ?? '', due: parsed?.due ?? '', meeting_item: '',
+    meeting_note: source.kind === 'tension' ? `from the tension: ${text.trim()}`.slice(0, 300) : '',
+    ...(source.kind === 'tension' ? { from: text.trim() } : {}),
   }
 }
 
@@ -89,7 +97,7 @@ function StopRow({ stop, current, onPick, onTask, canTask }: { stop: Stop; curre
         {stop.due && <span class="ap-mono">due {stop.due}</span>}
         {stop.private && <span class="ap-chip is-private">only you</span>}
         {stop.problem && <span class="ap-error">{stop.problem}</span>}
-        {canTask && !stop.ref && <button type="button" class="ap-btn is-quiet is-small" onClick={onTask}>Make a task</button>}
+        {canTask && (!stop.ref || stop.kind === 'tension') && <button type="button" class="ap-btn is-quiet is-small" onClick={onTask}>{stop.kind === 'tension' ? 'Make tasks' : 'Make a task'}</button>}
       </span>
     </li>
   )
@@ -110,7 +118,7 @@ function Timer({ detail, live, now }: { detail: MeetingDetail; live: LiveState |
   return null
 }
 
-function LiveStream({ live, onTask }: { live: LiveState; onTask: (line: LiveLine) => void }) {
+function LiveStream({ live, onTask }: { live: LiveState; onTask: (line: LiveLine, kind: 'action' | 'tension') => void }) {
   const lines = [
     ...live.notes.map(l => ({ ...l, kind: 'note' as const })),
     ...live.actions.map(l => ({ ...l, kind: 'action' as const })),
@@ -128,7 +136,11 @@ function LiveStream({ live, onTask }: { live: LiveState; onTask: (line: LiveLine
           <span class="ap-livestream__by">@{l.by}</span>
           {l.kind === 'action' && (l.task
             ? <span class="ap-chip"><Glyph name="visited" /> task {l.task}</span>
-            : !l.id.startsWith('pending-') && <button type="button" class="ap-btn is-quiet is-small" onClick={() => onTask(l)}>Make a task</button>)}
+            : !l.id.startsWith('pending-') && <button type="button" class="ap-btn is-quiet is-small" onClick={() => onTask(l, 'action')}>Make a task</button>)}
+          {l.kind === 'tension' && <>
+            {(l.tasks ?? []).map(ref => <span key={ref} class="ap-chip"><Glyph name="visited" /> task {ref}</span>)}
+            {!l.id.startsWith('pending-') && <button type="button" class="ap-btn is-quiet is-small" onClick={() => onTask(l, 'tension')}>{l.tasks?.length ? 'Another task' : 'Make tasks'}</button>}
+          </>}
         </li>
       ))}
     </ol>
@@ -188,7 +200,7 @@ function LivePanel({ detail, live, stops, current, onStep }: {
         </label>
         <button type="submit" class="ap-btn is-small" disabled={!text.trim()}>Add <Kbd keys="enter" /></button>
       </form>
-      <LiveStream live={live} onTask={line => (taskDraft.value = { ...draftFrom(detail, { id: line.id, kind: 'action', text: line.text }) })} />
+      <LiveStream live={live} onTask={(line, kind) => (taskDraft.value = { ...draftFrom(detail, { id: line.id, kind, text: line.text }) })} />
       {stops.length > 0 && <p class="ap-quiet">{presenting ? 'You present: your position is shared as you move.' : live.presenter ? `@${live.presenter} presents.` : 'Nobody presents.'}</p>}
     </Section>
   )
@@ -201,7 +213,7 @@ function TaskForm({ detail }: { detail: MeetingDetail }) {
   const [busy, setBusy] = useState(false)
   const close = () => (taskDraft.value = null)
   const set = (patch: Partial<TaskDraft>) => (taskDraft.value = { ...draft!, ...patch })
-  const submit = async (e: Event) => {
+  const submit = async (e: Event, another = false) => {
     e.preventDefault()
     if (!draft || !draft.title.trim()) return
     setBusy(true)
@@ -212,13 +224,18 @@ function TaskForm({ detail }: { detail: MeetingDetail }) {
       ...(draft.meeting_note.trim() ? { meeting_note: draft.meeting_note.trim() } : {}),
     })
     setBusy(false)
-    if (done) close()
+    if (!done) return
+    if (!another) return close()
+    // the next outcome: same board, item and note; a fresh title, owner and due
+    taskDraft.value = { ...draft, title: '', owner: '', due: '', made: (draft.made ?? 0) + 1 }
+    requestAnimationFrame(() => document.getElementById('ap-mtask-title')?.focus())
   }
   return (
     <Dialog open={draft !== null} onClose={close} label="A task from this meeting" class="ap-mtask" focus="#ap-mtask-title">
       {draft && (
         <form class="ap-mtask__body" onSubmit={e => void submit(e)}>
-          <h2 class="ap-h2">A task from this meeting</h2>
+          <h2 class="ap-h2">{draft.from ? 'Tasks from a tension' : 'A task from this meeting'}</h2>
+          {draft.from && <p class="ap-quiet">“{draft.from}” — what the group decided to do about it, one task each{draft.made ? ` · ${draft.made} added` : ''}.</p>}
           <label class="ap-field"><span class="ap-label">Title</span>
             <input id="ap-mtask-title" type="text" required maxLength={200} value={draft.title} onInput={e => set({ title: (e.currentTarget as HTMLInputElement).value })} />
           </label>
@@ -250,7 +267,8 @@ function TaskForm({ detail }: { detail: MeetingDetail }) {
           {draft.task_level.startsWith('hive:') && <p class="ap-quiet">A team task is committed here and waits: the push happens once, when the meeting closes, after you confirm the files.</p>}
           <div class="ap-push__foot">
             <button type="button" class="ap-btn is-quiet" onClick={close}>Not now <Kbd keys="escape" /></button>
-            <button type="submit" class="ap-btn is-strong" disabled={busy || !draft.title.trim()}>{busy ? 'Adding…' : 'Add the task'}</button>
+            {draft.from && <button type="button" class="ap-btn" disabled={busy || !draft.title.trim()} onClick={e => void submit(e, true)}>Add, then another</button>}
+            <button type="submit" class="ap-btn is-strong" disabled={busy || !draft.title.trim()}>{busy ? 'Adding…' : draft.made ? 'Add the last one' : 'Add the task'}</button>
           </div>
         </form>
       )}
@@ -428,7 +446,7 @@ export function Meeting({ peek = false }: { peek?: boolean }) {
     const task = () => {
       const { detail: d, stops: s, current: c } = latest.current
       const stop = s.find(x => x.id === c)
-      if (!d || !stop || stop.ref || d.closed) return false
+      if (!d || !stop || (stop.ref && stop.kind !== 'tension') || d.closed) return false
       taskDraft.value = draftFrom(d, { id: stop.id, kind: stop.kind, text: stop.kind === 'action' ? stop.text : stop.text })
       return true
     }
@@ -509,7 +527,11 @@ export function Meeting({ peek = false }: { peek?: boolean }) {
               </Section>
               {d.open_tensions.length > 0 && (
                 <Section label="Open tensions at this level">
-                  <ul class="ap-meeting__lines">{d.open_tensions.map(t => <li key={t.line}>{t.text}</li>)}</ul>
+                  <ul class="ap-meeting__lines">{d.open_tensions.map(t => (
+                    <li key={t.line}>{t.text}{!d.closed && !d.screen && (
+                      <> <button type="button" class="ap-btn is-quiet is-small" onClick={() => (taskDraft.value = draftFrom(d, { kind: 'tension', text: t.text }))}>Make tasks</button></>
+                    )}</li>
+                  ))}</ul>
                 </Section>
               )}
               {d.linked_tasks.length > 0 && (

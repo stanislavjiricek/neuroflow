@@ -279,6 +279,7 @@ The meeting while it runs: `--notes`, plus the agenda walked item by item, and a
   - `d:` a decision;
   - `t:` a new tension;
   - `next`: move on to the next agenda item.
+  - Several `a:` lines right after a tension are its outcomes: each becomes its own task, with `from the tension: {tension}` as its meeting note.
 - **The current item:** shown in the acknowledgement (`✓ 12 · now: Tensions 2/3`). The neuroflow mod shows a meeting pane with the updates, the tensions, the new tasks, the decisions and the time; without the mod, `next` prints the item.
 - **Action items become tasks at once.** After an `a:` line is copied into `## Action Items`, run `meeting_close.py <meeting file> --item {that line number} --write` (plus `--hive-root` for a hive item).
   - It writes that one task and adds it to `linked_tasks`, but leaves `closed:` empty: the meeting is still running.
@@ -380,9 +381,9 @@ Parsing and writing are done by `scripts/meeting_close.py`, so the same note alw
    - Ask once more about the rest: stay in `meeting` (still to report), or back to `active`.
    - Every move runs through `tasks.py move` (`/tasks` → Moves) and is committed by path, never pushed yet (step 9).
    - A task the plan shows as not found was renamed or removed: say so, move nothing.
-7. **Tensions.** For each tension on the agenda, ask for its outcome:
+7. **Tensions.** For each tension on the agenda, ask for its outcome — a tension is talked through by the group, so it can have several:
    - **decision:** it goes to step 8;
-   - **task:** add it as an action item and run steps 3–4 for it;
+   - **tasks:** one or more; add each as an action item (`- [ ] {task} — from the tension: {tension}`) and run steps 3–4 for each. A task out of a tension is one of its outcomes, not another tension: it gets no `meeting_item` unless the person asks for one;
    - **information only.**
    - Then check off its entry in `meetings/tensions.md` at its level: `- [x] {text} — @handle {date} → {outcome} ({meeting date})`. Tick an entry only after its outcome is recorded.
 8. **Decisions.** The `## Decisions` lines of a project-level meeting become reasoning entries in the project, after one confirmation that lists them.

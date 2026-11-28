@@ -219,6 +219,30 @@ class MeetingsAreaTest(unittest.TestCase):
         bad = self.post("/api/meetings/task", {"level": HIVE, "file": LAB, "title": "x", "meeting_item": "maybe"})
         self.assertEqual(bad[0], 409)
 
+    def test_a_tension_talked_through_ends_in_several_tasks(self) -> None:
+        self.live(kind="join")
+        status, said = self.live(kind="tension", text="Nobody owns the cap inventory")
+        self.assertEqual(status, 200, said)
+        line = self.get(f"/api/meetings/live?level={HIVE}&file={LAB}")[1]["tensions"][0]
+        self.assertEqual((line["task"], line["tasks"]), (None, []))
+        refs = []
+        for title, owner in (("Count the caps", "ben"), ("Order caps when under ten", "ana")):
+            status, made = self.post("/api/meetings/task", {
+                "level": HIVE, "file": LAB, "item": line["id"], "task_level": HIVE, "title": title, "owner": owner,
+                "meeting_note": "from the tension: Nobody owns the cap inventory"})
+            self.assertEqual(status, 200, made)
+            refs.append(made["ref"])
+        text = (self.world["hive"] / "tasks" / "inbox" / "count-the-caps.md").read_text(encoding="utf-8")
+        self.assertIn('meeting_note: "from the tension: Nobody owns the cap inventory"', text)
+        self.assertNotIn("meeting_item:", text, "an outcome of a tension is not another tension")
+        state = self.get(f"/api/meetings/live?level={HIVE}&file={LAB}")[1]
+        self.assertEqual(state["tensions"][0]["tasks"], refs, "the tension line lists every task made from it")
+        self.app.engine.flush(HIVE, force=True)
+        status, done = self.post("/api/meetings/close", {"level": HIVE, "file": LAB, "write": True})
+        self.assertEqual(status, 200, done)
+        text = (self.world["hive"] / "meetings" / LAB).read_text(encoding="utf-8")
+        self.assertIn(f"- Nobody owns the cap inventory — @ana ({refs[0]}, {refs[1]})", text)
+
     # ── close ──
 
     def test_close_merges_the_live_events_writes_tasks_and_never_pushes(self) -> None:

@@ -360,6 +360,10 @@ export class MeetingsMock {
     const lastPresent = (h: string) => events.filter(e => e.by === h && e.kind === 'present').map(e => e.at).sort().pop() ?? ''
     const presenter = on.length ? on.reduce((a, b) => (lastPresent(b) > lastPresent(a) ? b : a)) : null
     for (const row of lists['action']!) row.task = tasks[row.id] ?? null
+    for (const row of lists['tension']!) {
+      row.tasks = events.filter(e => e.kind === 'task' && e.of === row.id && typeof e.ref === 'string').map(e => e.ref as string)
+      row.task = tasks[row.id] ?? null
+    }
     return {
       here: Object.keys(here).filter(h => here[h]).sort(), presenter, position: presenter ? positions[presenter] ?? null : null, positions,
       state: ended ? 'ended' : started ? 'running' : 'idle', started, ended,

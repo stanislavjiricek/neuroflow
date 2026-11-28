@@ -344,6 +344,7 @@ def merge_live(events: list[dict]) -> dict:
     presenting: dict[str, bool] = {}
     positions: dict[str, dict] = {}
     tasks: dict[str, str] = {}
+    made: dict[str, list[str]] = {}
     started = ended = None
     lists: dict[str, list] = {kind: [] for kind in TEXT_KINDS}
     for e in events:
@@ -362,14 +363,18 @@ def merge_live(events: list[dict]) -> dict:
         elif kind == "end":
             ended = e["at"]
         elif kind == "task" and e.get("of") and e.get("ref"):
-            tasks[e["of"]] = e["ref"]
+            tasks[e["of"]] = e["ref"]  # the newest; a tension can have several, all in made[]
+            made.setdefault(e["of"], []).append(e["ref"])
         elif kind in lists and e.get("text"):
             lists[kind].append({k: e[k] for k in ("id", "by", "at", "text") if k in e})
     on = [h for h, v in presenting.items() if v]
     presenter = None
     if on:  # the one who started presenting last
         presenter = max(on, key=lambda h: max(e["at"] for e in events if e["by"] == h and e["kind"] == "present"))
-    for row in lists["action"]:
+    for row in lists["action"]:  # an action item is one task
+        row["task"] = tasks.get(row["id"])
+    for row in lists["tension"]:  # a tension talked through can end in several
+        row["tasks"] = made.get(row["id"], [])
         row["task"] = tasks.get(row["id"])
     return {"here": sorted(h for h, v in here.items() if v), "presenter": presenter,
             "position": positions.get(presenter) if presenter else None, "positions": positions,
@@ -535,7 +540,7 @@ def merged_lines(lines: list[str], live: dict) -> tuple[list[str], dict]:
     notes = [f"[{hhmm(n['at'])}] {n['text']} — @{n['by']}" for n in live["notes"]]
     decisions = [f"- {d['text']}" for d in live["decisions"]]
     actions = [f"- [x] {a['text']} ({a['task']})" if a.get("task") else f"- [ ] {a['text']}" for a in live["actions"]]
-    tensions = [f"- {t['text']} — @{t['by']}" for t in live["tensions"]]
+    tensions = [f"- {t['text']} — @{t['by']}" + (f" ({', '.join(t['tasks'])})" if t.get("tasks") else "") for t in live["tensions"]]
     out = lines
     if tensions:
         out = insert_lines(out, "Tensions", tensions, 3, "Agenda")

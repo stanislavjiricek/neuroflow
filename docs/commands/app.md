@@ -134,6 +134,9 @@ switches to a month calendar with the agenda ring of the meeting you pick.
 - **One meeting:** its Updates and Tensions (the `[level:slug]` lines `/meeting --prepare` writes, with each task's
   column now), the open action items, notes and decisions. `j`/`k` walk the agenda; `t` makes a task from the current
   item, with `meeting_item` and `meeting_note` when you want it back on the next agenda.
+- **Tasks out of a tension:** a tension is talked through by the group and can end in several tasks. Its *Make tasks*
+  button (on the agenda, on a live `t:` line and under the open tensions) opens the form with the tension as the
+  tasks' note; *Add, then another* keeps the form open for the next one, and the line lists every task made from it.
 - **Live, for team meetings:** join, then type lines as in `/meeting --live`: `a:` an action item, `d:` a decision,
   `t:` a tension, `next`. Everyone writes their own file in the hive's `app/live/`; the app shows them merged. With
   live sync on (your `app_live` and the team's `app/app.json`) the lines leave on their own; otherwise they wait for a

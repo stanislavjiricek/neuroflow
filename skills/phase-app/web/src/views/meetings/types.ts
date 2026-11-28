@@ -111,8 +111,10 @@ export interface LiveLine {
   by: string
   at: string
   text: string
-  /** actions: the task made from it, as level:slug */
+  /** actions and tensions: the (newest) task made from it, as level:slug */
   task?: string | null
+  /** tensions: every task the group made from it */
+  tasks?: string[]
 }
 
 export interface Consent {

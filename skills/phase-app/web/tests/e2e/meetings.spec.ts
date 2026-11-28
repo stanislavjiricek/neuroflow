@@ -4,12 +4,13 @@
 
 import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
-import { expect, keys, open, test } from './fixtures'
+import { expect, keys, open, settled, test } from './fixtures'
 
 const LAB = '/meetings/view?level=hive:example-lab&file=2026-11-27-lab-meeting.md'
 const PROJECTOR = '/meetings/projector?level=hive:example-lab&file=2026-11-27-lab-meeting.md'
 
 async function axe(page: Page, label: string) {
+  await settled(page)
   const result = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze()
   const found = result.violations.map(v => `${label}: ${v.id} (${v.impact}) ${v.nodes.slice(0, 3).map(n => n.target.join(' ')).join(', ')}`)
   expect(found).toEqual([])
@@ -110,6 +111,35 @@ test('live: join, say it with the shorthands, make a task, close with one confir
   await open(app, '/board?level=hive:example-lab')
   await expect(app.locator('[data-col="done"] [data-card="preproc-review"]')).toBeVisible()
   await expect(app.locator('[data-col="inbox"] [data-card="book-the-eeg-room-for-january"]')).toBeVisible()
+})
+
+test('a tension talked through in the group ends in several tasks, one after the other', async ({ app }) => {
+  await open(app, LAB)
+  await app.getByRole('button', { name: 'Join' }).click()
+  await keys(app, 'i')
+  const field = app.locator('#ap-live-input')
+  await field.fill('t: Nobody owns the cap inventory')
+  await keys(app, 'Enter')
+  const line = app.locator('.ap-livestream li.is-tension')
+  await expect(line).toContainText('Nobody owns the cap inventory')
+  await line.getByRole('button', { name: 'Make tasks' }).click()
+  const form = app.getByRole('dialog', { name: 'A task from this meeting' })
+  await expect(form.getByRole('heading', { name: 'Tasks from a tension' })).toBeVisible()
+  await expect(form.getByLabel('Meeting note')).toHaveValue('from the tension: Nobody owns the cap inventory')
+  await expect(form.getByLabel('At the next meeting')).toHaveValue('')
+  await form.locator('#ap-mtask-title').fill('Count the caps')
+  await form.getByLabel('Owner').fill('alex')
+  await form.getByRole('button', { name: 'Add, then another' }).click()
+  await expect(form.locator('#ap-mtask-title')).toHaveValue('')
+  await expect(form.locator('#ap-mtask-title')).toBeFocused()
+  await expect(form).toContainText('1 added')
+  await form.locator('#ap-mtask-title').fill('Order caps when under ten')
+  await form.getByRole('button', { name: 'Add the last one' }).click()
+  await expect(form).toBeHidden()
+  await expect(line).toContainText('task hive:count-the-caps')
+  await expect(line).toContainText('task hive:order-caps-when-under-ten')
+  await expect(line.getByRole('button', { name: 'Another task' })).toBeVisible()
+  await axe(app, 'a tension with its tasks')
 })
 
 test('the projector: large type, the curtain on P, follow-me', async ({ app, request }) => {
