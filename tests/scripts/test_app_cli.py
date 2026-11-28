@@ -32,7 +32,7 @@ def free_port() -> int:
 class LifecycleTest(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
-        self.base = Path(self._tmp.name)
+        self.base = Path(self._tmp.name).resolve()  # app.py reports the real path
         self.home = self.base / "home"
         self.home.mkdir()
         self.project = self.base / "work" / "study"

@@ -63,7 +63,8 @@ def add_clone(base: Path, bare: Path, clone: Path, url: str | None, person: str 
     """Another clone of `bare`. With `url`, origin reads as that https URL (what neuroflow names a hive by) while
     git reaches the local bare repository through url.insteadOf — no network, ever."""
     clone.parent.mkdir(parents=True, exist_ok=True)
-    git(base, "clone", "-q", str(bare), str(clone))
+    # core.autocrlf before the checkout: set after it, a CRLF checkout (Git for Windows) reads as modified.
+    git(base, "clone", "-q", "-c", "core.autocrlf=false", str(bare), str(clone))
     configure(clone, person)
     if url:
         git(clone, "config", f"url.{bare.as_posix()}.insteadOf", url)

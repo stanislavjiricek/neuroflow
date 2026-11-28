@@ -81,7 +81,7 @@ def wait_for(check, timeout: float = 15.0):
 class AiAreaTest(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
-        self.base = Path(self._tmp.name)
+        self.base = Path(self._tmp.name).resolve()  # app.py passes the real root
         self.world = fx.make_world(self.base)
         self.home = self.world["home"]
         self.project = self.world["project"]

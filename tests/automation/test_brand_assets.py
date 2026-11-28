@@ -251,7 +251,8 @@ class FixtureTests(unittest.TestCase):
 
     def test_crlf_checkout_is_not_drift(self):
         path = self.brand / "favicon.svg"
-        path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
+        # From LF: a checkout with core.autocrlf=true has CRLF already, and CR CR LF would be real drift.
+        path.write_bytes(path.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
         self.assertEqual(self.check()[0], 0)
 
     def test_an_edited_svg_is_drift_and_write_repairs_it(self):

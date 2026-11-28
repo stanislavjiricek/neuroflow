@@ -60,7 +60,7 @@ COMMAND_RULE = {"id": "summarise", "enabled": True, "watch": "results", "pattern
 class Base(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
-        base = Path(self._tmp.name)
+        base = Path(self._tmp.name).resolve()  # macOS /var is /private/var; RUNNER~1
         self.home = base / "home"
         (self.home / ".neuroflow").mkdir(parents=True)
         self.user("glia: on\nglia_host: lab-pc\n")

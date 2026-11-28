@@ -703,9 +703,13 @@ class FlowieHiveTest(unittest.TestCase):
         # Only alice's own values move: bob's push history never becomes hers.
         self.assertEqual(json.loads(self.read(hive / ".git" / "neuroflow-sync.json")),
                          {"member_handle": "alice", "last_pull": "2026-10-16"})
-        self.assertEqual(self.read(hive / "sync.json"), '{"member_handle": "bob", "pushes": ["2026-09-01"]}\n',
-                         "back to the committed text")
-        self.assertEqual(run_git(hive, "status", "--porcelain", "--", "sync.json").strip(), "", "pulls run again")
+        # git checks it out with the line endings this person's core.autocrlf asks for (CRLF with Git for
+        # Windows' default), so the text compares without them and the status is read with their git config
+        self.assertEqual(self.read(hive / "sync.json").replace("\r\n", "\n"),
+                         '{"member_handle": "bob", "pushes": ["2026-09-01"]}\n', "back to the committed text")
+        status = subprocess.run(["git", "status", "--porcelain", "--", "sync.json"], cwd=hive, check=True,
+                                capture_output=True, text=True).stdout
+        self.assertEqual(status.strip(), "", "pulls run again")
         self.assertNotIn("sync.json", level["commit_paths"])
         self.assertIn("sync.json", [item["path"] for item in level["report"]], "untracking it stays the team's call")
 
