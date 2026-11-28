@@ -7,7 +7,8 @@
 // press a button; digits only in panes, which hold the keys only after the person gave them (a command, ^X Tab).
 //
 // A pane holds the keys from the moment it opens, so whatever the person types there may have been meant for the
-// prompt. A pane's letters therefore only move, read, close, cancel a pick or open another view; none writes,
+// prompt. A pane's letters therefore only move, read, close, cancel a pick, open another view or put a command in the
+// prompt for the person to send (the boards' take, the meeting pane's next and resolved); none writes,
 // consents or starts a model turn. Such an action — keep, migrate, a move, sync, accept, skip, reject, freeze — is a
 // Button without a hotkey: Enter on it (the ring put there by Tab, j, k, h or l) or a click, never an Enter within
 // TYPE_THROUGH_MS of another key, and it asks first with the safe answer on top (the views' confirm). The band
@@ -17,8 +18,8 @@ import type { NfDashboardTab } from '../../../types'
 /** What a key does. One meaning per key across every view. */
 export type Meaning =
   | 'left' | 'down' | 'up' | 'right' | 'reread' | 'close' | 'yes' | 'no' | 'cancel'
-  | 'dashboard' | 'prepare' | 'notes' | 'close meeting' | 'migrate' | 'review' | 'sync' | 'apply'
-  | 'go to phase' | 'boards' | 'verify' | 'pick'
+  | 'dashboard' | 'prepare' | 'notes' | 'close meeting' | 'migrate' | 'review' | 'sync'
+  | 'go to phase' | 'boards' | 'verify' | 'pick' | 'news' | 'take'
 
 /**
  * Moving, wherever a view offers it: h/l the previous or next tab, column or target; j/k the next or previous row,
@@ -39,11 +40,11 @@ export const BAND = {
   migrate: 'm',
   review: 'w',
   sync: 's',
-  /** the workbench changes waiting for /neuroflow:tasks --apply-web (it fills the prompt; the person sends it) */
-  apply: 'a',
+  /** what's new after an update: runs /neuroflow:news */
+  news: 'i',
   keep: 'y',
   drop: 'n',
-  /** hide today, not today, stop driving, stop the note capture */
+  /** hide today, not today, stop driving, stop the note capture, dismiss a request from the app */
   dismiss: NAV.cancel,
 } as const
 
@@ -52,6 +53,13 @@ export const BAND = {
  * unfreezing the preregistration set a person's marker, so they are Enter on their buttons, each after a yes.
  */
 export const DASH = { goPhase: 'g', boards: 'b', verify: 'v' } as const
+
+/**
+ * The boards' own key besides the digits and NAV: `t` takes a picked hive card onto the person's flowie board as a
+ * pointer (commands/tasks.md → Pointer tasks). Like a hive move it only puts the command in the prompt
+ * (`/neuroflow:tasks --level flowie --take …`) for the person to send: it writes nothing and starts no model turn.
+ */
+export const BOARD_KEYS = { take: 't' } as const
 
 /** Digits pick a dashboard tab or a board level, in focused panes only. */
 export const DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'] as const
@@ -66,7 +74,7 @@ export const DASHBOARD_TABS: readonly { id: NfDashboardTab; digit: string; label
   { id: 'loop', digit: '6', label: 'loop' },
 ]
 
-export type View = 'band' | 'dashboard' | 'board' | 'wiki' | 'xray' | 'paper' | 'picker'
+export type View = 'band' | 'dashboard' | 'board' | 'wiki' | 'xray' | 'paper' | 'picker' | 'meeting' | 'glia'
 
 const picks = (count: number): Record<string, Meaning> => Object.fromEntries(DIGITS.slice(0, count).map(digit => [digit, 'pick' as Meaning]))
 
@@ -80,7 +88,7 @@ export const VIEW_KEYS: Readonly<Record<View, Readonly<Record<string, Meaning>>>
     [BAND.migrate]: 'migrate',
     [BAND.review]: 'review',
     [BAND.sync]: 'sync',
-    [BAND.apply]: 'apply',
+    [BAND.news]: 'news',
     [BAND.keep]: 'yes',
     [BAND.drop]: 'no',
     [BAND.dismiss]: 'cancel',
@@ -106,6 +114,7 @@ export const VIEW_KEYS: Readonly<Record<View, Readonly<Record<string, Meaning>>>
     [NAV.reread]: 'reread',
     [NAV.close]: 'close',
     [NAV.cancel]: 'cancel',
+    [BOARD_KEYS.take]: 'take',
   },
   // Accept, skip, reject and sync are Enter on their buttons, each after a yes: no letter.
   wiki: { [NAV.down]: 'down', [NAV.up]: 'up', [NAV.close]: 'close' },
@@ -113,6 +122,11 @@ export const VIEW_KEYS: Readonly<Record<View, Readonly<Record<string, Meaning>>>
   paper: { [NAV.reread]: 'reread', [NAV.close]: 'close' },
   // The picker is a dialog around the engine's Select: arrows, Enter, a letter to jump, Esc.
   picker: {},
+  // The live meeting: next and resolved are Enter on their buttons, each only filling the prompt for the person to send.
+  meeting: { [NAV.reread]: 'reread', [NAV.close]: 'close' },
+  // glia: j and k walk the recent jobs, Enter shows one, x hides it again; pause, resume, approve and logs are Enter
+  // on their buttons, each only filling the prompt with the /neuroflow:glia command that does it.
+  glia: { [NAV.down]: 'down', [NAV.up]: 'up', [NAV.reread]: 'reread', [NAV.close]: 'close', [NAV.cancel]: 'cancel' },
 }
 
 // ── opening a view ────────────────────────────────────────────────────────────────────────────
@@ -153,6 +167,8 @@ const ROWS: Readonly<Record<Exclude<View, 'band'>, readonly [number, number]>> =
   xray: [16, 10],
   paper: [14, 9],
   picker: [12, 9],
+  meeting: [14, 10],
+  glia: [18, 10],
 }
 
 /** Under this many terminal rows (24 over SSH, say) a view asks for its compact height. */

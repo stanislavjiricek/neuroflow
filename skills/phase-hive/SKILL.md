@@ -75,16 +75,7 @@ Hive is the **team-level counterpart to flowie**. Where flowie is the personal r
 {Directions as bullet list or ## subsections — maintained by PI/leads}
 ```
 
-`hive.md` may open with an optional YAML frontmatter; one without it reads exactly as before. Its one key today is the team's opt-in to the claude.ai workbench, which a new hive never gets by default:
-
-```markdown
----
-workbench_mirror: allow      # allow | allow-names | forbid — absent means not mirrored
----
-# {Team name}
-```
-
-`workbench_mirror` is the team's decision (`neuroflow:neuroflow-core` → **Workbench snapshot**): a member records it only after the team agreed — for example in a meeting, noted under `## Norms` — commits `hive.md` by path and pushes after the person's yes (Pushing to the hive). `/dashboard --web` reads it and never writes it. `allow` lets members mirror the hive's board, project registry, wiki, ideas, errata and meeting titles into their own owner-only workbench, with people as roster handles; `allow-names` adds the names and roles `members.md` lists (never an email address); `forbid`, or no key at all, keeps the hive off every workbench — a member who had mirrored it has it purged at their next `/dashboard --web`, which reads the value the team pushed even before that member's clone has pulled it.
+`hive.md` may open with a YAML frontmatter an older neuroflow wrote: `workbench_mirror`, the team's opt-in to the claude.ai workbench that 0.2.32 removed (`/app` replaced it). Nothing reads it any more; `/neuroflow:migrate` offers to remove it once, and pushes that change only after the person's yes (Pushing to the hive).
 
 **`members.md`** — team roster with contacts for meeting invitations:
 ```markdown
@@ -174,15 +165,16 @@ Connect the current neuroflow project to a Hive repo for the first time.
 **If joining an existing hive repo:**
 - Clone it into `~/.neuroflow/hives/{org-repo}/` (`git clone --depth 1`) and read `hive.md` and `members.md`
 - Write this member's sync state to `.git/neuroflow-sync.json` in the clone — never to a `sync.json` in the work tree, which an older hive repo may still track with another member's state
-- Update `.neuroflow/flow.md` + `project_config.md`
+- Set up the task merge driver in the clone: `python <neuroflow-core skill base dir>/scripts/merge_task.py --install --repo ~/.neuroflow/hives/{org-repo} --json` (neuroflow-core → **Merge safety**; exit `0` done, `2` say why). It writes only the clone's `.git/config`, nothing the team sees.
+- Inside a project: update `.neuroflow/flow.md` + `project_config.md` (outside one, skip this step)
 - Show team identity from `hive.md` and members from `members.md`
 
 **If creating a new hive repo:**
-- Scaffold full structure (all folders and files from the structure above, including `.gitignore` with `sync.json`)
+- Scaffold full structure (all folders and files from the structure above, including `.gitignore` with `sync.json` and a `.gitattributes` with the merge rules `tasks/**/*.md merge=neuroflow-task` and `app/**/*.jsonl merge=union` — neuroflow-core → **Merge safety**)
 - Ask: *"Team name and description?"*
 - Ask: *"Active research directions? (one per line)"* → write to `## Active research directions` in `hive.md`
 - Ask: *"Add team members? (name, email, GitHub handle, role — one per line, Enter to skip)"* → write to `members.md` exactly as given (no email the person did not type)
-- Create the private repo and push the scaffold: `gh repo create {org}/{hive-repo} --private`, then clone it into `~/.neuroflow/hives/{org-repo}/` and write this member's sync state there (Local hive cache)
+- Create the private repo and push the scaffold: `gh repo create {org}/{hive-repo} --private`, then clone it into `~/.neuroflow/hives/{org-repo}/`, write this member's sync state there (Local hive cache) and set up the task merge driver in the clone, as above
 
 ### `--sync`
 Pull latest state and show a digest of what changed since last pull.
@@ -239,7 +231,7 @@ View and append to lab-wide cross-project ideas.
 4. Also triggered from wiki ingest when synthesis spans multiple projects
 
 ### `--tasks`
-`/hive --tasks [sub-flags]` is `/tasks --level hive [sub-flags]`: the team board at `~/.neuroflow/hives/{org-repo}/tasks/`, with the one task format, board rules and modes defined in `/tasks` (`owner:` is a roster handle; `project:` names the lab project). Pull first; push after writes as in Pushing to the hive.
+`/hive --tasks [sub-flags]` is `/tasks --level hive [sub-flags]`: the team board at `~/.neuroflow/hives/{org-repo}/tasks/`, with the one task format, board rules and modes defined in `/tasks` (`owner:` is a roster handle; `project:` is the lab project's card `id`, never a repository name). Pull first; push after writes as in Pushing to the hive.
 
 ### `--errata`
 Known problems in shared datasets (`errata/{dataset-id}.md`, format above).
@@ -318,7 +310,6 @@ When a new team member joins a project that already has neuroflow set up, they f
 | Presence, activity, working hours, progress or mood — observed or inferred | **Never** — a member's status in the hive is only what they write themselves |
 | Pull/push times (`.git/neuroflow-sync.json`) | **Never** — kept on the member's machine |
 | A dataset erratum | Only via `--errata --add`, after confirmation; dataset labels only |
-| A member's own claude.ai workbench | Nothing goes to the hive. The hive's own files reach a member's private workbench only with the team's `workbench_mirror` opt-in, after that member's preview and yes; no presence or activity is shown there either |
 | Something the user explicitly approves via `--wiki-ingest` | Yes, after confirmation |
 
 The Hive is **pull-first**: the researcher benefits from team knowledge without being required to share anything back.

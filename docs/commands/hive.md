@@ -4,6 +4,8 @@ Connect your neuroflow project to a shared team Hive repo for research coordinat
 
 The `/hive` command links a researcher's project to a GitHub organisation private repo that the whole lab shares. Hive caches are stored globally at `~/.neuroflow/hives/{org-repo}/` — never inside a project repo.
 
+**Works without a project.** A hive is the team's, so `/hive` runs from any folder. Outside a project it skips only what belongs to one (updating the project's config after `--init`, the errata check against its data), and `--recommend` works from the hive alone.
+
 ---
 
 ## Modes

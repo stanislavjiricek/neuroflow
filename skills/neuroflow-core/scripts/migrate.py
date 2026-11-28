@@ -11,7 +11,7 @@ The project (the default; found by walking up from --root):
   - personal fields (auto_issue_reporting, researcher name, writing_style, zotero,
     notification / wellbeing settings) -> ~/.neuroflow/user.yaml, only with --move-personal
   - reasoning/*.json arrays -> *.jsonl, one element per line; the old file is kept as *.json.bak
-  - missing .gitattributes (merge=union) and .gitignore (local tier) lines
+  - missing .gitattributes (merge=union, merge=neuroflow-task) and .gitignore (local tier) lines
   - the project's .claude/CLAUDE.md neuroflow block -> the static block, when it names a phase
   Only reports (never edits):
   - neuroflow blocks in ~/.claude/CLAUDE.md, .github/copilot-instructions.md and AGENTS.md
@@ -20,12 +20,15 @@ Your flowie (--flowie) and team hives (--hive NAME, --hives), instead of the pro
   - task files in a legacy form (flat tasks/{id}-{slug}.md, or id / assignee / responsible /
     level keys) -> tasks/{column}/{slug}.md with the keys commands/tasks.md defines; a slug /tasks
     accepts is kept as it is, and blocked_by entries follow a task whose name changes
+  - a task's project: that names a repository (repo-a, org/repo-a) instead of a project card ->
+    the id of the one card whose repos list it (#266: an older /meeting --close wrote the name)
   - .gitignore: integrations.json (flowie) or sync.json (hive) added when it is missing
+  - .gitattributes: the merge rules (tasks/**/*.md merge=neuroflow-task, app/**/*.jsonl merge=union) when missing
   - a hive member's own untracked sync.json -> .git/neuroflow-sync.json in that clone (machine-local,
     never staged): the hive repository can then never track or publish it
   Only reports (never edits): integrations.json or sync.json tracked by git; a task file that is
   not UTF-8, holds conflict markers or names more than one person as its owner; a blocked_by entry
-  that could now mean two tasks; a cached hive without .git/ (the copied-file cache that
+  that could now mean two tasks; a project: naming a repository that two cards list; a cached hive without .git/ (the copied-file cache that
   /hive --init replaces with a clone).
   With --apply in a git repository, tracked task files move with `git mv` (history follows
   them) and every changed path is staged; the result lists the paths to commit. It never
@@ -35,7 +38,19 @@ Your flowie (--flowie) and team hives (--hive NAME, --hives), instead of the pro
   (`local_changes`), since applying it carries those changes into the migration commit.
   Unmerged files (a conflict not yet resolved) block the level.
 
+The removed claude.ai workbench, once (--workbench; replaced by /app in 0.2.32):
+  - the page's waiting clicks (--intents: an ArtifactData listing of data/users/me/inbox/intents saved before the
+    page is deleted) -> tasks.py add / move commands, each ready, stale (the card moved or changed since), unresolved
+    or skipped, with its reason; the prose runs them after the person's yes. The page URLs the records name are listed
+    for the person to delete with the Artifact tool.
+  - with --apply: the records (the flowie's workbench.json, staged as a git rm; workbench_records in user.yaml), the
+    other workbench keys of ~/.neuroflow/user.yaml and ~/.neuroflow/workbench/ are removed
+  - with --apply --remove-mirror TARGET: the team's workbench_mirror (and any workbench key) in project_config.md
+    (`project`) or in a hive's hive.md (the hive folder: staged there, never committed)
+
 Usage:
+  python <neuroflow-core base dir>/scripts/migrate.py --workbench [--root DIR] [--intents PATH]
+      [--apply [--remove-mirror TARGET ...]] [--json]
   python <neuroflow-core base dir>/scripts/migrate.py [--root DIR] [--apply]
       [--move-personal] [--set KEY=VALUE ...] [--json]
   python <neuroflow-core base dir>/scripts/migrate.py [--flowie] [--hive NAME ... | --hives]
@@ -55,6 +70,7 @@ from __future__ import annotations
 
 import argparse
 import difflib
+import hashlib
 import importlib.util
 import json
 import re
@@ -75,21 +91,29 @@ def _load_scaffold():
 
 sc = _load_scaffold()
 
+
+def _load_projects():
+    spec = importlib.util.spec_from_file_location("nf_projects_for_migrate", Path(__file__).with_name("projects.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+pj = _load_projects()
+
 KNOWN_SCHEMA = sc.SCHEMA_VERSION
 
 FRONTMATTER_ORDER = [
     "nf_schema", "project_name", "active_phase", "default_mode", "target_journal",
-    "recommended_phases", "raw_roots", "paper_auto", "hive_repo", "ethics", "workbench_mirror", "collaborators",
+    "recommended_phases", "raw_roots", "paper_auto", "hive_repo", "ethics", "collaborators",
     "flowie_profiles", "plugin_version",
 ]
 SETTABLE = {"project_name", "active_phase", "default_mode", "target_journal", "recommended_phases",
-            "raw_roots", "paper_auto", "hive_repo", "workbench_mirror"}
+            "raw_roots", "paper_auto", "hive_repo"}
 LIST_KEYS = {"recommended_phases", "raw_roots"}
 RECORD_KEYS = {"collaborators", "flowie_profiles"}
-RAW_EMIT_KEYS = {"active_phase", "default_mode", "paper_auto", "workbench_mirror"}
+RAW_EMIT_KEYS = {"active_phase", "default_mode", "paper_auto"}
 MODES = {"teacher", "executor", "critic"}
-# The team's opt-in to the claude.ai workbench (neuroflow-core → Workbench snapshot); absent means not mirrored.
-WORKBENCH_MIRROR = {"allow", "allow-names", "forbid"}
 
 # Legacy spellings (normalised: lowercase, non-alphanumerics -> "_") -> contract key.
 KEY_ALIASES = {
@@ -103,7 +127,6 @@ KEY_ALIASES = {
     "paper_auto": "paper_auto",
     "hive_repo": "hive_repo", "hive": "hive_repo",
     "ethics": "ethics",  # `ethics: not-applicable` (see /ethics) keeps working as a frontmatter fact
-    "workbench_mirror": "workbench_mirror",
     "collaborators": "collaborators",
     "flowie_profiles": "flowie_profiles",
     "plugin_version": "plugin_version",
@@ -304,13 +327,6 @@ def normalise(key: str, value, phases: set[str], problems: Problems, origin: str
         if flag in {"off", "no", "false"}:
             return "off"
         problems.notes.append(f"paper_auto {value!r} ({origin}) is not on or off; left in the notes.")
-        return None
-    if key == "workbench_mirror":
-        policy = str(value).strip().lower()
-        if policy in WORKBENCH_MIRROR:
-            return policy
-        problems.notes.append(f"workbench_mirror {value!r} ({origin}) is not allow, allow-names or forbid; "
-                              "left in the notes.")
         return None
     if key in RECORD_KEYS:
         if isinstance(value, list) and all(isinstance(x, dict) for x in value):
@@ -777,7 +793,7 @@ def plan_instruction_blocks(plan: Plan) -> None:
             tail = text[span[1]:]
             new_block = sc.CLAUDE_BLOCK + ("\n" if tail else "")
             plan.write(claude, text[:span[0]] + new_block + tail,
-                       "replace the neuroflow block that names a phase with the static block",
+                       "replace the older neuroflow block with the current static block",
                        sc.detect_newline(original), diff_from=original)
     for path in (plan.home / ".claude" / "CLAUDE.md",
                  plan.root / ".github" / "copilot-instructions.md",
@@ -1221,6 +1237,98 @@ def one_owner_or_report(plan: LevelPlan, path: Path, task: dict) -> bool:
     return False
 
 
+def card_names(home: Path) -> tuple[set[str], dict[str, set[str]]]:
+    """Every registered project id (cards and pointers, flowie and hives), and the cards each repository name means.
+
+    A repository is named by its last path part (`repo-a`) or by owner and repository (`org/repo-a`), lower case,
+    as an older `/meeting --close` wrote it into `project:` (#266); only names that are no project id count."""
+    levels = pj.all_levels(home)
+    ids = {pj.entry_id(entry) for level in levels for entry in level.entries}
+    names: dict[str, set[str]] = {}
+    for level in levels:
+        for entry in level.entries:
+            if pj.is_pointer(entry):
+                continue
+            for url in pj.repo_values(entry):
+                parsed = pj.parse_repo(url)
+                if parsed is None:
+                    continue
+                _, owner, repo = parsed[0].split("/")
+                for name in (repo, f"{owner}/{repo}"):
+                    names.setdefault(name, set()).add(pj.entry_id(entry))
+    lowered = {i.lower() for i in ids}
+    return ids, {name: cards for name, cards in names.items() if name not in lowered}
+
+
+def project_fix(plan: LevelPlan, path: Path, task: dict, known: tuple[set[str], dict[str, set[str]]]) -> str | None:
+    """The card id a task's `project:` should name when it names a repository instead (#266); None: leave it.
+    A repository name two cards list is reported, never guessed."""
+    value = task["values"].get("project")
+    if not isinstance(value, str) or not value.strip():
+        return None
+    ids, names = known
+    if value in ids:
+        return None
+    cards = names.get(value.strip().lower(), set())
+    if len(cards) == 1:
+        return next(iter(cards))
+    if len(cards) > 1:
+        plan.report.append({"path": plan.rel(path), "message": (
+            f"project: {value!r} is a repository that {len(cards)} project cards list ({', '.join(sorted(cards))}); "
+            "write the card id it means")})
+    return None
+
+
+def hive_tasks(home: Path) -> dict[str, list[dict]]:
+    """Every hive task cached here, by slug: the hive's `org/repo`, the title and the column (for copies -> pointers)."""
+    out: dict[str, list[dict]] = {}
+    for level in pj.hive_levels(home):
+        if not level.repo:
+            continue
+        for path in sorted((level.root / "tasks").glob("*/*.md")) if (level.root / "tasks").is_dir() else []:
+            fm = pj.frontmatter(pj.read_text(path) or "")
+            title = str(fm.get("title") or "").strip()
+            if title:
+                out.setdefault(path.stem, []).append({"repo": level.repo, "title": title, "column": path.parent.name,
+                                                     "due": str(fm.get("due") or "") or None})
+    return out
+
+
+def copy_to_pointer(plan: LevelPlan, path: Path, task: dict, today: str, hives: dict[str, list[dict]]) -> tuple[str, str] | None:
+    """(pointer text, summary) when a flowie task is a copy of a hive task: the same slug and title (/tasks ->
+    Pointer tasks). The copy's notes stay as the pointer's private notes; what differed from the hive task is named."""
+    values = task["values"]
+    if "ref" in values or not isinstance(values.get("title"), str):
+        return None
+    same = [h for h in hives.get(path.stem, []) if h["title"] == values["title"].strip()]
+    if not same:
+        return None
+    if len(same) > 1:
+        plan.report.append({"path": plan.rel(path), "message": (
+            f"looks like a copy of a task in {len(same)} hives ({', '.join(h['repo'] for h in same)}); "
+            "/tasks --take the one it means, then remove this copy")})
+        return None
+    hive = same[0]
+    created = values.get("created") if isinstance(values.get("created"), str) and values.get("created") else today
+    body = task["body"]
+    text = task["bom"] + f"---\nref: hive:{hive['repo']}#{path.stem}\ncreated: {created}\n---" + ("\n" + body if body else "\n")
+    differ = []
+    if path.parent.name != hive["column"]:
+        differ.append(f"column {path.parent.name} here, {hive['column']} in the hive")
+    due = values.get("due") if isinstance(values.get("due"), str) else None
+    if (due or None) != hive["due"]:
+        differ.append(f"due {due or 'none'} here, {hive['due'] or 'none'} in the hive")
+    summary = (f"a copy of hive task {hive['repo']}#{path.stem} -> a pointer to it (its notes kept)"
+               + (f"; the hive's values win: {'; '.join(differ)}" if differ else ""))
+    return text, summary
+
+
+def with_project(task: dict, card: str) -> dict:
+    """The task with its `project:` segment naming the card."""
+    segs = [[key, emit_key("project", card) if key == "project" else list(lines)] for key, lines in task["segs"]]
+    return {**task, "segs": segs, "values": {**task["values"], "project": card}}
+
+
 def plan_tasks(plan: LevelPlan, today: str) -> None:
     """Legacy task files -> tasks/{column}/{slug}.md with the current keys (commands/tasks.md).
 
@@ -1325,11 +1433,18 @@ def plan_tasks(plan: LevelPlan, today: str) -> None:
             plan.report.append({"path": plan.rel(path), "message": (
                 f"{retargeted(blocked_by_of(task) or [], followed)} (those tasks moved): edit the entries when you "
                 "fix this file")})
+    known = card_names(plan.home)
+    hives = hive_tasks(plan.home) if plan.level == "flowie" else {}
     for entry in entries:
         path, task, column = entry["path"], entry["task"], entry["column"]
         followed = follow(path, task)
+        card = project_fix(plan, path, task, known)
+        project_change = [f"project: {task['values']['project']} -> {card} (the card that lists that repository)"] if card else []
+        if card:
+            task = with_project(task, card)
         if entry["legacy"]:
             text, changed = current_task_text(task, column, today, followed)
+            changed = [*changed, *project_change]
             if entry["dst"] == path:
                 summary = "current task keys: " + "; ".join(changed)
             else:
@@ -1337,7 +1452,15 @@ def plan_tasks(plan: LevelPlan, today: str) -> None:
             plan.move(path, entry["dst"], text, task["newline"], summary)
         elif followed is not None:
             plan.move(path, path, retargeted_task_text(task, followed, today), task["newline"],
-                      retargeted(blocked_by_of(task) or [], followed))
+                      "; ".join([retargeted(blocked_by_of(task) or [], followed), *project_change]))
+        elif card:
+            out = [[key, list(lines)] for key, lines in task["segs"]]
+            set_updated(out, today)
+            plan.move(path, path, task_text(task, out), task["newline"], project_change[0])
+        elif hives:
+            pointer = copy_to_pointer(plan, path, task, today, hives)
+            if pointer is not None:
+                plan.move(path, path, pointer[0], task["newline"], pointer[1])
 
 
 def is_ignored(plan: LevelPlan, name: str) -> bool:
@@ -1424,6 +1547,15 @@ def plan_level(plan: LevelPlan, today: str) -> None:
         else:
             plan.write(ignore, sc.append_lines_text(existing, header, [name]), sc.detect_newline(existing),
                        f"add {name}: it stays on this machine")
+    attributes = plan.root / ".gitattributes"
+    missing = sc.missing_lines(attributes, sc.LEVEL_GITATTRIBUTES_LINES)
+    if missing:
+        existing = read_utf8(attributes) if attributes.exists() else None
+        if attributes.exists() and existing is None:
+            plan.report.append({"path": ".gitattributes", "message": f"{NOT_UTF8}, so the merge rules are not added"})
+        else:
+            plan.write(attributes, sc.append_lines_text(existing, sc.GITATTRIBUTES_HEADER, missing),
+                       sc.detect_newline(existing), f"add {len(missing)} merge rule(s): {', '.join(missing)}")
     tracked = plan.git and git(plan.root, "ls-files", "--error-unmatch", "--", name).returncode == 0
     if plan.level == "hive" and plan.is_repo:
         plan_hive_state(plan, name, tracked)
@@ -1627,6 +1759,425 @@ def run_levels(args: argparse.Namespace, home: Path, fail) -> int:
     return code
 
 
+# ---------------------------------------------------------------------------
+# The claude.ai workbench, once (--workbench): removed in 0.2.32, replaced by /app
+# ---------------------------------------------------------------------------
+
+# Each person's workbench keys in ~/.neuroflow/user.yaml, and the team's opt-in in a shared file (project_config.md,
+# a hive's hive.md). Nothing reads any of them any more.
+WORKBENCH_USER_KEYS = ("workbench", "workbench_levels", "workbench_index_only", "workbench_machine",
+                       "workbench_account", "workbench_records")
+WORKBENCH_SHARED_KEYS = ("workbench_mirror", *WORKBENCH_USER_KEYS)
+TOP_KEY_RE = re.compile(r"^([A-Za-z_][\w-]*):(?:[ \t]|$)")
+COLUMN_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
+
+
+def top_key_spans(lines: list[str], keys: tuple[str, ...]) -> list[tuple[int, int, str]]:
+    """(start, end, key) of each top-level `key:` line among `keys`, with the indented or `- ` lines that continue it."""
+    spans = []
+    i = 0
+    while i < len(lines):
+        match = TOP_KEY_RE.match(lines[i])
+        if match and match.group(1) in keys:
+            j = i + 1
+            while j < len(lines) and lines[j].strip() and lines[j][0] in " \t-":
+                j += 1
+            spans.append((i, j, match.group(1)))
+            i = j
+            continue
+        i += 1
+    return spans
+
+
+def without_keys(text: str, keys: tuple[str, ...], frontmatter: bool) -> tuple[str, list[str]]:
+    """`text` without the top-level `keys` (in its frontmatter only, when `frontmatter`), its line endings kept; and
+    the keys it removed."""
+    newline = sc.detect_newline(text)
+    lines = text.replace("\r\n", "\n").split("\n")
+    end = len(lines)
+    if frontmatter:
+        if not lines or lines[0].strip() != "---":
+            return text, []
+        close = next((n for n in range(1, len(lines)) if lines[n].strip() == "---"), None)
+        if close is None:
+            return text, []
+        end = close
+    spans = [span for span in top_key_spans(lines[:end], keys)]
+    if not spans:
+        return text, []
+    drop = {n for start, stop, _ in spans for n in range(start, stop)}
+    kept = [line for n, line in enumerate(lines) if n not in drop]
+    return "\n".join(kept).replace("\n", newline), [key for _, _, key in spans]
+
+
+def yaml_records(text: str) -> list[dict]:
+    """The `workbench_records` of user.yaml: a JSON list (how the workbench wrote it), else nothing readable."""
+    for start, stop, _ in top_key_spans(text.replace("\r\n", "\n").split("\n"), ("workbench_records",)):
+        lines = text.replace("\r\n", "\n").split("\n")[start:stop]
+        raw = "\n".join([lines[0].split(":", 1)[1], *lines[1:]]).strip()
+        try:
+            value = json.loads(raw)
+        except ValueError:
+            return []
+        return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+    return []
+
+
+def escape_segment(text: str) -> str:
+    """A card id as the workbench spelled it in a level key: lower-case letters, digits and `_ . -` kept, every other
+    byte `~hh`, and a last `.` too."""
+    out = "".join(ch if re.fullmatch(r"[a-z0-9_.\-]", ch) else "".join(f"~{byte:02x}" for byte in ch.encode("utf-8"))
+                  for ch in text.lower())
+    return out[:-1] + "~2e" if out.endswith(".") else out
+
+
+def project_level_keys(home: Path, root: Path | None) -> set[str]:
+    """The level keys the workbench gave this project: `project+{card id}` and `project+{host}+{owner}+{repo}`."""
+    if root is None:
+        return set()
+    keys = set()
+    card = pj.linked_id(home, pj.all_levels(home), root)
+    if card:
+        digest = hashlib.sha256(card.encode("utf-8")).hexdigest()
+        key = "project+" + escape_segment(card) + (f"~~{digest[:8]}" if card != card.lower() else "")
+        keys.add(key if len(key.encode("utf-8")) <= 200 else "project+~~" + digest[:48])
+    origin = pj.repo_key(pj.origin_url(root) or "")
+    if origin:
+        keys.add("project+" + origin.replace("/", "+"))
+    return keys
+
+
+def saved_docs(path: Path) -> dict[str, dict]:
+    """Intent id → body, from an ArtifactData listing of data/users/me/inbox/intents saved to a file or a folder: one
+    document per .json file (named after its id), or one file listing them (`id` with `data`, `body` or `document`)."""
+    files = sorted(path.rglob("*.json")) if path.is_dir() else [path]
+    out: dict[str, dict] = {}
+
+    def body_of(item) -> dict | None:
+        if not isinstance(item, dict):
+            return None
+        for key in ("data", "body", "document"):
+            if isinstance(item.get(key), dict):
+                return item[key]
+        return item if "op" in item else None
+
+    for file in files:
+        try:
+            data = json.loads(file.read_bytes().decode("utf-8-sig"))
+        except (OSError, UnicodeDecodeError, ValueError) as exc:
+            raise RefusedError(f"could not read the intents listing {file}: {exc}") from exc
+        items = None
+        if isinstance(data, list):
+            items = data
+        elif isinstance(data, dict):
+            items = next((data[key] for key in ("documents", "docs", "items", "results") if isinstance(data.get(key), list)), None)
+        if items is None:
+            body = body_of(data)
+            if body is not None:
+                out[file.stem] = body
+            continue
+        for item in items:
+            body = body_of(item)
+            ident = next((str(item[key]).rstrip("/").split("/")[-1] for key in ("id", "doc_id", "path")
+                          if isinstance(item, dict) and isinstance(item.get(key), str) and item[key]), None)
+            if body is not None and ident:
+                out[ident] = body
+    return out
+
+
+def click_level(level: str, home: Path, root: Path | None, project_keys: set[str]) -> tuple[list[str] | None, Path | None, str | None]:
+    """(tasks.py's level arguments, the level's tasks folder, why it cannot be reached here) for a workbench level key."""
+    if level == "flowie":
+        return ["--level", "flowie"], home / ".neuroflow" / "flowie" / "tasks", None
+    if level.startswith("hive+"):
+        want = level[len("hive+"):]
+        for hive in pj.hive_levels(home):
+            key = pj.repo_key(pj.origin_url(hive.root) or "")
+            if key and "+".join(key.split("/")[1:]) == want:
+                return ["--level", "hive", "--hive", hive.name], hive.root / "tasks", None
+        return None, None, f"no clone of the hive {want.replace('+', '/')} on this machine"
+    if level.startswith("project+"):
+        if level in project_keys and root is not None:
+            return ["--level", "project", "--root", str(root)], root / ".neuroflow" / "tasks", None
+        return None, None, "a click on another project's board: run /neuroflow:migrate in that project"
+    return None, None, f"an unknown level {level!r}"
+
+
+def plan_clicks(intents: dict[str, dict], home: Path, root: Path | None) -> list[dict]:
+    """The clicks still waiting on the page, as tasks.py commands: cancels applied, an added card's later moves folded
+    into its add, consecutive moves of one card folded into one, a card moved back to where it was dropped. Each says
+    whether it is `ready`, `stale` (the card moved or changed since the click), `unresolved` or `skipped`, and why."""
+    waiting, added = {}, {}
+    out: list[dict] = []
+    for ident, body in intents.items():
+        if not isinstance(body, dict):
+            continue
+        outcome = body.get("outcome") if isinstance(body.get("outcome"), dict) else {}
+        if body.get("status") == "done":
+            if outcome.get("result") == "applied" and isinstance(outcome.get("slug"), str):
+                added[ident] = outcome["slug"]
+            continue
+        if body.get("intent_schema") != 1 or body.get("op") not in ("move", "add", "cancel") or not isinstance(body.get("level"), str):
+            out.append({"id": ident, "status": "skipped", "summary": "a click in a form this neuroflow does not read",
+                        "reason": "schema"})
+            continue
+        waiting[ident] = body
+    order = sorted(waiting, key=lambda ident: (str(waiting[ident].get("created_at") or ""), ident))
+    cancelled = set()
+    for ident in order:
+        body = waiting[ident]
+        target = body.get("target") if isinstance(body.get("target"), dict) else {}
+        if body["op"] == "cancel" and isinstance(target.get("intent"), str):
+            cancelled.add(target["intent"])
+    entries: list[dict] = []
+    adds: dict[str, dict] = {}
+    moves: dict[tuple[str, str], dict] = {}
+    for ident in order:
+        body = waiting[ident]
+        if body["op"] == "cancel" or ident in cancelled:
+            continue
+        target = body.get("target") if isinstance(body.get("target"), dict) else {}
+        to = body.get("to") if isinstance(body.get("to"), str) and body.get("to") else None
+        if body["op"] == "add":
+            fields = body.get("fields") if isinstance(body.get("fields"), dict) else {}
+            title = fields.get("title") if isinstance(fields.get("title"), str) else ""
+            if not title.strip():
+                out.append({"id": ident, "status": "skipped", "summary": "an added card without a title", "reason": "schema"})
+                continue
+            if to is not None and not COLUMN_ID.fullmatch(to):
+                out.append({"id": ident, "status": "skipped", "summary": "an added card with a malformed column",
+                            "reason": "schema"})
+                continue
+            entry = {"ids": [ident], "op": "add", "level": body["level"], "fields": fields, "to": to}
+            adds[ident] = entry
+            entries.append(entry)
+            continue
+        if to is None:
+            out.append({"id": ident, "status": "skipped", "summary": "a move without a target column", "reason": "schema"})
+            continue
+        if isinstance(target.get("intent"), str):
+            if target["intent"] in adds and COLUMN_ID.fullmatch(to):
+                adds[target["intent"]]["to"] = to
+                adds[target["intent"]]["ids"].append(ident)
+                continue
+            slug = added.get(target["intent"])
+            if slug is None:
+                out.append({"id": ident, "status": "skipped", "summary": "a move of a card whose add was cancelled",
+                            "reason": "nothing to move"})
+                continue
+        elif isinstance(target.get("slug"), str) and target["slug"]:
+            slug = target["slug"]
+        else:
+            out.append({"id": ident, "status": "skipped", "summary": "a move that names no card", "reason": "schema"})
+            continue
+        if not VALID_SLUG.fullmatch(slug) or not COLUMN_ID.fullmatch(to):
+            out.append({"id": ident, "status": "skipped", "summary": "a move with a malformed card or column",
+                        "reason": "schema"})
+            continue
+        key = (body["level"], slug)
+        if key in moves:
+            moves[key]["to"] = to
+            moves[key]["ids"].append(ident)
+            continue
+        entry = {"ids": [ident], "op": "move", "level": body["level"], "slug": slug, "to": to,
+                 "from": body.get("from") if isinstance(body.get("from"), str) else None,
+                 "base": body.get("base") if isinstance(body.get("base"), str) else None}
+        moves[key] = entry
+        entries.append(entry)
+    project_keys = project_level_keys(home, root)
+    for entry in entries:
+        level_args, tasks, why = click_level(entry["level"], home, root, project_keys)
+        row = {"id": entry["ids"][-1], "ids": entry["ids"], "level": entry["level"], "op": entry["op"]}
+        if entry["op"] == "add":
+            fields = entry["fields"]
+            row["summary"] = f"add \"{fields['title'].strip()}\"" + (f" to {entry['to']}" if entry["to"] else "")
+            args = ["add", *(level_args or []), "--title", fields["title"].strip()]
+            if entry["to"]:
+                args += ["--column", entry["to"]]
+            for name in ("owner", "due", "phase", "project"):
+                if isinstance(fields.get(name), str) and fields[name].strip():
+                    args += [f"--{name}", fields[name].strip()]
+            tags = [tag for tag in fields.get("tags") or [] if isinstance(tag, str) and tag.strip()] if isinstance(fields.get("tags"), list) else []
+            if tags:
+                args += ["--tags", ",".join(tags)]
+        else:
+            row["summary"] = f"move {entry['slug']} -> {entry['to']}"
+            if entry["from"] == entry["to"]:
+                out.append({**row, "status": "skipped", "reason": f"moved back to {entry['to']}, where it was"})
+                continue
+            args = ["move", *(level_args or []), "--slug", entry["slug"], "--to", entry["to"]]
+        if why is not None:
+            out.append({**row, "status": "unresolved", "reason": why})
+            continue
+        row["args"] = args
+        row["status"], row["reason"] = "ready", None
+        if entry["op"] == "move":
+            found = sorted(tasks.glob(f"*/{entry['slug']}.md")) if tasks is not None and tasks.is_dir() else []
+            if not found:
+                out.append({**row, "status": "unresolved", "reason": f"no task {entry['slug']} on that board any more"})
+                continue
+            column = found[0].parent.name
+            text = read_utf8(found[0])
+            if column == entry["to"]:
+                out.append({**row, "status": "skipped", "reason": f"already in {column}"})
+                continue
+            if entry["from"] and column != entry["from"]:
+                row["status"], row["reason"] = "stale", f"it is in {column} now, not {entry['from']} as when you clicked"
+            elif entry["base"] and text is not None and pj.task_hash(text) != entry["base"]:
+                row["status"], row["reason"] = "stale", "the task was edited since the page showed it"
+        out.append(row)
+    return out
+
+
+def plan_workbench(home: Path, root: Path | None, intents: Path | None) -> dict:
+    """Everything the removed workbench left on this machine and in the files it reads, and what the cleanup does."""
+    nf = home / ".neuroflow"
+    result: dict = {"records": [], "clicks": [], "pending": None, "remove": [], "mirror": [], "notes": []}
+    user_yaml = nf / "user.yaml"
+    user_text = read_utf8(user_yaml) if user_yaml.is_file() else None
+    if user_yaml.is_file() and user_text is None:
+        result["notes"].append(f"~/.neuroflow/user.yaml {NOT_UTF8}")
+    if user_text:
+        for item in yaml_records(user_text):
+            if isinstance(item.get("url"), str):
+                result["records"].append({"url": item["url"], "account": str(item.get("account") or ""),
+                                          "store": "~/.neuroflow/user.yaml"})
+        _, keys = without_keys(user_text, WORKBENCH_USER_KEYS, frontmatter=False)
+        if keys:
+            result["remove"].append({"path": "~/.neuroflow/user.yaml", "what": "the keys " + ", ".join(keys)})
+    flowie = nf / "flowie"
+    record_file = flowie / "workbench.json"
+    if record_file.is_file():
+        data = pj.read_json(record_file)
+        for item in (data.get("workbenches") if isinstance(data, dict) and isinstance(data.get("workbenches"), list) else []):
+            if isinstance(item, dict) and isinstance(item.get("url"), str):
+                result["records"].append({"url": item["url"], "account": str(item.get("account") or ""),
+                                          "store": "~/.neuroflow/flowie/workbench.json"})
+        result["remove"].append({"path": "~/.neuroflow/flowie/workbench.json", "what": "the workbench record"})
+    local = nf / "workbench"
+    if local.is_dir():
+        pending = pj.read_json(local / "pending.json")
+        if isinstance(pending, dict) and isinstance(pending.get("count"), int) and pending["count"] > 0:
+            result["pending"] = {"count": pending["count"], "checked_at": pending.get("checked_at"),
+                                 "oldest": pending.get("oldest")}
+        result["remove"].append({"path": "~/.neuroflow/workbench/", "what": "this machine's workbench state"})
+    if root is not None:
+        config = root / ".neuroflow" / "project_config.md"
+        text = read_utf8(config) if config.is_file() else None
+        if text:
+            _, keys = without_keys(text, WORKBENCH_SHARED_KEYS, frontmatter=True)
+            if keys:
+                result["mirror"].append({"target": "project", "path": str(config), "keys": keys})
+    for hive in pj.hive_levels(home):
+        text = read_utf8(hive.root / "hive.md") if (hive.root / "hive.md").is_file() else None
+        if text:
+            _, keys = without_keys(text, ("workbench_mirror",), frontmatter=True)
+            if keys:
+                result["mirror"].append({"target": hive.name, "path": str(hive.root / "hive.md"), "keys": keys,
+                                         "hive": hive.repo or hive.name})
+    if intents is not None:
+        if not intents.exists():
+            raise RefusedError(f"--intents {intents}: no such file or folder")
+        result["clicks"] = plan_clicks(saved_docs(intents), home, root)
+    return result
+
+
+def apply_workbench(home: Path, plan: dict, mirror: list[str]) -> dict[str, list[str]]:
+    """Removes the records, the user.yaml keys and ~/.neuroflow/workbench/; with `mirror`, the keys in those shared
+    files. Returns the paths to commit per git repository (the flowie, a hive): staged, never committed."""
+    nf = home / ".neuroflow"
+    commit: dict[str, list[str]] = {}
+    user_yaml = nf / "user.yaml"
+    if user_yaml.is_file():
+        text = read_utf8(user_yaml)
+        if text is not None:
+            new, keys = without_keys(text, WORKBENCH_USER_KEYS, frontmatter=False)
+            if keys:
+                with open(user_yaml, "w", encoding="utf-8", newline="") as fh:
+                    fh.write(new)
+    flowie = nf / "flowie"
+    record_file = flowie / "workbench.json"
+    if record_file.is_file():
+        tracked = ((flowie / ".git").exists() and shutil.which("git") is not None
+                   and git(flowie, "ls-files", "--error-unmatch", "--", "workbench.json").returncode == 0)
+        if tracked:
+            git_ok(flowie, "rm", "-q", "--", "workbench.json")
+            commit.setdefault(str(flowie), []).append("workbench.json")
+        else:
+            record_file.unlink()
+    local = nf / "workbench"
+    if local.is_dir():
+        shutil.rmtree(local)
+    for item in plan["mirror"]:
+        if item["target"] not in mirror:
+            continue
+        path = Path(item["path"])
+        text = read_utf8(path)
+        if text is None:
+            continue
+        new, keys = without_keys(text, tuple(item["keys"]), frontmatter=True)
+        if not keys:
+            continue
+        with open(path, "w", encoding="utf-8", newline="") as fh:
+            fh.write(new)
+        repo = path.parent
+        if item["target"] != "project" and (repo / ".git").exists() and shutil.which("git") is not None:
+            git_ok(repo, "add", "--", path.name)
+            commit.setdefault(str(repo), []).append(path.name)
+    return commit
+
+
+def print_workbench(result: dict) -> None:
+    mode = "applied" if result["applied"] else "dry run, nothing written"
+    print(f"neuroflow migrate ({mode}): the removed claude.ai workbench")
+    if not any(result[key] for key in ("records", "clicks", "pending", "remove", "mirror")):
+        print("  nothing left of it on this machine")
+    for item in result["records"]:
+        print(f"  workbench page: {item['url']}" + (f" ({item['account']})" if item["account"] else "") + f" - {item['store']}")
+    if result["pending"]:
+        print(f"  {result['pending']['count']} click(s) were waiting when it was last checked "
+              f"({result['pending'].get('checked_at') or 'time unknown'}): list them with --intents before the page goes")
+    for click in result["clicks"]:
+        line = f"  click {click['status']}: {click['level']}: {click['summary']}"
+        print(line + (f" ({click['reason']})" if click.get("reason") else ""))
+        if click.get("args"):
+            print("      tasks.py " + " ".join(f'"{arg}"' if " " in arg else arg for arg in click["args"]))
+    for item in result["remove"]:
+        print(f"  {'removed' if result['applied'] else 'to remove'}: {item['path']} ({item['what']})")
+    for item in result["mirror"]:
+        print(f"  team opt-in: {item['path']}: {', '.join(item['keys'])} (--remove-mirror {item['target']})")
+    for repo, paths in result.get("commit_paths", {}).items():
+        print(f"  staged in {repo}: {shell_paths(paths)} - commit them by path")
+    for note in result["notes"]:
+        print(f"  note: {note}")
+
+
+def run_workbench(args: argparse.Namespace, home: Path, fail) -> int:
+    root = sc.find_project_root(Path(args.root), home)
+    try:
+        plan = plan_workbench(home, root, Path(args.intents) if args.intents else None)
+        unknown = [target for target in args.remove_mirror if target not in {item["target"] for item in plan["mirror"]}]
+        if unknown:
+            return fail(f"--remove-mirror {unknown[0]}: no workbench key there "
+                        f"(targets: {', '.join(item['target'] for item in plan['mirror']) or 'none'})")
+        applied, commit = False, {}
+        if args.apply:
+            commit = apply_workbench(home, plan, args.remove_mirror)
+            applied = True
+            plan = {**plan_workbench(home, root, None), "clicks": []}
+    except RefusedError as exc:
+        return fail(str(exc))
+    except OSError as exc:
+        return fail(f"the workbench cleanup failed: {exc}. Rerun the dry run to see what is left.")
+    left = any(plan[key] for key in ("records", "remove", "mirror")) or (not applied and any(plan[key] for key in ("clicks", "pending")))
+    result = {**plan, "applied": applied, "commit_paths": commit, "exit_code": 1 if left else 0}
+    if args.json:
+        print(json.dumps(result, indent=2, ensure_ascii=False))
+    else:
+        print_workbench(result)
+    return result["exit_code"]
+
+
 def main(argv: list[str] | None = None) -> int:
     sc.utf8_stdio()  # paths and task titles in any script survive a Windows pipe (the prose reads --json)
     ap = argparse.ArgumentParser(description="Migrate neuroflow's memory to the current contracts: the project "
@@ -1644,6 +2195,14 @@ def main(argv: list[str] | None = None) -> int:
                     help="check the cached hive ~/.neuroflow/hives/NAME instead of the project (repeatable)")
     ap.add_argument("--hives", action="store_true",
                     help="check every cached hive under ~/.neuroflow/hives/ instead of the project")
+    ap.add_argument("--workbench", action="store_true",
+                    help="the one-time cleanup of the removed claude.ai workbench instead of the project")
+    ap.add_argument("--intents", metavar="PATH",
+                    help="--workbench: the page's waiting clicks, an ArtifactData listing of data/users/me/inbox/intents "
+                         "saved to a file or folder; lists them as tasks.py commands")
+    ap.add_argument("--remove-mirror", action="append", default=[], metavar="TARGET",
+                    help="--workbench --apply: also remove the team's workbench_mirror from TARGET (`project` or a "
+                         "hive folder, as the dry run names it; repeatable; ask the person first)")
     ap.add_argument("--home", help="the home folder that holds .neuroflow/ (default: your home directory)")
     ap.add_argument("--json", action="store_true", help="print the result as JSON")
     try:
@@ -1659,6 +2218,12 @@ def main(argv: list[str] | None = None) -> int:
             print(f"neuroflow migrate: refused: {message}")
         return 2
 
+    if args.workbench:
+        if args.flowie or args.hive or args.hives or args.set or args.move_personal:
+            return fail("--workbench runs on its own: without --flowie, --hive, --hives, --set or --move-personal")
+        return run_workbench(args, home, fail)
+    if args.intents or args.remove_mirror:
+        return fail("--intents and --remove-mirror belong to --workbench")
     if args.flowie or args.hive or args.hives:
         if args.set or args.move_personal:
             return fail("--set and --move-personal apply to the project; run them without --flowie, --hive or --hives")

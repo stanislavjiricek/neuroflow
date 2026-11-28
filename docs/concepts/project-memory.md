@@ -152,9 +152,10 @@ Cross-project context lives at the personal and team levels rather than in per-p
 .neuroflow/flowie/
 .neuroflow/paper/xray-*
 .neuroflow/wiki/.pending/
+.neuroflow/glia/local/
 ```
 
-`.neuroflow/review/` holds manuscripts you referee in confidence; `integrations.json` holds credentials; `paper/xray-*` files are the sentence-level critique of your unpublished manuscript (`/paper --xray`); `wiki/.pending/` holds wiki cards waiting for your review (`/wiki --review`). These local-only paths are never exported either: `/output` drops them before anything is copied.
+`.neuroflow/review/` holds manuscripts you referee in confidence; `integrations.json` holds credentials; `paper/xray-*` files are the sentence-level critique of your unpublished manuscript (`/paper --xray`); `wiki/.pending/` holds wiki cards waiting for your review (`/wiki --review`); `glia/local/` is what one machine's [glia](glia.md) approved, ran and logged. These local-only paths are never exported either: `/output` drops them before anything is copied.
 
 It also adds union-merge rules to `.gitattributes`, so append-only logs (decision logs, session logs, `fails/`, preregistration deviations) merge cleanly when two collaborators add entries on the same day:
 
@@ -164,6 +165,9 @@ It also adds union-merge rules to `.gitattributes`, so append-only logs (decisio
 .neuroflow/fails/*.md merge=union
 .neuroflow/preregistration/deviations.md merge=union
 .neuroflow/data-analyze/multiverse.md merge=union
+.neuroflow/tasks/**/*.md merge=neuroflow-task
 ```
+
+The last line hands task files to neuroflow's task merge driver: when two people change one task at once (one moves it, the other sets its due date), the fields merge one by one and a field both changed keeps the later edit. Your flowie and the team's hive get the same rules. The driver is set up once per clone (git keeps it in `.git/config`); `/app`, `/hive --init` and `/neuroflow:migrate` do that for you.
 
 Everything else in `.neuroflow/` should be git-tracked — it is the shared memory of your project and should be part of the repo.

@@ -1,6 +1,6 @@
 ---
 name: wiki-protocol
-description: Knowledge base skill — Karpathy-style LLM-maintained wiki at three levels (personal/flowie, project, team/hive). Handles ingest, query, lint, schema, and project-tagging workflows. Invoked by /flowie --wiki-* (personal), /wiki (project), /hive --wiki-* (team).
+description: Knowledge base skill — Karpathy-style LLM-maintained wiki at three levels (personal/flowie, project, team/hive). Handles ingest, query, lint, schema, consolidate, and project-tagging workflows. Invoked by /flowie --wiki-* (personal), /wiki (project), /hive --wiki-* (team).
 user-invocable: false
 ---
 
@@ -169,7 +169,10 @@ Append-only. Each entry starts with a consistent prefix so it's grep-parseable:
 ## [YYYY-MM-DD] lint | N issues found
 ## [YYYY-MM-DD] add | Page title
 ## [YYYY-MM-DD] schema | Updated schema.md
+## [YYYY-MM-DD] consolidate | 3 pages (1 new, 2 updated) from sessions and reasoning since 2026-10-01
 ```
+
+A `consolidate` line is also the mark the next consolidation starts from (**Consolidate workflow**).
 
 Never remove or edit past entries. Always append.
 
@@ -271,6 +274,34 @@ Show current `schema.md`. Then ask:
 
 After updating, show diff, confirm, write, commit; push as in Git sync.
 
+### Consolidate workflow (`--consolidate`)
+
+Turns what the project's memory recorded since the last consolidation into wiki knowledge: decisions with their reasons, and procedures. `/wiki --consolidate` runs it on the project wiki, `/flowie --wiki-consolidate` on the person's flowie wiki. **Never on a hive wiki:** what reaches the team is what a member shares explicitly (`/hive --wiki-ingest`). When it is due: neuroflow-core → **Command lifecycle** → Consolidation check.
+
+**Inputs** — everything after the **mark**, the last `## [YYYY-MM-DD] consolidate` line in this wiki's `log.md` (everything, without one):
+- the current project's `.neuroflow/sessions/*.md` milestone lines dated after the mark (this machine's — local tier);
+- its `.neuroflow/reasoning/*.jsonl` lines whose `at` is after the mark.
+
+With `wiki_capture: forbid` in the project's `project_config.md` frontmatter, a flowie consolidation leaves this project's memory out, and the project wiki consolidates only when the person runs `/wiki --consolidate` themselves (no reminder).
+
+**Steps:**
+1. Read `schema.md` and `index.md`. Find the mark and collect the inputs. To find the pages a claim touches, ask the recall index (neuroflow-core → **Recall index**) with `--scope project` for the project wiki, `--scope flowie` for the flowie's, then read those pages.
+2. Draft the proposal:
+   - **Decisions and their reasons** → `pages/synthesis/`: a page per topic (update the existing one), each claim with why it won and what lost.
+   - **Procedures** — how something is done here, steps that repeat → `pages/methods/` (with the **Fails integration** callout where it applies).
+   - **Every claim names its source:** a reasoning line as `(source: reasoning/data-analyze.jsonl, 2026-10-07 entry)`, a session as `(source: session 2026-10-07)`. A session is cited by its date and never quoted (**Privacy rules**).
+   - **Superseded, never deleted:** a claim a newer decision replaces stays on its page, struck through and followed by *superseded YYYY-MM-DD* and the claim that replaces it with its source — `~~Average reference~~ *superseded 2026-10-20 → REST reference (source: reasoning/data-preprocess.jsonl, 2026-10-20 entry)*`.
+   - Leave out what the wiki already says with the same source, routine steps, results and numbers from analyses (they stay in their phase files; a page may point to them) and anything about participants.
+   - Pages follow **Wiki page format** and the **Link format rule**; ask the `projects:` tags once for the whole proposal (**Project tagging**).
+3. Show the proposal as a diff: one block per page, new or changed, as a unified diff of its Markdown, and a one-line count (`3 pages: 1 new, 2 updated; 1 claim superseded`). Nothing new since the mark: say so and offer only the mark (step 5), which resets the reminder.
+4. Ask (`AskUserQuestion`): apply all · pick pages · save as a draft for later · cancel. **Write only after the person's yes in this turn.**
+5. Write the pages, update `index.md`, and append the mark to `log.md`: `## [YYYY-MM-DD] consolidate | {N} pages ({new} new, {updated} updated) from sessions and reasoning since {previous mark, or: the start}`.
+6. Commit; push as in **Git sync** (flowie: right away; project: only after the person confirms).
+
+**`--draft`** (project level; glia uses it too): steps 1–3, then the proposal goes to `.neuroflow/wiki/.pending/YYYY-MM-DD-consolidate.md` as a card (**Auto capture** — card format) with `type: consolidation`, `evidence: sessions and reasoning since {mark}`, `by: model` (or `glia`), `status: pending`, and the diff as its body. No page and no mark is written. The card waits for `/wiki --review`; accepting it (`/wiki --add --from-pending <card>`) runs steps 4–6 over the proposal — and first rebuilds it when a page it changes, or the log's last mark, changed since the draft.
+
+**`wiki_consolidate: auto`** (`~/.neuroflow/user.yaml`, the flowie only): a due flowie consolidation runs steps 1, 2, 5 and 6 without the question and ends with one line naming the pages it wrote. A project wiki is shared: it is always reviewed, whatever the setting.
+
 ---
 
 ## Auto capture (review queue)
@@ -288,7 +319,7 @@ Project level only; hive wikis are never auto-captured. The background notices, 
 ```markdown
 ---
 title: Use FDR across electrodes
-type: decision          # decision | method | concept | question — never a result
+type: decision          # decision | method | concept | question — never a result; consolidation for a --consolidate --draft
 evidence: reasoning/data-analyze.jsonl (2026-10-07 14:03 entry)
 captured: 2026-10-07T14:05
 by: mod                 # mod | model
@@ -301,7 +332,7 @@ One to three sentences, quoting the evidence.
 - Evidence is mandatory: a card names the file and the entry it comes from (paths relative to `.neuroflow/`). No evidence, no card.
 - Nothing is the normal answer: most commands queue no card.
 - Never results, never numbers from an analysis, never participant data.
-- At most two cards per command, counting the cards the mod already queued during it.
+- At most two cards per command, counting the cards the mod already queued during it. A consolidation draft (`type: consolidation`, **Consolidate workflow**) is not a capture card and does not count.
 - Skip anything already in the wiki index or already in the queue (pending, accepted or skipped).
 - A decision becomes a card only when it is reusable knowledge — why a method or parameter was chosen — not a routine step.
 

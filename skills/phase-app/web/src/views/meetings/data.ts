@@ -1,0 +1,161 @@
+// The meetings area's reads and writes: one query per route of app_area_meetings.py, live events
+// written optimistically, tasks from a meeting item, and the close. A push never starts here: what
+// waits for a shared repository goes to the push dialog, whose button is the person's yes
+// (EGRESS-CONFIRM). Live events under the live-sync consent leave on their own (the server's rule).
+
+import { signal } from '@preact/signals'
+import { postJson } from '../../api/client'
+import { boardUrl } from '../../store/data'
+import { optimistic } from '../../store/optimistic'
+import { invalidate, query, type Query } from '../../store/query'
+import { requestPush } from '../../store/tasks'
+import { toast } from '../../store/toasts'
+import type {
+  CloseResult, LiveKind, LiveResult, LiveState, MeetingDetail, MeetingsAll, OccurrenceAction, OccurrenceResult, Presence,
+  SeriesFields, SeriesResult, TaskFromItem, TaskResult,
+} from './types'
+
+const enc = encodeURIComponent
+
+export const meetingsApi = {
+  all: (): Query<MeetingsAll> => query('/api/meetings/all'),
+  detail: (level: string, file: string): Query<MeetingDetail> => query(`/api/meetings/detail?level=${enc(level)}&file=${enc(file)}`),
+  live: (level: string, file: string): Query<LiveState> => query(`/api/meetings/live?level=${enc(level)}&file=${enc(file)}`),
+  presence: (): Query<Presence> => query('/api/presence'),
+}
+
+/** The URL of a meeting's page, and of its projector. */
+export function meetingPath(level: string, file: string, projector = false): string {
+  return `/meetings/${projector ? 'projector' : 'view'}?level=${enc(level)}&file=${enc(file)}`
+}
+
+/** Whether this window follows the presenter (opt-in, per window). */
+export const following = signal(false)
+/** Each meeting's own position in this window: level|file → stop id. */
+export const ownStop = signal<Record<string, string | null>>({})
+
+export function setOwnStop(level: string, file: string, stop: string | null): void {
+  ownStop.value = { ...ownStop.value, [`${level}|${file}`]: stop }
+}
+
+const LIST: Record<string, keyof Pick<LiveState, 'notes' | 'actions' | 'decisions' | 'tensions'>> = {
+  note: 'notes', action: 'actions', decision: 'decisions', tension: 'tensions',
+}
+
+/** One live event: shown at once, written to the person's own file; Undo is not offered (append-only). */
+export function sendLive(level: string, file: string, kind: Exclude<LiveKind, 'task'>, extra: { text?: string; item?: string; on?: boolean } = {}): Promise<LiveResult | null> {
+  const q = meetingsApi.live(level, file)
+  return optimistic<LiveResult>({
+    failure: kind === 'goto' ? 'Could not share your position' : `Could not add the ${kind}`,
+    apply: () => {
+      const before = q.data.value
+      if (!before) return () => undefined
+      const me = before.me ?? 'you'
+      const at = new Date().toISOString()
+      const next: LiveState = { ...before }
+      const list = LIST[kind]
+      if (list && extra.text) next[list] = [...before[list], { id: `pending-${Date.now()}`, by: me, at, text: extra.text, task: null }]
+      if (kind === 'join') next.here = [...new Set([...before.here, me])].sort()
+      if (kind === 'leave') next.here = before.here.filter(h => h !== me)
+      if (kind === 'present') next.presenter = extra.on === false ? (before.presenter === me ? null : before.presenter) : me
+      if (kind === 'goto' && extra.item && before.presenter === me) next.position = { item: extra.item, at }
+      if (kind === 'start') next.state = 'running'
+      q.set(next)
+      return () => q.set(before)
+    },
+    request: () => postJson<LiveResult>('/api/meetings/live', { level, file, kind, ...extra }),
+    done: () => q.invalidate(),
+  })
+}
+
+let gotoTimer: ReturnType<typeof setTimeout> | null = null
+
+/** The presenter's position, sent once the person stops stepping (each event is a commit). */
+export function shareStop(level: string, file: string, item: string, wait = 500): void {
+  if (gotoTimer) clearTimeout(gotoTimer)
+  gotoTimer = setTimeout(() => {
+    gotoTimer = null
+    void sendLive(level, file, 'goto', { item })
+  }, wait)
+}
+
+/** A task from a meeting item, through tasks.py; a hive task waits for the one push at the end. */
+export async function taskFromItem(body: TaskFromItem): Promise<TaskResult | null> {
+  try {
+    const result = await postJson<TaskResult>('/api/meetings/task', body)
+    query(boardUrl(result.task_level)).invalidate()
+    meetingsApi.live(body.level, body.file).invalidate()
+    query('/api/sync').invalidate()
+    toast(`Added “${body.title}” to ${result.task_level === 'flowie' ? 'your flowie' : result.task_level}${result.sync === 'pending' ? ': it waits for the push when the meeting closes' : ''}`)
+    return result
+  } catch (error) {
+    toast(`Could not add “${body.title}”: ${error instanceof Error ? error.message : String(error)}`, { kind: 'error' })
+    return null
+  }
+}
+
+export interface CloseChoice {
+  write: boolean
+  done?: string[]
+  back?: string[]
+  decisions?: boolean
+}
+
+/** The close: a dry run first, then the write; every level left waiting for a push opens the push dialog. */
+export async function closeMeeting(level: string, file: string, choice: CloseChoice): Promise<CloseResult> {
+  const result = await postJson<CloseResult>('/api/meetings/close', { level, file, ...choice })
+  if (result.written) {
+    meetingsApi.detail(level, file).invalidate()
+    meetingsApi.live(level, file).invalidate()
+    meetingsApi.all().invalidate()
+    query('/api/sync').invalidate()
+    for (const l of new Set([level, ...result.push, ...result.moves.map(m => m.level).filter((x): x is string => !!x)])) query(boardUrl(l)).invalidate()
+    for (const l of result.push) requestPush(l)
+  }
+  return result
+}
+
+// ── recurring series ──────────────────────────────────────────────────────────────────────────
+/** After a series write: the meetings reread, and a hive change that waits offers its push (the person's yes). */
+function saved(level: string, sync: string, what: string): void {
+  invalidate('/api/meetings')
+  query('/api/sync').invalidate()
+  if (sync === 'pending') toast(`${what}: it waits for a push you confirm`, { action: { label: 'Push now', run: () => requestPush(level) } })
+  else toast(what)
+}
+
+export interface DateChange {
+  level: string
+  series: string
+  date: string
+  action: OccurrenceAction
+  reason?: string
+  location?: string
+  time?: string
+}
+
+const DONE: Record<OccurrenceAction, string> = { open: 'Opened', cancel: 'Cancelled', restore: 'Back on', set: 'Changed' }
+
+/** One date of a series: open (writes its meeting file once), cancel, restore, or another room or time. */
+export async function changeDate(body: DateChange, title: string): Promise<OccurrenceResult | null> {
+  try {
+    const result = await postJson<OccurrenceResult>('/api/meetings/occurrence', body)
+    if (result.written.length) saved(body.level, result.sync, `${DONE[body.action]}: ${title}, ${body.date}`)
+    return result
+  } catch (error) {
+    toast(`Could not change ${title} on ${body.date}: ${error instanceof Error ? error.message : String(error)}`, { kind: 'error' })
+    return null
+  }
+}
+
+/** A series added, or one changed: only what the form names changes in meetings/config.json. */
+export async function saveSeries(body: SeriesFields): Promise<SeriesResult | null> {
+  try {
+    const result = await postJson<SeriesResult>('/api/meetings/series', body)
+    saved(body.level, result.sync, `${result.created ? 'Added the series' : 'Saved the series'} “${result.series.name}”`)
+    return result
+  } catch (error) {
+    toast(`Could not save the series: ${error instanceof Error ? error.message : String(error)}`, { kind: 'error' })
+    return null
+  }
+}

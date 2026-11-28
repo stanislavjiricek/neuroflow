@@ -63,6 +63,7 @@ class ScaffoldTest(unittest.TestCase):
         self.assertTrue(set(scaffold.GITATTRIBUTES_LINES) <= set(attrs))
         ignore = (self.project / ".gitignore").read_text(encoding="utf-8").splitlines()
         self.assertTrue(set(scaffold.GITIGNORE_LINES) <= set(ignore))
+        self.assertIn(".neuroflow/glia/local/", ignore, "glia's machine-local state is never committed")
         self.assertEqual((self.project / ".claude" / "CLAUDE.md").read_text(encoding="utf-8"), scaffold.CLAUDE_BLOCK)
 
     def test_idempotent(self) -> None:

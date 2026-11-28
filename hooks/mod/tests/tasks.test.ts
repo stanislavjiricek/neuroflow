@@ -28,6 +28,7 @@ import { buttons, elements, lines } from './drawn'
 import { fakeFs } from './fakefs'
 import type { FakeFs } from './fakefs'
 import { memIo } from './memio'
+import { must, pause, stubFocus } from './strict'
 
 const HOME = '/home/me'
 const ROOT = '/work/oddball'
@@ -96,7 +97,7 @@ describe('this project', () => {
     expect(locationKey('C:\\Work\\Oddball\\', HOME)).toBe(locationKey('c:/work/oddball', HOME))
     expect(locationKey('~/code/oddball', HOME)).toBe('/home/me/code/oddball')
     expect(locationKey('/work/Oddball', HOME)).not.toBe(locationKey('/work/oddball', HOME))
-    expect(originUrl(FILES[`${ROOT}/.git/config`])).toBe('git@github.com:example-lab/oddball-eeg.git')
+    expect(originUrl(must(FILES[`${ROOT}/.git/config`], 'the project git config'))).toBe('git@github.com:example-lab/oddball-eeg.git')
     expect(originUrl('[core]\n\tbare = false\n')).toBe(null)
   })
 
@@ -130,7 +131,7 @@ describe('the task view', () => {
     expect(levelSummary(view)).toBe('project 1 · flowie 3 (2 Oddball EEG) · lab-team 2 (1 oddball-lab) · alpha-team 0 · another-team 0')
     // At hive level the flowie's name marks nothing: no name guessing across registries.
     expect(view.levels[2]?.board.columns.find(column => column.id === 'inbox')?.cards.map(card => [card.slug, card.isMine])).toEqual([['review-poster', false]])
-    const flowie = view.levels[1]
+    const flowie = must(view.levels[1], 'the flowie level')
     expect(flowie.board.done).toBe(2)
     expect(flowie.board.columns.map(column => column.id)).toEqual(['inbox', 'active', 'review'])
     expect(topCards(view).map(({ level, card }) => `${level.name}:${card.slug}`)).toEqual([
@@ -164,9 +165,9 @@ describe('the task view', () => {
       ['hive:lab-team', 'Oddball', 1],
       ['remote:github.com/example-lab/oddball-analysis', 'Oddball', 1],
     ])
-    const remote = view.levels[3]
+    const remote = must(view.levels[3], 'the remote level')
     expect([remote.kind, remote.name, remote.fetched]).toEqual(['remote', 'example-lab/oddball-analysis', '2026-10-18T20:00:00Z'])
-    expect(levelCardLine(remote.top[0], remote.kind)).toBe('Rerun @li')
+    expect(levelCardLine(must(remote.top[0], 'the remote top card'), remote.kind)).toBe('Rerun @li')
     expect(levelSummary(view)).toBe('project 0 · flowie 1 (1 Oddball) · lab-team 1 (1 Oddball) · example-lab/oddball-analysis 1')
     expect(repoKey('git@github.com:Example-Lab/Oddball.git')).toBe('github.com/example-lab/oddball')
     expect(repoKey('C:/Users/me/oddball')).toBe(null)
@@ -196,7 +197,7 @@ describe('the task view', () => {
     const flowie = view.levels.find(level => level.kind === 'flowie')
     expect(flowie?.open).toBe(1)
     expect(flowie?.board.archived).toBe(1)
-    expect(flowie?.board.columns.find(column => column.id === 'active')?.cards[0].title).toBe('Old style')
+    expect(flowie?.board.columns.find(column => column.id === 'active')?.cards[0]?.title).toBe('Old style')
   })
 
   test('a legacy file with a closed status is never open, whatever the board calls its closed columns', async () => {
@@ -290,9 +291,9 @@ describe('the boards in a session', () => {
       return { value: undefined }
     })
     on('ui.status', () => ({ value: undefined }))
-    // The person's Tab, as the engine raises it; the kit has no ring of its own, so the mod's $.ui.focus calls
-    // are not answered there (their target is checked purely: boardRingTarget).
-    on('ui.focus', () => ({}))
+    // The person's Tab, as the engine raises it, and the mod's own $.ui.focus calls are answered beneath the plugins
+    // (stubFocus); the kit has no ring of its own, so the target those calls name is checked purely: boardRingTarget.
+    stubFocus(on)
     on('turn.complete', () => ({ text: 'done' }))
     on('command.run', ($, e) => {
       seen.ran.push(`${e.command} ${e.args}`.trim())
@@ -559,7 +560,7 @@ describe('the boards in a session', () => {
     const ui = await $.ui.mount(pane('nf-board') as never)
     expect(JSON.stringify(await ui.drawn())).toContain('1: project 1')
     // /tasks --move ran in the turn: the file is in done/ now.
-    fs.files[`${ROOT}/.neuroflow/tasks/done/rerun-ica.md`] = fs.files[`${ROOT}/.neuroflow/tasks/active/rerun-ica.md`]
+    fs.files[`${ROOT}/.neuroflow/tasks/done/rerun-ica.md`] = must(fs.files[`${ROOT}/.neuroflow/tasks/active/rerun-ica.md`], 'the active task file')
     delete fs.files[`${ROOT}/.neuroflow/tasks/active/rerun-ica.md`]
     await $.turn.complete({ reason: 'answer', answer: 'moved', durationMs: 1, isAborted: false, turnId: 't1' } as never)
     expect(JSON.stringify(await ui.drawn())).toContain('1: project 0')
@@ -584,25 +585,25 @@ describe('the boards in a session', () => {
     await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
     await $.command.run({ command: 'neuroflow:tasks', args: '' } as never)
     const ui = await $.ui.mount(pane('nf-board') as never)
-    await new Promise(resolve => setTimeout(resolve, 30))
+    await pause(30)
     expect(refreshes).toEqual([['refresh', '--project', 'Oddball EEG', '--root', ROOT, '--json']])
     expect(JSON.stringify(await ui.drawn())).toContain('example-lab/oddball-analysis 1')
     await $.turn.complete({ reason: 'answer', answer: 'x', durationMs: 1, isAborted: false, turnId: 't1' } as never)
-    await new Promise(resolve => setTimeout(resolve, 30))
+    await pause(30)
     expect(refreshes.length).toBe(1)
     // r after a failed refresh: the board is read again, the network is asked again only ten minutes later
     // (a refresh that went through could run again after one).
     await clock.advance(2 * 60_000)
     await ui.press({ key: 'nf-board-refresh' })
-    await new Promise(resolve => setTimeout(resolve, 30))
+    await pause(30)
     expect(refreshes.length).toBe(1)
     await clock.advance(7 * 60_000 + 59_000)
     await ui.press({ key: 'nf-board-refresh' })
-    await new Promise(resolve => setTimeout(resolve, 30))
+    await pause(30)
     expect(refreshes.length).toBe(1)
     await clock.advance(2_000)
     await ui.press({ key: 'nf-board-refresh' })
-    await new Promise(resolve => setTimeout(resolve, 30))
+    await pause(30)
     expect(refreshes.length).toBe(2)
     await ui.unmount()
   })

@@ -3,11 +3,12 @@
 // entry, never an exception, so a broken file can only make the mod show less.
 import type { NfDeadline, NfEthics, NfLoop, NfMeeting, NfPrereg, NfScope, NfSnapshot } from '../../../types'
 import { manifestVersion } from './config'
+import { loadConsolidation } from './consolidate'
+import { countToReport, isNextMeeting, meetingDirs } from './meetings'
 import { asList, asMap, asNumber, asString, parseLegacyConfig, parseYamlSubset, splitFrontmatter } from './frontmatter'
 import type { Frontmatter } from './frontmatter'
 import type { NfIo } from './io'
-import { dirname, fold, isNetworkPath, join, toSlash } from './paths'
-import { loadPending } from './workbench'
+import { dirname, fold, isInside, isNetworkPath, join, toSlash } from './paths'
 
 /** The newest project_config schema this mod understands (neuroflow-core → C1). */
 export const KNOWN_SCHEMA = 1
@@ -19,11 +20,18 @@ const homeDir = async (io: NfIo): Promise<string | null> => {
   return home ? toSlash(home) : null
 }
 
-/** Walks up from `cwd` to the nearest folder holding .neuroflow/project_config.md (neuroflow-core → walk-up rule). */
-export const findProjectRoot = async (io: NfIo, cwd: string): Promise<string | null> => {
+/**
+ * Walks up from `cwd` to the nearest folder holding .neuroflow/project_config.md (neuroflow-core → Finding the
+ * project): it stops at the git repository root (a folder with `.git`, a folder or a worktree's file) and never looks
+ * at or above the home folder, whose ~/.neuroflow/ is the user-level folder, not project memory.
+ */
+export const findProjectRoot = async (io: NfIo, cwd: string, home: string | null = null): Promise<string | null> => {
   let dir = toSlash(cwd)
   for (let depth = 0; depth < 64; depth += 1) {
+    // The home folder and every folder above it are never a project's (isInside: home lies in `dir`, or is it).
+    if (home !== null && isInside(home, dir)) return null
     if (await io.exists(join(dir, CONFIG))) return dir
+    if (await io.exists(join(dir, '.git'))) return null
     const parent = dirname(dir)
     if (parent === dir || parent === '.') return null
     dir = parent
@@ -35,11 +43,14 @@ export const findProjectRoot = async (io: NfIo, cwd: string): Promise<string | n
 export const computeScope = async (io: NfIo, cwd: string, isInteractive: boolean): Promise<NfScope> => {
   const isHeadless = !isInteractive
   if (isNetworkPath(cwd)) return { isActive: false, reason: 'network path', root: null, isHeadless }
-  const root = await findProjectRoot(io, cwd)
-  if (root === null) return { isActive: false, reason: 'no neuroflow project here', root: null, isHeadless }
   const home = await homeDir(io)
-  if (home !== null && fold(root) === fold(home)) {
-    return { isActive: false, reason: 'the home folder is not a project', root: null, isHeadless }
+  const atHome = { isActive: false, reason: 'the home folder is not a project', root: null, isHeadless }
+  if (home !== null && fold(cwd) === fold(home)) return atHome
+  const root = await findProjectRoot(io, cwd, home)
+  if (root === null) {
+    // Below the home folder with only ~/.neuroflow/project_config.md above: that stray file is no project.
+    if (home !== null && isInside(cwd, home) && (await io.exists(join(home, CONFIG)))) return atHome
+    return { isActive: false, reason: 'no neuroflow project here', root: null, isHeadless }
   }
   const manifest = await io.read(join(root, '.claude-plugin/plugin.json'))
   if (manifest !== null && /"name"\s*:\s*"neuroflow"/.test(manifest)) {
@@ -60,7 +71,7 @@ const readStatusFile = async (io: NfIo, path: string, problems: string[]): Promi
 }
 
 const daysBetween = (fromMs: number, isoDate: string): number => {
-  const [y, m, d] = isoDate.split('-').map(Number)
+  const [y = 0, m = 1, d = 1] = isoDate.split('-').map(Number)
   const target = new Date(y, m - 1, d).getTime()
   const from = new Date(fromMs)
   const today = new Date(from.getFullYear(), from.getMonth(), from.getDate()).getTime()
@@ -73,7 +84,7 @@ export const parseTimeline = (text: string, nowMs: number): NfDeadline[] => {
   for (const line of text.split('\n')) {
     const cells = line.split('|').map(cell => cell.trim())
     if (cells.length < 3) continue
-    const date = cells[1]
+    const date = cells[1] ?? ''
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) continue
     const daysLeft = daysBetween(nowMs, date)
     if (daysLeft < 0) continue
@@ -87,8 +98,9 @@ export const parseLoopRegistry = (text: string, phase: string): NfLoop[] => {
   const out: NfLoop[] = []
   for (const line of text.split(/\r?\n/)) {
     const cells = line.split('|').map(cell => cell.trim())
-    if (cells.length < 7 || cells[1] === '' || /^name$/i.test(cells[1]) || /^-+$/.test(cells[1])) continue
-    out.push({ phase, name: cells[1], location: cells[2], iterations: cells[3], best: cells[4], status: cells[5] })
+    const [, name = '', location = '', iterations = '', best = '', status = ''] = cells
+    if (cells.length < 7 || name === '' || /^name$/i.test(name) || /^-+$/.test(name)) continue
+    out.push({ phase, name, location, iterations, best, status })
   }
   return out
 }
@@ -106,6 +118,7 @@ export const parseMeeting = (text: string, slug: string, level: NfMeeting['level
   const closed = (asString(fm.closed) ?? '').trim() !== ''
   return {
     level,
+    template: asString(fm.template),
     slug,
     title: asString(fm.title) ?? slug,
     date,
@@ -169,17 +182,24 @@ export const loadSnapshot = async (io: NfIo, root: string): Promise<NfSnapshot> 
   }
   const meetings: NfMeeting[] = []
   const home = await io.home()
-  const meetingDirs: [string, NfMeeting['level']][] = [[join(nfDir, 'meetings'), 'project']]
-  if (home) meetingDirs.push([join(toSlash(home), '.neuroflow/flowie/meetings'), 'flowie'])
-  for (const [dir, level] of meetingDirs) {
+  // The project's meetings, the flowie's and every hive clone's (phase-meeting → Meeting levels).
+  const dirs = await meetingDirs(io, nfDir, home ? toSlash(home) : null)
+  for (const { dir, level, hive } of dirs) {
     for (const entry of await io.list(dir)) {
       if (entry.isDir || !entry.name.endsWith('.md')) continue
       const text = await io.read(join(dir, entry.name))
       const meeting = text === null ? null : parseMeeting(text, entry.name.replace(/\.md$/, ''), level, nowMs)
-      if (meeting !== null && meeting.startsIn > -2 * 24 * 60 && meeting.startsIn < 2 * 24 * 60) meetings.push(meeting)
+      if (meeting !== null && meeting.startsIn > -2 * 24 * 60 && meeting.startsIn < 2 * 24 * 60) meetings.push(hive === null ? meeting : { ...meeting, hive })
     }
   }
   meetings.sort((a, b) => a.startsIn - b.startsIn)
+  // The next meeting within a day: how much waits to be reported there (the band says `· N to report`).
+  const next = meetings.find(isNextMeeting)
+  if (next !== undefined) {
+    const at = dirs.find(item => item.level === next.level && (item.hive ?? null) === (next.hive ?? null))
+    const count = at === undefined ? null : await countToReport(io, root, home ? toSlash(home) : null, next, at.dir, nowMs).catch(() => null)
+    if (count !== null) next.toReport = count
+  }
   let wikiPending = 0
   for (const entry of await io.list(join(nfDir, 'wiki/.pending'))) {
     if (entry.isDir || !entry.name.endsWith('.md')) continue
@@ -222,7 +242,7 @@ export const loadSnapshot = async (io: NfIo, root: string): Promise<NfSnapshot> 
     wikiPending,
     problems,
     loadedAt: nowMs,
-    workbench: await loadPending(io, home ? toSlash(home) : null),
+    consolidation: await loadConsolidation(io, root, home ? toSlash(home) : null, nowMs, asString(config.wiki_capture)),
   }
 }
 

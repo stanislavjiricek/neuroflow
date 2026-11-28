@@ -1,12 +1,13 @@
 // Typeahead for the typed paths into the views (the prompt.autocomplete event): phase ids after `/neuroflow:phase `,
 // the dashboard's tabs after `/neuroflow:dashboard `, levels after `--level `, hive folders after `--hive `, and after
-// `/neuroflow:tasks … --move ` the open cards of the level the line names, then the columns that card can move to.
+// `/neuroflow:tasks … --move ` the open cards of the level the line names (pointer tasks too at flowie level), then
+// the columns that card can move to, and after `--take ` the hive cards not on the flowie board yet.
 // Pure (no `$`, no file read — charter rule 20): the hook hands it the state the mod already holds, so the cards and
 // hives come once the boards have been read this session (the boards, or the dashboard's now or tasks tab).
 import type { NfTaskLevel, NfTaskView } from '../../../types'
 import { DASHBOARD_TABS } from './keys'
 import { phaseStateMark, pickerOrder } from './phases'
-import { moveTargets } from './tasks'
+import { TEAM, moveTargets, takenKeys } from './tasks'
 
 /** One typeahead row: what taking it writes over the token, and the dim line beside it. */
 export type Suggestion = { text: string; description?: string }
@@ -90,11 +91,25 @@ export const completions = (input: CompleteInput, context: CompleteContext): Sug
         .map(level => ({ text: level.name, description: `hive · ${level.open} open` }))
     }
     if (command !== 'tasks' || context.tasks === null) return []
+    // --take <slug>: the open hive cards not on the flowie board yet — of the hive --hive names, else of every hive.
+    if (last === '--take') {
+      const hive = optionValue(words, '--hive')
+      const taken = takenKeys(context.tasks)
+      return context.tasks.levels
+        .filter(level => level.kind === 'hive' && (hive === null || level.name === hive))
+        .flatMap(level => level.board.columns.flatMap(column => column.cards.map(card => ({ level, card, column: column.id }))))
+        .filter(({ level, card }) => starts(card.slug, token) && !taken.has(`${level.name.toLowerCase()}/${card.slug}`))
+        .map(({ level, card, column }) => ({ text: card.slug, description: `${card.title} · ${level.name} · ${column}` }))
+    }
     const level = namedLevel(context.tasks, words)
     if (level === undefined || level.kind === 'remote') return []
     const cards = level.board.columns.flatMap(column => column.cards.map(card => ({ card, column: column.id })))
-    // --move <slug>: the level's open cards.
-    if (last === '--move') return cards.filter(({ card }) => starts(card.slug, token)).map(({ card, column }) => ({ text: card.slug, description: `${card.title} · ${column}` }))
+    // --move <slug>: the level's open cards — at flowie level the pointers too, marked as team tasks.
+    if (last === '--move') {
+      return cards
+        .filter(({ card }) => starts(card.slug, token))
+        .map(({ card, column }) => ({ text: card.slug, description: `${card.team ? `${TEAM} team · ` : ''}${card.title} · ${column}` }))
+    }
     // --move <slug> <column>: where that card can go.
     if (words[words.length - 2] === '--move') {
       const from = cards.find(({ card }) => card.slug === last)?.column ?? null

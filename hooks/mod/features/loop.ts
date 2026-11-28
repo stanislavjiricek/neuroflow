@@ -15,6 +15,7 @@ import { appendLine, sessionLine, sessionLogPath } from '../lib/memory'
 import type { NfOptions } from '../lib/options'
 import { resolveFrom } from '../lib/paths'
 import { parseJson, runScript } from '../lib/scripts'
+import { TURN_ENDS } from '../lib/matchers'
 
 const scopeAtom = atom({ plugin: 'neuroflow', key: 'scope' } as const, null)
 const snapshotAtom = atom({ plugin: 'neuroflow', key: 'snapshot' } as const, null)
@@ -142,7 +143,7 @@ export const registerLoop = (on: On, opts: NfOptions): void => {
     return next(e)
   }).catch(($, e, next) => next(e))
 
-  on('turn.complete', { reason: ['answer', 'aborted', 'error', 'refusal'] }, async ($, e, next) => {
+  on('turn.complete', { reason: TURN_ENDS }, async ($, e, next) => {
     const result = await next(e)
     const drive = await read($, driveAtom)
     if (drive === null || e.agentId !== undefined) return result

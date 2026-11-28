@@ -23,6 +23,10 @@ writes:
   - .neuroflow/tasks/**
   - ~/.neuroflow/flowie/tasks/**
   - ~/.neuroflow/hives/{org-repo}/tasks/**
+  - .neuroflow/meetings/tensions.md
+  - ~/.neuroflow/flowie/meetings/tensions.md
+  - ~/.neuroflow/hives/{org-repo}/meetings/tensions.md
+  - .neuroflow/reasoning/*.jsonl            # --close: the meeting's decisions, after one confirmation
   - .neuroflow/sessions/YYYY-MM-DD.md
 lifecycle: light
 produces:
@@ -35,13 +39,19 @@ next:
 
 First-class meeting management for neuroflow. Distinct from `/notes` (which captures unstructured live input) — `/meeting` is for planned meetings with agenda, attendees, calendar integration, and action-item-to-task conversion.
 
-Read the `neuroflow:phase-meeting` skill first. Then follow the neuroflow-core lifecycle — open with its version notice when the project's `plugin_version` is missing or older than the running neuroflow's version in `${CLAUDE_PLUGIN_ROOT}/.claude-plugin/plugin.json` (**Command lifecycle**, step 3). Action items are converted to tasks following the canonical board spec in `/tasks` (`commands/tasks.md`) — `/tasks` owns the 3-tier task model.
+Read the `neuroflow:phase-meeting` skill first. Then follow the neuroflow-core lifecycle where there is a project (Step 0) — open with its version notice when the project's `plugin_version` is missing or older than the running neuroflow's version in `${CLAUDE_PLUGIN_ROOT}/.claude-plugin/plugin.json` (**Command lifecycle**, step 3). Action items are converted to tasks following the canonical board spec in `/tasks` (`commands/tasks.md`) — `/tasks` owns the 3-tier task model.
 
 ---
 
-## Step 0 — Check for .neuroflow/
+## Step 0 — With or without a project
 
-If `.neuroflow/` does not exist, stop and tell the user to run `/neuroflow` first.
+Meetings live at three levels, and two of them are not a project's: a flowie meeting (`~/.neuroflow/flowie/meetings/`) and a hive meeting (`~/.neuroflow/hives/{org-repo}/meetings/`). So `/meeting` works from any folder: never stop because no `.neuroflow/` is found (neuroflow-core → Command lifecycle, Finding the project).
+
+Without a project:
+
+- **Level:** the default is the flowie if it exists, else the hive when exactly one is joined. With neither, say that a meeting needs a level, and point to `/flowie` (personal), `/hive --init` (team) or `/neuroflow` (a project here).
+- **Project-level meetings:** `--level project`, and a meeting file under a project's `.neuroflow/`, need a project. Say so and offer `/neuroflow`.
+- **What is skipped:** the steps that read this project's `.neuroflow/` (its phase, tasks, timeline and reasoning in `--prepare`; its collaborators in attendee resolution), and the session line.
 
 ---
 
@@ -54,13 +64,18 @@ If no flag given: default to `--list` if any meeting files exist, otherwise `--n
 | `--new` | Schedule a new meeting |
 | `--prepare <slug>` | Prepare agenda with project context |
 | `--notes <slug>` | Take live notes into the meeting file (same capture format as `/notes`) |
+| `--live <slug>` | Run the meeting live: notes, the agenda item by item, action items written as tasks at once, one push at the end |
+| `--tension "text"` | Note something to discuss at the next meeting (`meetings/tensions.md` at the level) |
 | `--view <slug>` | Show meeting file with task status inline |
-| `--list` | List meetings at current level — next upcoming and not-yet-closed first |
+| `--list` | List meetings at current level — next upcoming and not-yet-closed first, then the coming dates of every series |
+| `--cancel <series> <date> ["reason"]` | Cancel one date of a recurring series (`scripts/meeting_series.py`); `--restore <series> <date>` undoes it |
+| `--room <series> <date> <room>` | Another room for one date of a series |
+| `--move <series> <date> <HH:MM>` | Another time for one date of a series, on the same day |
 | `--invite <slug>` | (Re)send calendar invites — only after the person confirms the recipient list |
-| `--close <slug>` | Finalize meeting and convert action items to tasks (`scripts/meeting_close.py`, dry run first) |
-| `--init` | Set up recurring meeting templates |
+| `--close <slug>` | Finalize the meeting: action items become tasks (`scripts/meeting_close.py`, dry run first), reported tasks move on, tensions get an outcome, decisions go to the reasoning log |
+| `--init` | Set up recurring meeting templates; one with a weekday, time and every 1 or 2 weeks is a series whose dates come on their own |
 
-Parse `--level project|flowie|hive` (default: `project`).
+Parse `--level project|flowie|hive` (default: `project` inside a project; outside one, Step 0).
 
 ---
 
@@ -72,7 +87,7 @@ Follow the instructions in `neuroflow:phase-meeting` for the selected mode.
 
 ## Step 3 — Session log
 
-Append to `.neuroflow/sessions/YYYY-MM-DD.md` (canonical format — neuroflow-core → Command lifecycle):
+If there is a project, append to `.neuroflow/sessions/YYYY-MM-DD.md` (canonical format — neuroflow-core → Command lifecycle):
 
 ```
 ## HH:MM — [meeting] --{mode}: {one-line summary}
@@ -80,6 +95,7 @@ Append to `.neuroflow/sessions/YYYY-MM-DD.md` (canonical format — neuroflow-co
 
 Examples:
 ```
+## 08:45 — [meeting] --cancel weekly-lab 2026-12-07: cancelled (lab retreat)
 ## 09:00 — [meeting] --new: created Weekly Lab Meeting 2026-04-20 (hive level), sent invites to 4 attendees
 ## 09:30 — [meeting] --prepare weekly-lab-2026-04-20: populated agenda with 3 active tasks and 2 hive directions
 ## 10:00 — [meeting] --close weekly-lab-2026-04-20: created 3 project tasks from action items

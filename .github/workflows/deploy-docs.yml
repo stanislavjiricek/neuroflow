@@ -53,6 +53,31 @@ jobs:
           fi
           echo "Fetched neuroflow-en.mp4 from the intro-video release ($size bytes)."
 
+      # Every release from 0.2.32 on has a What's new video, published like the intro video: the asset
+      # whats-new-X.Y.Z.mp4 of the GitHub Release whats-new-X.Y.Z. Its chapters file in git says it is due;
+      # without that file (an older release) there is nothing to fetch. scripts/automation/release_video.py.
+      - name: Fetch the What's new video
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(python -c "import json; print(json.load(open('.claude-plugin/plugin.json'))['version'])")
+          name="whats-new-${version}"
+          if [ ! -f "docs/assets/video/${name}.json" ]; then
+            echo "No What's new video for ${version}: none is due."
+            exit 0
+          fi
+          if ! gh release download "${name}" --repo ${{ github.repository }} \
+              --pattern "${name}.mp4" --dir docs/assets/video; then
+            echo "::error title=What's new video not fetched::Could not download ${name}.mp4 from the ${name} release of ${{ github.repository }}. Upload it (gh release create ${name} ${name}.mp4, or gh release upload ${name} ${name}.mp4 --clobber), then run this workflow again. The live site is unchanged."
+            exit 1
+          fi
+          size=$(stat -c %s "docs/assets/video/${name}.mp4")
+          if [ "$size" -lt 1000000 ]; then
+            echo "::error title=What's new video too small::${name}.mp4 is only $size bytes. Upload the full file again, then run this workflow again. The live site is unchanged."
+            exit 1
+          fi
+          echo "Fetched ${name}.mp4 ($size bytes)."
+
       - name: Build documentation
         run: mkdocs build --strict
 

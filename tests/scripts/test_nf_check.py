@@ -248,6 +248,18 @@ class CleanProjectTests(Base):
         self.assertEqual(statuses["NF8"], "skipped")  # no pii_scan.py in the fixture plugin
         self.assertEqual(nf.exit_code(found, nf.WARN), 0)
 
+    def test_a_task_owned_by_the_agent_is_clean(self):
+        """owner: agent and its block (commands/tasks.md → The agent as an assignee) raise nothing."""
+        write(self.project, {".neuroflow/tasks/active/plot-erps.md":
+                             '---\ntitle: "Plot ERPs"\nstatus: active\nowner: agent\ncreated: 2026-10-01\nupdated: 2026-10-02\n'
+                             'agent:\n  mode: session\n  tools: ["Read", "Bash(python scripts/qc/*)"]\n'
+                             '  limits: [{"metric": "usd", "max": 2, "per": "run"}]\n  data: none\n---\n\nPlot them.\n'})
+        found, _ = nf.run_checks(self.ctx())
+        self.assertEqual([f for f in found if f.severity != nf.INFO], [])
+        fm, _, error = nf.split_frontmatter((self.project / ".neuroflow/tasks/active/plot-erps.md").read_text(encoding="utf-8"))
+        self.assertIsNone(error)
+        self.assertEqual((fm["owner"], fm["agent"]["mode"], fm["agent"]["data"]), ("agent", "session", "none"))
+
 
 class NF1Tests(Base):
     def test_unlisted_and_missing_entries(self):
@@ -316,17 +328,13 @@ class NF2Tests(Base):
         self.set_config(CONFIG.replace("default_mode: critic", "default_mode: critic\nwiki_capture: forbid"))
         self.assertNotIn("wiki", self.messages("NF2"))
 
-    def test_the_workbench_opt_in_and_the_personal_switch(self):
-        for policy in ("allow", "allow-names", "forbid"):
-            self.set_config(CONFIG.replace("default_mode: critic", f"default_mode: critic\nworkbench_mirror: {policy}"))
-            self.assertNotIn("workbench", self.messages("NF2"))
-        self.set_config(CONFIG.replace("default_mode: critic", "default_mode: critic\nworkbench_mirror: everyone"))
-        self.assertIn("`workbench_mirror: everyone` must be allow, allow-names or forbid", self.messages("NF2"))
-        self.set_config(CONFIG.replace("default_mode: critic", "default_mode: critic\nworkbench: on\nworkbench_levels: [flowie]"))
-        found = [f for f in self.findings("NF2") if "personal workbench" in f.message]
+    def test_keys_of_the_removed_workbench_are_named_for_migrate(self):
+        self.assertNotIn("workbench", self.messages("NF2"))
+        self.set_config(CONFIG.replace("default_mode: critic", "default_mode: critic\nworkbench_mirror: allow\nworkbench: on"))
+        found = [f for f in self.findings("NF2") if "removed claude.ai workbench" in f.message]
         self.assertEqual(len(found), 1)
-        self.assertIn("`workbench`, `workbench_levels`", found[0].message)
-        self.assertIn("~/.neuroflow/user.yaml", found[0].message)
+        self.assertIn("`workbench`, `workbench_mirror`", found[0].message)
+        self.assertIn("/neuroflow:migrate", found[0].fix)
 
 
 FREEZE = REPO / "skills" / "phase-preregistration" / "scripts" / "freeze.py"

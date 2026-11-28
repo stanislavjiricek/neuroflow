@@ -1,10 +1,11 @@
 name: mod-canary
 
-# Weekly: the neuroflow mod against the newest Claude Code release. Function hooks are an early-access
-# API that changes between releases; this finds a break before users do (docs/concepts/mods.md).
+# Daily: the neuroflow mod against the newest Claude Code release. Function hooks are an early-access
+# API that changes between releases; this finds a break the day it ships, before users do
+# (docs/concepts/mods.md). A failure opens one issue per release; the first green run closes them.
 on:
   schedule:
-    - cron: "17 5 * * 1"
+    - cron: "17 5 * * *"
   workflow_dispatch:
 
 permissions:
@@ -33,6 +34,10 @@ jobs:
       - name: Validate the plugin and its hooks module
         run: claude plugin validate .
 
+      - name: Mod types (no TypeScript error against this Claude Code)
+        if: ${{ !cancelled() }}
+        run: python scripts/automation/mod_types.py
+
       - name: Mod tests
         if: ${{ !cancelled() }}
         run: claude plugin test .
@@ -50,7 +55,20 @@ jobs:
           run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           title="mod canary: the neuroflow mod fails on Claude Code ${version}"
           if gh issue list --state open --search "${title} in:title" --json number --jq 'length' | grep -qx 0; then
-            gh issue create --title "${title}" --body "The weekly canary failed on Claude Code ${version}: ${run_url}
+            gh issue create --title "${title}" --body "The daily canary failed on Claude Code ${version}: ${run_url}
 
           Until it is fixed, users on that release can set the mod's runtime to off (/plugin → Installed → neuroflow → Configure options); the plugin keeps working without it." || true
           fi
+
+      - name: Close the canary issues once the newest release passes
+        if: ${{ success() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(claude --version 2>/dev/null | head -n 1)"
+          run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          gh issue list --state open --search "mod canary: the neuroflow mod fails on Claude Code in:title" \
+              --json number,title --jq '.[] | select(.title | startswith("mod canary: the neuroflow mod fails on Claude Code")) | .number' |
+            while read -r number; do
+              gh issue close "$number" --comment "The canary passes on Claude Code ${version}: ${run_url}" || true
+            done

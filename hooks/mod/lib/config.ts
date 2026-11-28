@@ -16,8 +16,8 @@ export const setConfigKey = (configText: string, key: string, value: string): st
     if (end < 0) return null
     const at = lines.findIndex((line, index) => index > 0 && index < end && keyLine.test(line))
     if (at >= 0) {
-      const comment = /(\s+#.*)$/.exec(lines[at])
-      lines[at] = `${key}: ${value}${comment ? comment[1] : ''}`
+      const comment = /(\s+#.*)$/.exec(lines[at] ?? '')
+      lines[at] = `${key}: ${value}${comment?.[1] ?? ''}`
     } else {
       lines.splice(end, 0, `${key}: ${value}`)
     }

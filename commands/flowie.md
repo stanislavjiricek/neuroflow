@@ -18,6 +18,9 @@ reads:
   - ~/.neuroflow/flowie/wiki/index.md
   - ~/.neuroflow/flowie/wiki/log.md
   - ~/.neuroflow/flowie/wiki/pages/**
+  - .neuroflow/sessions/*.md                 # --wiki-consolidate
+  - .neuroflow/reasoning/*.jsonl             # --wiki-consolidate
+  - ~/.neuroflow/user.yaml                   # wiki_consolidate and the consolidation thresholds
   - ~/.neuroflow/local-projects.json
   - ~/.neuroflow/flowie-sync.log
   - skills/wiki-protocol/SKILL.md
@@ -52,7 +55,7 @@ Personal research OS for neuroflow. Links the current project to a private GitHu
 
 The `flowie` directory at `~/.neuroflow/flowie/` **is the git repo itself** — cloned from GitHub. GitHub is canonical. Pull before every read, push after every write.
 
-Read the `neuroflow:phase-flowie` skill first. For any `--wiki-*` mode, also read the `neuroflow:wiki-protocol` skill. Then follow the neuroflow-core lifecycle: read `project_config.md` (and open with the version notice when the project's `plugin_version` is missing or older than the running neuroflow's version in `${CLAUDE_PLUGIN_ROOT}/.claude-plugin/plugin.json` — **Command lifecycle**, step 3) and `flow.md` before starting.
+Read the `neuroflow:phase-flowie` skill first. For any `--wiki-*` mode, also read the `neuroflow:wiki-protocol` skill. Then follow the neuroflow-core lifecycle where there is a project (Step 0): read `project_config.md` (and open with the version notice when the project's `plugin_version` is missing or older than the running neuroflow's version in `${CLAUDE_PLUGIN_ROOT}/.claude-plugin/plugin.json` — **Command lifecycle**, step 3) and `flow.md` before starting.
 
 Flowie is fully optional. Nothing breaks if it is not set up.
 
@@ -89,15 +92,20 @@ Never use a staging/remote-sync subdirectory. The flowie directory is the repo.
 
 ---
 
-## Step 0 — Check for .neuroflow/
+## Step 0 — With or without a project
 
-If `.neuroflow/` does not exist, stop and tell the user to run `/neuroflow` first.
+The flowie is personal and lives at `~/.neuroflow/flowie/`, so `/flowie` works from any folder: never stop because no `.neuroflow/` is found (neuroflow-core → Command lifecycle, Finding the project). Without a project, every mode runs, including the first setup, except two that change a project:
+
+- `--link` connects this project to the flowie. Say that it needs a project folder, and offer (AskUserQuestion) to run `/neuroflow` here first, or to stop.
+- The phase sync (called by `/phase`) runs only inside a project.
+
+Without a project, skip every read and write of a project's `.neuroflow/` below — its config, `flow.md`, reasoning logs and the session line at the end — and say nothing about it unless the person asks.
 
 ---
 
-## Step 1 — Read project state
+## Step 1 — Read the state
 
-Read `.neuroflow/project_config.md` and `.neuroflow/flow.md`.
+If there is a project, read `.neuroflow/project_config.md` and `.neuroflow/flow.md`.
 
 Check whether `~/.neuroflow/flowie/` exists:
 
@@ -195,6 +203,8 @@ git clone --depth 1 https://github.com/{username}/flowie ~/.neuroflow/flowie
 
 After cloning, scaffold any missing files/folders from the spec below without overwriting existing content. If `.gitignore` exists but does not list `integrations.json`, append that line.
 
+Either way, once `~/.neuroflow/flowie/` is a clone: make sure its `.gitattributes` holds the merge rules `tasks/**/*.md merge=neuroflow-task` and `app/**/*.jsonl merge=union` (append the missing ones), and set up the task merge driver: `python <neuroflow-core skill base dir>/scripts/merge_task.py --install --repo ~/.neuroflow/flowie --json` (neuroflow-core → **Merge safety**; exit `0` done, `2` say why). It writes only the clone's `.git/config`.
+
 **If creating a new repo** (Step 2b created one):
 
 Create `~/.neuroflow/flowie/` and scaffold the full structure:
@@ -203,6 +213,7 @@ Create `~/.neuroflow/flowie/` and scaffold the full structure:
 ~/.neuroflow/flowie/
   .flow                          ← root index (neuroflow convention)
   .gitignore                     ← integrations.json (never synced)
+  .gitattributes                 ← the merge rules (neuroflow-core → Merge safety)
   profile.md                     ← research identity template
   ideas.md                       ← cross-project hypotheses template
   sync.json
@@ -423,6 +434,7 @@ flowie — what would you like to do?
   --wiki-lint   Health-check the wiki — orphans, contradictions, stale pages
   --wiki-add    Manually create or update a wiki page
   --wiki-schema View or update the wiki's operating conventions
+  --wiki-consolidate  Turn this project's sessions and decisions since the last consolidation into wiki pages
 ```
 
 Wait for the user to choose.
@@ -515,6 +527,8 @@ Pull (Git operations pattern). If the pull succeeds, report what changed (use `g
 - If nothing changed, report "No changes to pull."
 - If there are changes, show a brief diff summary.
 
+Then move the pointer tasks after their hive tasks (pull the hives first, as at the start of every command): `python <neuroflow-core skill base dir>/scripts/tasks.py realign --json` (`/tasks` → **Pointer tasks**). It commits the moves itself; the Push step pushes them. Exit 1 lists pointers that lead nowhere: name them.
+
 If the pull stops on a conflict, run `git -C ~/.neuroflow/flowie rebase --abort`, show the conflicting files with both versions side by side (local vs `git -C ~/.neuroflow/flowie show @{u}:{path}`), and agree each one with the person. Then pull again, write the agreed version of each conflicting file, `git add` it and `git rebase --continue` — never pick a side silently, and push nothing before the rebase is finished (phase-flowie → GitHub sync protocol).
 
 ### Unresolved conflict
@@ -602,7 +616,7 @@ Do not write anything during `--credentials`. This is a read-only display mode.
 
 ## Mode: --link
 
-**Trigger:** user runs `/flowie --link` or selects "Link this project to your flowie profile".
+**Trigger:** user runs `/flowie --link` or selects "Link this project to your flowie profile". Needs a project (Step 0).
 
 Pull first (Git operations pattern).
 
@@ -686,7 +700,7 @@ Do not write anything during `--view`.
 
 Pull first (Git operations pattern).
 
-Read all files in `~/.neuroflow/flowie/`. Also read `.neuroflow/project_config.md` and any reasoning logs in `.neuroflow/reasoning/` to gather additional signal about how the user thinks.
+Read all files in `~/.neuroflow/flowie/`. If there is a project, also read `.neuroflow/project_config.md` and any reasoning logs in `.neuroflow/reasoning/` to gather additional signal about how the user thinks.
 
 Generate a short "who you are" paragraph — 4 to 6 sentences — describing the user's intellectual identity from the evidence available. (This length is intentional: short enough for the user to read and confirm in one pass, long enough to capture the two or three most distinctive traits without flattening nuance into a single generic line.)
 
@@ -902,6 +916,7 @@ wiki — personal knowledge base
   --wiki-lint     Health check
   --wiki-add      Create a page manually
   --wiki-schema   View/edit wiki conventions
+  --wiki-consolidate  Sessions and decisions → wiki pages
 ```
 
 If `wiki/` does not exist: tell the user and offer to initialize via `--wiki-schema`.
@@ -944,6 +959,14 @@ Load `neuroflow:wiki-protocol` skill. Follow the **Add workflow** defined there.
 
 Load `neuroflow:wiki-protocol` skill. Follow the **Schema workflow** defined there. If `wiki/` does not exist, run **Initialization** to scaffold the full structure and generate a starter `schema.md` through a brief interview.
 
+### Mode: --wiki-consolidate
+
+Load `neuroflow:wiki-protocol` skill. Follow the **Consolidate workflow** defined there at `level: flowie`: the inputs are the current project's `.neuroflow/sessions/` and `.neuroflow/reasoning/` since the last `## [date] consolidate` line in `wiki/log.md`, and the pages it proposes are the person's own knowledge — methods and reasoning that travel across projects, not this project's internals. Without a project (Step 0) there is nothing to consolidate: say so. A project with `wiki_capture: forbid` is left out.
+
+- By default the proposal is shown as a diff and written only after the person's yes; then Sync as for every wiki write.
+- With `wiki_consolidate: auto` in `~/.neuroflow/user.yaml`, it writes without the question and reports in one line which pages it wrote (the flowie is the person's own; a project wiki never consolidates this way).
+- No `--draft` here: the draft queue (`.pending/`) is the project wiki's.
+
 ---
 
 ## Phase sync (called programmatically by /phase)
@@ -978,7 +1001,7 @@ If any step fails (file not found, JSON parse error), fail silently and log the 
 
 ## At end
 
-Append to `.neuroflow/sessions/YYYY-MM-DD.md` (canonical format — neuroflow-core → Command lifecycle):
+If there is a project, append to `.neuroflow/sessions/YYYY-MM-DD.md` (canonical format — neuroflow-core → Command lifecycle):
 
 ```
 ## HH:MM — [flowie] {mode}: {brief summary of what happened}

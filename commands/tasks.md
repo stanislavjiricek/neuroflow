@@ -11,15 +11,12 @@ reads:
   - ~/.neuroflow/flowie/projects/projects.json
   - ~/.neuroflow/hives/{org-repo}/projects/projects.json   # which lab project this repo is in that hive
   - ~/.neuroflow/boards/                    # --project: cached boards of the project's other repositories
-  - ~/.neuroflow/workbench/                 # pending.json: changes waiting on the claude.ai workbench
-  - ~/.neuroflow/flowie/workbench.json      # --apply-web: the workbench record
 writes:
   - ~/.neuroflow/boards/                    # --project refreshes it (machine-local, never synced)
   - .neuroflow/tasks/
   - ~/.neuroflow/flowie/tasks/
   - ~/.neuroflow/hives/{org-repo}/tasks/
-  - ~/.neuroflow/workbench/                 # --apply-web: pending.json and ledger.json (machine-local)
-  - ~/.neuroflow/flowie/workbench.json      # --apply-web: the record's copy of the page's preferences
+  - ~/.neuroflow/app/ai/                    # --agent: the agent's queue, run ledger and worktrees (machine-local)
   - .neuroflow/sessions/YYYY-MM-DD.md
 lifecycle: light
 produces:
@@ -73,6 +70,8 @@ created: 2026-08-13
 updated: 2026-08-14             # set on every change, moves included
 project: Oddball EEG            # flowie and hive levels — which project the task belongs to
 source: project:meetings/2026-08-12-lab-meeting.md   # optional — {level}:{path under that level's root}
+meeting_item: update            # optional — update | tension: how the next meeting takes it (/meeting); absent means update
+meeting_note: "done for all 30 subjects"   # optional — one line for that meeting: the news, or the question
 ---
 
 Free-form task notes below the frontmatter.
@@ -80,9 +79,121 @@ Free-form task notes below the frontmatter.
 
 - **Slug** — the file name and the task's id. Built from the title: lowercase ASCII, accents dropped, every other run of characters → `-`, at most 40 characters (`task` if nothing is left). If `{slug}.md` already exists in any column of that level, append `-2`, `-3`, … Never rename or renumber a slug once written.
 - **`status` mirrors the folder.** If they disagree, the folder wins; fix `status` on the next write.
-- **`owner`** is a handle from the roster: `collaborators:` in `project_config.md`, the hive's `members.md`, or the person's own flowie handle. If a name does not match the roster, ask — never invent a handle or an email address.
+- **`owner`** is a handle from the roster: `collaborators:` in `project_config.md`, the hive's `members.md`, or the person's own flowie handle. If a name does not match the roster, ask — never invent a handle or an email address. `agent` is a reserved handle that is always on the roster: Claude as the assignee (**The agent as an assignee**, below). No person takes it as their handle.
 - **No machine-local paths** (`C:/Users/…`, `/home/…`) in task files: flowie and hive tasks sync to other machines and people. Refer to projects by name (`project:`), to files by repo-relative path.
 - **Legacy files** (`{id}-{slug}.md` flat in `tasks/`, or `id:` / `assignee:` / `responsible:` / `level:` keys) stay readable: read `assignee` or `responsible` as `owner` and `status` as the column (`archived` = `archive`). The next write to such a task moves it into its column folder under its slug and writes the keys above. If `assignee`, `responsible` and `owner` name different people, ask who owns the task before that write — never drop a person. If its name has to change (a `-2` suffix, or a file name that is not a slug), update the `blocked_by` entries at that level that name it.
+
+## Pointer tasks
+
+A hive task you want on your own flowie board, with private notes, is a **pointer**, never a copy. A copy drifts at once (status, due, title) and two-way syncing would need a push to the team for every private move.
+
+```markdown
+---
+ref: hive:example-lab/hive#rerun-ica
+created: 2026-11-27
+---
+
+Private notes. They stay in the flowie only.
+```
+
+- **Its fields:** a pointer has no `status`, `title`, `due`, `owner` or `project` of its own. Every field is read from the hive task in the local clone (pull it first). It names the hive task by its slug, which is never renamed, so it survives every move.
+- **Its column** is the hive task's column; the hive always wins. The file sits in a column folder like any task. When a teammate moves the hive task, `python <neuroflow-core skill base dir>/scripts/tasks.py realign --json` moves the pointer after it, in one commit (`/flowie --sync` and the flowie board run it). Exit 1 there names pointers that lead nowhere.
+- **Taking one:** `--take {slug} [--hive {org-repo}]` at flowie level runs `tasks.py take --hive {org-repo} --slug {slug} --json`. It writes the pointer in the hive task's column and commits it. `needs_push`: sync the flowie as in Moves. Exit 1: the slug is not in that hive, or it is already on your board.
+- **Moving one:** `--move` and `--done` on a pointer move the hive task, through `tasks.py move` at flowie level, which then moves the pointer after it. The result's `pointer.hive` is the hive's own move: its commit is pushed only after the person's yes (At end). Private notes never reach the hive.
+- **States** (`tasks.py board --level flowie --json` reads them all):
+  - `ok`;
+  - `closed`: the hive task is in `done` or `archive`, so the pointer shows as done;
+  - `unresolved`: the hive is not cloned here; show it in the footer as *1 team task not reachable here*;
+  - `dangling`: the hive task is gone; `projects.py check` reports it as `dangling-ref`, and the person removes or repoints it.
+- **Drawn with** `⬡` and the word *team* in the board's footer.
+- **An older copy** of a hive task (the same slug and title) becomes a pointer through `/neuroflow:migrate`, after the person's yes. Its notes are kept, and the hive's values win.
+
+## The agent as an assignee
+
+A project task can be given to Claude: `owner: agent` plus an `agent:` block that says how the work runs.
+
+```markdown
+---
+title: "Plot the grand-average ERPs"
+status: ready
+owner: agent                    # the reserved handle
+created: 2026-11-28
+updated: 2026-11-28
+agent:
+  mode: background              # session: in the live Claude Code session; background: a headless claude -p run
+  tools: ["Read", "Glob", "Grep", "Edit", "Write"]       # the allowed tools; Bash only with a pattern
+  limits: [{"metric": "turns", "max": 40, "per": "run"}, {"metric": "minutes", "max": 30, "per": "run"}]
+  data: none                    # none | pseudonymised | participant: what the run may read
+---
+
+Instructions for the agent, in the task's notes.
+```
+
+- **Writing it:** only through `tasks.py`, which checks the block: `add --owner agent` writes the defaults above,
+  `edit --set owner=agent [--set 'agent={…JSON…}']` assigns, and `edit --set owner={handle}` takes the task back and
+  drops the block. Project level only. The lists are JSON, which is valid YAML. The limits use glia's limit model
+  (neuroflow-core → **glia**: `metric` `runs | turns | tokens | usd | minutes | files`, `per`, `scope`, `on_hit`).
+  The tools follow glia's rules: no bare `Bash`, no `git push` or `git commit`, no web or MCP tools. Exit `1` names a
+  refused value, and nothing is written.
+- **Assigning** is the person's act: in the app (the board's `Shift+A`, the task drawer, quick capture with `@agent`), or here
+  with `edit` as above after their yes. A task that comes in with `owner: agent` from a teammate's push does not start
+  on this machine on its own.
+- **The run** works on its own branch `agent/{slug}`, in a git worktree outside the project folder, never on the main
+  branch and never in the person's checkout. The model never commits and never pushes: the app (or `agent-done`
+  below) commits the worktree to that branch. It never writes the flowie or a hive. `ai_processing` gates what it may
+  read: a `data` the project's ethics status does not allow is refused before the run starts (neuroflow-core →
+  **Participant data**). The run follows the neuroflow command that fits the task's `phase`.
+- **The board:** `ready` or `inbox` while it waits, `active` while it runs, `review` when it is done. Review shows a
+  summary, the diff of `agent/{slug}` against where it started, and the questions the agent could not answer. They
+  are also appended to the task's notes under `## Agent run {n} — {date}`. The person accepts (the branch is merged
+  into their current branch, the task goes to `done`), asks for changes (a follow-up run with their comments), or
+  rejects (the branch is deleted, the task goes back to where it was, without an owner).
+- **Outcomes:** a run ends in one of five outcomes, which the agent names in the closing sections of its answer —
+  `## Outcome` (one word), `## Summary`, `## Open questions`, `## Follow-up tasks` (one `- title — note` line each),
+  `## For the meeting` (`update: …`, `tension: …` or `question: …`) and `## Blocked because` — or with `agent-done`'s
+  flags below. The app (or `agent-done`) writes each through `tasks.py`, commits nothing on the person's branch and
+  pushes nothing:
+  - `review` — the task goes to `review`;
+  - `meeting` — `meeting_item` and `meeting_note` are set (a question for the meeting is a `tension` there) and the
+    task goes to `review`;
+  - `followup` — each follow-up becomes a draft task in this project's `inbox`, without an owner, its notes saying
+    *From the agent's run on {slug}*; the task goes to `review`;
+  - `blocked` — the reason goes into the notes, the task stays in `active` and the queue entry is `blocked` until the
+    person answers (a run again with their words), retries, rejects or takes it back;
+  - `question` — the questions become one line `kind: question` of the machine-local inbox
+    (`~/.neuroflow/app/inbox.jsonl`, never the flowie, which syncs on its own); the task goes to `review`.
+
+  An outcome word the app does not know, a `meeting` without its line, a `followup` without a task and a `question`
+  without a question all read as `review`; a run that did not finish is only reviewed.
+- **The queue:** tasks wait for the agent in assignment order and run one at a time, unless the person allows more
+  in the app. The queue is machine-local (`~/.neuroflow/app/ai/`) and spans every project of this machine: the app
+  names a project by its card id in `~/.neuroflow/local-projects.json`, never by a folder. With a daily budget
+  (`agent_budget_usd_day`, set in the app), nothing new starts in the background once the day's runs cost that much,
+  and a run may spend at most what is left of the day.
+- **Where a task goes:** the app gives a task to the project's live Claude Code session when the neuroflow mod's
+  heartbeat for it is fresh (through the bridge, as `--agent {slug}` below), else to the background queue; the person
+  can choose either.
+
+### `--agent {slug}`: a session-mode task, in this session
+
+The app sends `/neuroflow:tasks --agent {slug}` through the bridge for a task whose `mode` is `session`, and the
+person starts it here. `<phase-app>` means `python <phase-app skill base dir>/scripts/app_area_ai.py`:
+
+1. `<phase-app> agent-start --root . --slug {slug} --json`. It checks the task (`owner: agent`, a `session` block, a
+   git repository), checks `ai_processing` for the block's `data`, creates the worktree on `agent/{slug}`, moves the
+   task to `active`, and prints `{worktree, branch, prompt, tools, limits}`. Exit `1`: a finding, nothing changed:
+   show it and stop. Exit `2`: show the error and stop.
+2. Do the work in `worktree` only, as `prompt` says, with the tools in `tools` and within `limits`. Follow the command
+   of the task's phase. Never commit and never push. Leave the flowie and the hives alone.
+3. `<phase-app> agent-done --root . --slug {slug} --summary "{what you did}" [--question "{one open question}" …]
+   [--outcome review|meeting|followup|blocked|question] [--followup "{title} — {note}" …]
+   [--meeting-item update|tension|question --meeting-note "{one line}"] [--reason "{why you could not go on}"] --json`.
+   Pick the outcome as in **Outcomes** above (default `review`): `followup` needs at least one `--followup`, `question`
+   at least one `--question`, `meeting` a `--meeting-note`, `blocked` a `--reason`. It commits the worktree to
+   `agent/{slug}`, writes the outcome (the task to `review`, or kept in `active` when blocked) and appends the summary,
+   the questions and the outcome to its notes. Exit `0`: say the one line it prints. Exit `1`: a flag the outcome does
+   not take or a missing one, nothing changed: fix the flags and run it again. The person reviews in the app, or with
+   `git diff {base}...agent/{slug}`.
 
 ## Columns
 
@@ -111,18 +222,24 @@ boards again, `q` closes. Any argument (`--list`, `--add`, `--move`, `--level`, 
 |---|---|
 | *(none)* | Render the board for the chosen level |
 | `--list` | Flat list for the chosen level — for narrow screens, or when the person asks for a list: grouped by column, then by `due` (soonest first, undated last) |
-| `--add "title"` | Create a task in `inbox`. Ask for owner, due date or phase only if the person's phrasing implies them; at flowie and hive levels, ask which project if it is not obvious from the current repo |
+| `--add "title"` | Create a task in `inbox`. Ask for owner, due date or phase only if the person's phrasing implies them. At flowie and hive levels, `project:` is This project's card `id`. Without a linked card, ask which project, listing the registered cards. Never write a repository or folder name. Write it with `python <neuroflow-core skill base dir>/scripts/tasks.py add --level {level} [--hive {org-repo}] --title "{title}" [--owner {handle}] [--due YYYY-MM-DD] [--phase {id}] [--project {card id}] --json` (from the project root at project level): it takes the slug by the rules above and commits by path at the flowie and hive levels, never pushing. Exit `0`: written — `needs_push` as in Moves; `1`: a field it refused or no such column — show it, nothing was written; `2`: as in Moves. `tasks.py edit --slug {slug} --set key=value --unset key [--notes …]` changes a task's fields the same way (the app uses it) |
 | `--move {slug} {column}` | Move the task to another column (see Moves) |
 | `--done {slug}` | Same as `--move {slug} done` |
+| `--take {slug}` | Flowie level: put a hive task on your board as a pointer (`--hive {org-repo}` when several are cached; see Pointer tasks) |
+| `--agent {slug}` | Project level: work on a task assigned to the agent with `mode: session`, in this session (see The agent as an assignee) |
 | `--archive` | Move `done` tasks whose `updated` is older than `archive_after_days` to `archive` |
-| `--apply-web` | Apply the changes queued on your claude.ai workbench (see Web changes) |
+| `--apply-web` | Removed with the claude.ai workbench (see Web changes) |
 | `--project {id}` | One project across every level: run `python <neuroflow-core skill base dir>/scripts/projects.py view --project {id} --root . --json` (exit `0`; `1` — some repository's board could not be read: name it with the script's reason and show the rest; `2` — show the error). It pulls nothing in the flowie or the hives; it refreshes the machine-local cache of the card's other repositories (`~/.neuroflow/boards/`) from their remotes each time. Render one section per level (the card's place first, then the flowie, each hive, this repository and each other repository, naming where it was read from and, for a cached board, when it was fetched), open tasks only, overdue first; then the card's status and phase in one line, and each of the script's `problems` (two cards, a pointer that leads nowhere) as a line pointing at `/neuroflow:migrate` or `/sentinel`. With `--level`, it filters that level's board to the project instead |
 
 ## Moves
 
-Before a move: if `~/.neuroflow/workbench/pending.json` lists this task's slug at this level, a change queued on the
-claude.ai workbench waits for it — say so in one line, with the time the file names, and ask whether to move it anyway
-or to run `--apply-web` first (a move here turns that change into a conflict).
+Run the move with `python <neuroflow-core skill base dir>/scripts/tasks.py move --level {level} [--hive {org-repo}] --slug {slug} --to {column} --json` (from the project root at project level). It is the one implementation of a move: `/meeting`, the finished-task check and the app use it too. It sets `status` and `updated` in place (keeping line endings and comments), moves the file with `git mv` where the level is a git repository, and at the flowie and hive levels commits it by path. It never pushes.
+
+- **Exit 0:** done. `needs_push: true` means the commit still has to be pushed: at flowie level, run `git -C ~/.neuroflow/flowie pull --rebase --autostash && git -C ~/.neuroflow/flowie push` (the private sync); at hive level, push as in At end, only after the person's yes. `moved: false` with `already in {column}` is nothing to do.
+- **Exit 1:** a finding: no such task or column, two copies, a legacy flat file (`/neuroflow:migrate` first), conflict markers, a rebase in progress. Show it; nothing was changed.
+- **Exit 2:** a usage error, for example no project, no flowie, or several hives without `--hive`. Show it and stop.
+
+Without Python, do the same by hand:
 
 1. Set `status: {column}` and `updated: {today}` in the task file where it is (Edit).
 2. Move the file to `tasks/{column}/` — with `git mv` when the level is a git repo, so history follows it.
@@ -150,63 +267,18 @@ Every board display renders as an ASCII Kanban — never a flat list, except in 
 - At most 5 cards per column (`+N more` underneath); titles or slugs truncated to fit; `owner` as `@handle`, `due` as `due MM-DD`.
 - Overdue tasks (past `due` and not done) are marked `⚠`. Within a column: at `flowie` and `hive` level this project's tasks first (Levels → This project), marked `◆`; then overdue tasks; then by `due`, undated last.
 - Footer: the done count and the level shown — at flowie or hive level with `◆ {project}` when this project's tasks are marked — and `⚠ overdue` when a card is marked `⚠`, so every mark on the board has its word.
-- When `~/.neuroflow/workbench/pending.json` lists changes waiting on the claude.ai workbench, the cards it names are marked `↻` and one more line follows the footer: `↻ {n} workbench changes wait (oldest {age of its oldest}, as of {HH:MM}) — /neuroflow:tasks --apply-web`.
 
 ## Web changes (`--apply-web`)
 
-A click on your claude.ai workbench (`/neuroflow:dashboard --web`) is an **intent**: a request this mode checks against
-git and applies through Moves and each level's push rule. `neuroflow:neuroflow-core` → **Workbench snapshot** holds
-the format and every rule; nothing applies a click on a timer, so it lands in git when you run this. `{wb}` stands for
-`python <neuroflow-core skill base dir>/scripts/workbench.py`, `{scratch}` for a folder in this session's scratchpad;
-every `{wb}` call takes `--json` (exit `0` clean, `1` findings to name, `2` an error: show it and stop).
+`--apply-web` applied the clicks made on the claude.ai workbench; neuroflow 0.2.32 removed the workbench, and
+[`/app`](app.md) replaced it — a move made there goes straight through `tasks.py`, as Moves does. When `--apply-web` is
+given, change nothing and upload nothing: say in one line that the workbench is gone, that `/neuroflow:app` opens the
+app, and that `/neuroflow:migrate` offers, once, to apply the clicks still waiting on the old page through `tasks.py`
+(it lists them first), to delete the page and to remove its records.
 
-1. **The workbench.** `{wb} record`; without a record say *"No workbench yet — /neuroflow:dashboard --web sets one up."*
-   and stop. Load ArtifactData with ToolSearch when it is deferred. Before its first call, read the record's URL with the
-   Artifact tool: if the result does not say you can edit it, Claude Code is signed into another claude.ai account —
-   stop with one line naming the record's account label.
-2. **Pickup.** ArtifactData `list` of collection `data/users/me/inbox/intents` with `out_dir` `{scratch}/intents`
-   (follow its cursor to the end; finished intents are pruned, so it stays small). `{wb} pickup --intents
-   {scratch}/intents` lists what this session may apply — pending intents of your flowie, the hives cloned here and this
-   project, expired claims, a chain whole — with one claim batch, and names what it leaves: another project's (*open
-   Claude Code in {project}*), a hive not cloned here, a fresh claim of another machine, a link waiting for an earlier
-   one. Nothing to claim: say so, and what waits elsewhere, and go to step 7.
-<!-- nf-rule: EGRESS-CONFIRM -->
-3. **Claim, after your yes.** A claim is an upload too: preview it in one line and ask — *"Claim {n} workbench changes
-   ({levels}) for {machine}? It writes this machine's label and the time to each, so no other machine applies them."*
-   Without a yes, claim nothing and stop. Then send the claim batch with ArtifactData `batch`, `writes` exactly as
-   printed (each pinned with `if_version`). Refused: another machine or session claimed first — list again and redo
-   step 2.
-4. **Check.** First pull the flowie and each hive clone a claimed intent names, as at command start
-   (`git -C {clone} pull --rebase --autostash`), so the check sees what was pushed — nothing is pulled between the check
-   and the apply. Then list the intents again into `{scratch}/intents2` (this sees a cancel or a release the page wrote
-   since, and gives the versions the outcomes pin to), then `{wb} validate --intents {scratch}/intents2 --out
-   {scratch}/plan.json`: one verdict per claimed intent — applied, coalesced, conflict, rejected or cancelled, with its
-   reason — and per level the planned file changes.
-5. **Apply, level by level.** For each level with planned changes run `{wb} apply --plan {scratch}/plan.json --level
-   {key}`: it changes the task files as Moves does — `status`, `updated`, `git mv`, and for an added card a new file in
-   the Task file format — and in a flowie or hive clone stages them. It takes a task file only where the check saw it, so
-   a task moved since then is left as it is. It prints the commit to run, whose message carries one
-   `Neuroflow-Intent: {id}` trailer per intent and names every path the changes touched; a change it could not make is
-   listed with its reason and gets no outcome (the next run checks it again). Each change it makes is recorded at once in
-   `~/.neuroflow/workbench/ledger.json`, so a run whose commit never ran (refused, the session closed) is finished by the
-   next one: that change is committed as it is, never made a second time.
-   - `flowie`: run the printed commit, then `git -C ~/.neuroflow/flowie pull --rebase --autostash && git -C ~/.neuroflow/flowie push`.
-<!-- nf-rule: EGRESS-CONFIRM -->
-   - `hive`: run the printed commit, show `git -C ~/.neuroflow/hives/{org-repo} log --stat @{u}..HEAD` and push only after your yes in this turn; a protected main branch takes a branch and a pull request (`neuroflow:phase-hive` → Pushing to the hive). A push you decline leaves the commit local; its outcome says *committed, not pushed*.
-   - `project`: nothing more — the change stays in the working tree with your other changes, as Moves leaves it; `/git` commits it.
-6. **Outcomes and the refreshed levels, one upload.** List the stored metas and the touched levels' parts into
-   `{scratch}/remote` (as `/dashboard --web` step 7 does), then `{wb} export --out {scratch}/up --remote
-   {scratch}/remote --outcomes {scratch}/plan.json --intents {scratch}/intents2 --level {each touched level}`: batches
-   holding every decided intent's outcome — a change not yet in git gets none and stays claimed — and the refreshed
-   levels, with the refresh guard as in `/dashboard --web`. Preview it in one line (*"Upload to your workbench: the
-   outcomes of 4 changes and the refreshed hive board — 3 documents, 41 KB. Go ahead?"*) and send it only after your yes
-   in this turn.
-7. **What waits.** List the intents once more into `{scratch}/intents3` and run `{wb} pending --intents
-   {scratch}/intents3`: it writes `~/.neuroflow/workbench/pending.json`, which the mod's band and board read. When the
-   page's preferences changed, copy them into the record as `/dashboard --web` step 9 does.
-8. **Report** one line per level: what was applied and where it stands (committed, pushed, in the working tree), each
-   conflict with the card's current column, each rejection with its reason, and what waits elsewhere. If `.neuroflow/`
-   exists: `## HH:MM — [tasks] applied {n} workbench changes ({levels})`.
+## Finished work
+
+When work done in a session finishes an open task, neuroflow proposes the move itself: the finished-task check at the end of every command (`neuroflow:neuroflow-core` → **Command lifecycle**, At end), and the project instruction block's line outside commands. The column it recommends follows the person's `task_finish` (`user.yaml`), by default the habit `tasks.py habits` reads from the level's history: `meeting` when most finished tasks went through it, else `done`.
 
 ## At end
 

@@ -5,6 +5,7 @@ phase: utility
 reads:
   - .neuroflow/project_config.md
   - .neuroflow/flow.md
+  - .neuroflow/glia/local/status.json     # optional — only in a project that uses glia (Step 0, status)
   - ~/.neuroflow/flowie/profile.md        # optional — only if flowie is set up globally
   - ~/.neuroflow/flowie/sync.json         # optional — only if flowie is set up globally
   - ~/.neuroflow/flowie/integrations.json # optional — only if flowie is set up globally
@@ -58,6 +59,8 @@ Replace `{version}` with the `version` from the **installed plugin's** manifest:
 - *let's do some magic today*
 - *let's go hack some stuff*
 - *I heard HARKing is fun*
+- *glia is watching the folder, go get a coffee*
+- *spiking ~*
 
 Print the ring, the version and tagline line, and the selected one-liner together as one block, then continue.
 
@@ -77,7 +80,7 @@ Skip Step 0d (the folder already exists) and continue directly to Step 1 to run 
 **If `.neuroflow/project_config.md` exists and `active_phase` is anything other than `setup`:**
 1. Read `project_config.md` — facts from its frontmatter (`neuroflow:neuroflow-core` → **project_config.md — the config contract**). If it uses a legacy dialect (no `nf_schema` frontmatter), say so in one line and offer `/neuroflow:migrate`. Otherwise, if its `plugin_version` is missing or older than the version printed under the welcome ring, say the version notice verbatim, as one sentence on one line (`neuroflow:neuroflow-core` → **Command lifecycle**, step 3) — it names `/neuroflow:migrate`.
 2. Read `flow.md`
-3. Print a brief status: current phase(s), research question (if set), last session date (from `sessions/` folder)
+3. Print a brief status: current phase(s), research question (if set), last session date (from `sessions/` folder). In a project that uses glia (`.neuroflow/glia/local/status.json` exists), add one line from that file: the running job, the failed runs since the last visit (`since_seen`), or `glia: nothing new`, and `/neuroflow:glia` when a rule waits for an approval (`neuroflow:neuroflow-core` → **glia**). With the neuroflow mod, glia's card and band line above the prompt show the same.
 4. Run the journal check (Step 0b) and the integration check (Step 0c)
 5. **Global instruction check:** if `~/.claude/CLAUDE.md` contains a `## neuroflow` block, show that block exactly and ask with `AskUserQuestion` (**Remove it** / **Keep it**) whether to remove it — an older neuroflow version wrote it there, and it pushes one project's phase into every session on this machine. On yes, delete only that block (from `## neuroflow` to the next level-1 or level-2 heading, or the end of the file) and keep everything else. Never edit that file without the yes.
 6. Ask what to do next with `AskUserQuestion`: **Continue with {active_phase}** (first), **Switch phase** (runs `/neuroflow:phase`), **Something else**

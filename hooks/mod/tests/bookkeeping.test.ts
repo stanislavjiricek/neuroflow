@@ -61,7 +61,7 @@ describe('bookkeeping in a session', () => {
     on('ui.log', () => ({ value: undefined }))
     on('turn.complete', () => ({ text: 'done' }))
     await $.session.start({ cwd: root, surface: 'terminal', isInteractive: true })
-    await $.command.run({ command: 'neuroflow:data-analyze', args: '' })
+    await $.command.run({ command: 'neuroflow:data-analyze', args: '' } as never)
     await $.tool.call({ tool: 'Write', file_path: `${root}/.neuroflow/data-analyze/analysis-plan.md`, content: '# Plan' } as never)
     await $.turn.complete({ reason: 'answer', answer: 'done', durationMs: 1, isAborted: false, turnId: 't1' } as never)
     // the tag is the command's phase, read from commands/data-analyze.md in the plugin folder

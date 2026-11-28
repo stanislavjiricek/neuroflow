@@ -213,26 +213,13 @@ class MigrateTest(unittest.TestCase):
         self.assertTrue(any("/ethics" in item["message"] for item in result["report"]))
         self.assertEqual(code, 1)
 
-    def test_the_workbench_opt_in_is_a_contract_key(self) -> None:
-        # A legacy dialect's line becomes a frontmatter fact; a frontmatter line is kept as it is; --set writes it.
-        self.write(".neuroflow/project_config.md", "# cfg\n\nactive_phase: data\nworkbench_mirror: Allow-Names\n")
+    def test_the_removed_workbench_opt_in_is_no_contract_key(self) -> None:
+        # The workbench is gone (0.2.32): its key is never set or moved into the frontmatter; --workbench removes it.
+        self.write(".neuroflow/project_config.md", "# cfg\n\nactive_phase: data\nworkbench_mirror: allow\n")
         code, result = self.migrate("--apply")
-        frontmatter = self.read(".neuroflow/project_config.md").split("\n---\n")[0]
-        self.assertIn("workbench_mirror: allow-names", frontmatter)
-        self.assertLess(frontmatter.index("workbench_mirror"), frontmatter.index("plugin_version"))
-        code, result = self.migrate("--apply")
-        self.assertEqual(result["changes"], [], result)
-        code, result = self.migrate("--apply", "--set", "workbench_mirror=forbid")
-        self.assertIn("workbench_mirror: forbid\n", self.read(".neuroflow/project_config.md"))
-        code, result = self.migrate("--set", "workbench_mirror=everyone")
+        self.assertNotIn("workbench_mirror", self.read(".neuroflow/project_config.md").split("\n---\n")[0])
+        code, result = self.migrate("--set", "workbench_mirror=forbid")
         self.assertEqual(code, 2)
-
-    def test_an_unknown_workbench_policy_stays_in_the_notes(self) -> None:
-        self.write(".neuroflow/project_config.md", "# cfg\n\nactive_phase: data\nworkbench_mirror: maybe\n")
-        code, result = self.migrate("--apply")
-        config = self.read(".neuroflow/project_config.md")
-        self.assertNotIn("workbench_mirror", config.split("\n---\n")[0])
-        self.assertIn("workbench_mirror: maybe", config.split("\n---\n", 1)[1])
 
     def test_leading_rule_is_not_frontmatter(self) -> None:
         self.write(".neuroflow/project_config.md", "---\n# Project config\n---\n\n**Phase:** paper\n")
@@ -371,6 +358,17 @@ class MigrateTest(unittest.TestCase):
 
     # -- git files and instruction blocks -------------------------------------
 
+    def test_an_older_gitignore_gets_the_glia_line(self) -> None:
+        self.write(".neuroflow/project_config.md", "---\nnf_schema: 1\nactive_phase: paper\n---\n")
+        older = [line for line in migrate.sc.GITIGNORE_LINES if line != ".neuroflow/glia/local/"]
+        self.write(".gitignore", "\n".join(older) + "\n")
+        self.migrate("--apply")
+        ignore = self.read(".gitignore").splitlines()
+        self.assertIn(".neuroflow/glia/local/", ignore, "glia's machine-local state is never committed")
+        self.assertEqual(ignore.count(".neuroflow/glia/local/"), 1)
+        self.migrate("--apply")
+        self.assertEqual(self.read(".gitignore").splitlines().count(".neuroflow/glia/local/"), 1, "added once")
+
     def test_git_lines_and_blocks(self) -> None:
         self.write(".neuroflow/project_config.md", "---\nnf_schema: 1\nactive_phase: paper\n---\n")
         self.write(".gitignore", "node_modules/\n")
@@ -394,6 +392,22 @@ class MigrateTest(unittest.TestCase):
         with open(global_claude, encoding="utf-8") as fh:
             self.assertIn("Active phase", fh.read(), "files outside the project are only reported")
         self.assertIn("Active phase", self.read("AGENTS.md"))
+
+    def test_an_earlier_static_block_becomes_the_current_one_an_edited_block_stays(self) -> None:
+        # 0.2.32 added the finished-task line to the static block: projects with the 0.2.31 block get it.
+        self.write(".neuroflow/project_config.md", "---\nnf_schema: 1\nactive_phase: data\n---\n")
+        earlier = migrate.sc.PREVIOUS_BLOCKS[0]
+        self.assertNotIn("finishes an open task", earlier)
+        self.write(".claude/CLAUDE.md", "# Rules\n\n" + earlier + "\n## Mine\n\nkeep me\n")
+        code, result = self.migrate("--apply")
+        claude = self.read(".claude/CLAUDE.md")
+        self.assertIn(migrate.sc.CLAUDE_BLOCK, claude)
+        self.assertIn("finishes an open task", claude)
+        self.assertTrue(claude.startswith("# Rules\n\n") and claude.endswith("## Mine\n\nkeep me\n"))
+        edited = earlier.replace("- Keep this block static", "- Our lab's extra rule.\n- Keep this block static")
+        self.write(".claude/CLAUDE.md", edited)
+        code, result = self.migrate("--apply")
+        self.assertEqual(self.read(".claude/CLAUDE.md"), edited, "a block the person edited is left as it is")
 
     def test_canonical_phases_come_from_core(self) -> None:
         phases = migrate.canonical_phases()
@@ -481,7 +495,10 @@ class FlowieHiveTest(unittest.TestCase):
         with open(path, encoding="utf-8", newline="") as fh:
             return fh.read()
 
-    def repo(self, folder: Path) -> None:
+    def repo(self, folder: Path, attributes: bool = True) -> None:
+        if attributes and not (folder / ".gitattributes").exists():
+            # The merge rules already in place, so each test sees only the changes it is about.
+            self.write(folder / ".gitattributes", "\n".join(migrate.sc.LEVEL_GITATTRIBUTES_LINES) + "\n")
         run_git(folder, "init", "-q")
         run_git(folder, "add", "-A")
         run_git(folder, "commit", "-q", "-m", "init")
@@ -546,6 +563,75 @@ class FlowieHiveTest(unittest.TestCase):
 
         code, result = self.levels("--flowie")
         self.assertEqual((code, result["levels"][0]["changes"]), (0, []), "a second run finds nothing to do")
+
+    @unittest.skipUnless(shutil.which("git"), "needs git")
+    def test_a_project_that_names_a_repository_becomes_the_card_id(self) -> None:
+        # #266: an older /meeting --close wrote the repository's name into project:.
+        self.write(self.flowie / "projects" / "projects.json", json.dumps([
+            {"id": "example_card", "repos": ["https://github.com/org/repo-a", "git@github.com:org/repo-b.git"]},
+            {"id": "other", "repos": ["https://gitlab.example.org/lab/shared"]},
+            {"id": "second", "repos": ["https://github.com/someone/shared"]},
+        ]))
+        tasks = self.flowie / "tasks"
+        named = "---\ntitle: Something\nstatus: inbox\ncreated: 2026-10-22\nupdated: 2026-10-22\nproject: repo-a\n---\n\nNotes.\n"
+        self.write(tasks / "inbox" / "something.md", named)
+        self.write(tasks / "inbox" / "by-owner.md", named.replace("repo-a", '"org/repo-b"').replace("Something", "By owner"))
+        good = named.replace("repo-a", "example_card").replace("Something", "Good")
+        self.write(tasks / "inbox" / "good.md", good)
+        unknown = named.replace("repo-a", "Oddball EEG").replace("Something", "Unknown")
+        self.write(tasks / "inbox" / "unknown.md", unknown)
+        two = named.replace("repo-a", "shared").replace("Something", "Two")
+        self.write(tasks / "inbox" / "two.md", two)
+        self.write(self.flowie / ".gitignore", "integrations.json\n")
+        self.repo(self.flowie)
+
+        code, result = self.levels("--flowie")
+        self.assertEqual(code, 1)
+        changes = {c["path"]: c["summary"] for c in result["levels"][0]["changes"]}
+        self.assertEqual(set(changes), {"tasks/inbox/something.md", "tasks/inbox/by-owner.md"})
+        self.assertIn("project: repo-a -> example_card", changes["tasks/inbox/something.md"])
+        self.assertIn("project: org/repo-b -> example_card", changes["tasks/inbox/by-owner.md"])
+        report = {r["path"]: r["message"] for r in result["levels"][0]["report"]}
+        self.assertIn("2 project cards list (other, second)", report["tasks/inbox/two.md"])
+
+        code, result = self.levels("--flowie", "--apply")
+        self.assertEqual(code, 1, "the ambiguous task stays a finding")
+        self.assertEqual(self.read(tasks / "inbox" / "something.md"),
+                         named.replace("project: repo-a", "project: example_card").replace("updated: 2026-10-22", f"updated: {self.today}"))
+        self.assertIn("project: example_card\n", self.read(tasks / "inbox" / "by-owner.md"))
+        self.assertEqual(self.read(tasks / "inbox" / "good.md"), good, "a card id is left alone")
+        self.assertEqual(self.read(tasks / "inbox" / "unknown.md"), unknown, "a name no card lists is left to projects.py check")
+        self.assertEqual(self.read(tasks / "inbox" / "two.md"), two, "a repository two cards list is never guessed")
+
+    @unittest.skipUnless(shutil.which("git"), "needs git")
+    def test_a_copy_of_a_hive_task_becomes_a_pointer_with_its_notes(self) -> None:
+        hive = self.hives / "example-lab-hive"
+        self.write(hive / "tasks" / "review" / "rerun-ica.md",
+                   "---\ntitle: Re-run ICA\nstatus: review\ndue: 2026-12-01\ncreated: 2026-10-01\n---\n\nTeam notes.\n")
+        self.repo(hive)
+        run_git(hive, "remote", "add", "origin", "https://github.com/example-lab/hive.git")
+        tasks = self.flowie / "tasks"
+        self.write(tasks / "active" / "rerun-ica.md",
+                   "---\ntitle: Re-run ICA\nstatus: active\ndue: 2026-11-20\ncreated: 2026-10-02\nupdated: 2026-10-02\n"
+                   "source: hive:tasks/active/rerun-ica.md\n---\n\nMy private notes.\n")
+        own = "---\ntitle: Re-run ICA again\nstatus: inbox\ncreated: 2026-10-02\nupdated: 2026-10-02\n---\n"
+        self.write(tasks / "inbox" / "rerun-ica-again.md", own)
+        self.write(self.flowie / ".gitignore", "integrations.json\n")
+        self.repo(self.flowie)
+        code, result = self.levels("--flowie")
+        self.assertEqual(code, 1)
+        changes = {c["path"]: c["summary"] for c in result["levels"][0]["changes"]}
+        self.assertEqual(list(changes), ["tasks/active/rerun-ica.md"])
+        self.assertIn("a copy of hive task example-lab/hive#rerun-ica -> a pointer", changes["tasks/active/rerun-ica.md"])
+        self.assertIn("column active here, review in the hive", changes["tasks/active/rerun-ica.md"])
+        self.assertIn("due 2026-11-20 here, 2026-12-01 in the hive", changes["tasks/active/rerun-ica.md"])
+        code, result = self.levels("--flowie", "--apply")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(self.read(tasks / "active" / "rerun-ica.md"),
+                         "---\nref: hive:example-lab/hive#rerun-ica\ncreated: 2026-10-02\n---\n\nMy private notes.\n")
+        self.assertEqual(self.read(tasks / "inbox" / "rerun-ica-again.md"), own, "a task of its own is left alone")
+        code, result = self.levels("--flowie")
+        self.assertEqual(result["levels"][0]["changes"], [], "a pointer is never converted again")
 
     @unittest.skipUnless(shutil.which("git"), "needs git")
     def test_a_tracked_integrations_file_is_reported_not_untracked(self) -> None:
@@ -617,9 +703,13 @@ class FlowieHiveTest(unittest.TestCase):
         # Only alice's own values move: bob's push history never becomes hers.
         self.assertEqual(json.loads(self.read(hive / ".git" / "neuroflow-sync.json")),
                          {"member_handle": "alice", "last_pull": "2026-10-16"})
-        self.assertEqual(self.read(hive / "sync.json"), '{"member_handle": "bob", "pushes": ["2026-09-01"]}\n',
-                         "back to the committed text")
-        self.assertEqual(run_git(hive, "status", "--porcelain", "--", "sync.json").strip(), "", "pulls run again")
+        # git checks it out with the line endings this person's core.autocrlf asks for (CRLF with Git for
+        # Windows' default), so the text compares without them and the status is read with their git config
+        self.assertEqual(self.read(hive / "sync.json").replace("\r\n", "\n"),
+                         '{"member_handle": "bob", "pushes": ["2026-09-01"]}\n', "back to the committed text")
+        status = subprocess.run(["git", "status", "--porcelain", "--", "sync.json"], cwd=hive, check=True,
+                                capture_output=True, text=True).stdout
+        self.assertEqual(status.strip(), "", "pulls run again")
         self.assertNotIn("sync.json", level["commit_paths"])
         self.assertIn("sync.json", [item["path"] for item in level["report"]], "untracking it stays the team's call")
 
@@ -697,6 +787,19 @@ class FlowieHiveTest(unittest.TestCase):
         self.assertIn("report only: ~/.neuroflow/hives/old-lab: not a git clone — /hive --init replaces it with a clone",
                       text)
 
+    @unittest.skipUnless(shutil.which("git"), "needs git")
+    def test_a_level_without_the_merge_rules_gets_them(self) -> None:
+        self.write(self.flowie / "tasks" / "inbox" / "plan.md", "---\ntitle: Plan\nstatus: inbox\n---\n")
+        self.write(self.flowie / ".gitignore", "integrations.json\n")
+        self.repo(self.flowie, attributes=False)
+        code, result = self.levels("--flowie", "--apply")
+        self.assertEqual(code, 0, result)
+        self.assertEqual([c["path"] for c in result["levels"][0]["changes"]], [".gitattributes"])
+        lines = self.read(self.flowie / ".gitattributes").splitlines()
+        self.assertTrue(set(migrate.sc.LEVEL_GITATTRIBUTES_LINES) <= set(lines))
+        code, result = self.levels("--flowie")
+        self.assertEqual(code, 0, "idempotent")
+
     def test_what_cannot_be_moved_is_reported(self) -> None:
         tasks = self.flowie / "tasks"
         self.write(tasks / "t-3-wait.md", "---\nid: t-3\ntitle: Wait\nstatus: blocked\n---\n")
@@ -704,6 +807,7 @@ class FlowieHiveTest(unittest.TestCase):
         self.write(tasks / "flow.md", "| file | description |\n")
         self.write(tasks / "review" / "clash.md", "---\ntitle: Clash\nassignee: li\n<<<<<<< HEAD\n---\n")
         self.write(self.flowie / ".gitignore", "integrations.json\n")
+        self.write(self.flowie / ".gitattributes", "\n".join(migrate.sc.LEVEL_GITATTRIBUTES_LINES) + "\n")
         code, result = self.levels("--flowie", "--apply")
         self.assertEqual(code, 1)
         self.assertFalse(result["applied"])
@@ -741,6 +845,7 @@ class FlowieHiveTest(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
         self.write(self.flowie / ".gitignore", "integrations.json\n")
+        self.write(self.flowie / ".gitattributes", "\n".join(migrate.sc.LEVEL_GITATTRIBUTES_LINES) + "\n")
         code, result = self.levels("--flowie", "--apply")
         self.assertEqual(code, 1)
         self.assertFalse(result["applied"])
@@ -1100,6 +1205,182 @@ class FlowieHiveTest(unittest.TestCase):
                 self.assertIn("tasks/t-2-日本語.md", [c["path"] for c in json.loads(out)["levels"][0]["changes"]])
             else:
                 self.assertIn("t-2-日本語.md", out)
+
+
+class WorkbenchCleanupTest(unittest.TestCase):
+    """--workbench: the one-time cleanup of the removed claude.ai workbench, in a fake home (never the real one)."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.home = Path(self._tmp.name) / "home"
+        self.nf = self.home / ".neuroflow"
+        self.flowie = self.nf / "flowie"
+        self.hive = self.nf / "hives" / "example-lab-hive"
+        self.project = self.home / "studies" / "oddball"
+        (self.project / ".git").mkdir(parents=True)
+        self.write(self.project / ".neuroflow" / "project_config.md",
+                   "---\nnf_schema: 1\nproject_name: Oddball\nactive_phase: data\nworkbench_mirror: allow-names\n"
+                   "recommended_phases: []\nplugin_version: 0.2.31\n---\n\nNotes stay.\n")
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def write(self, path: Path, text: str) -> Path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="") as fh:
+            fh.write(text)
+        return path
+
+    def read(self, path: Path) -> str:
+        with open(path, encoding="utf-8", newline="") as fh:
+            return fh.read()
+
+    def run_migrate(self, *args: str) -> tuple[int, dict]:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = migrate.main(["--workbench", "--root", str(self.project), "--home", str(self.home), "--json", *args])
+        return code, json.loads(out.getvalue())
+
+    def intent(self, folder: Path, ident: str, body: dict) -> None:
+        self.write(folder / "data" / "users" / "u_123" / "inbox" / "intents" / f"{ident}.json",
+                   json.dumps({"intent_schema": 1, "status": "pending", **body}))
+
+    def test_nothing_left_is_a_clean_run(self) -> None:
+        self.write(self.project / ".neuroflow" / "project_config.md",
+                   "---\nnf_schema: 1\nproject_name: Oddball\nactive_phase: data\n---\n")
+        code, result = self.run_migrate()
+        self.assertEqual(code, 0, result)
+        self.assertEqual([result[key] for key in ("records", "clicks", "remove", "mirror")], [[], [], [], []])
+
+    def test_the_flags_belong_to_workbench(self) -> None:
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = migrate.main(["--root", str(self.project), "--home", str(self.home), "--json", "--intents", "x"])
+        self.assertEqual(code, 2)
+        code, result = self.run_migrate("--apply", "--remove-mirror", "elsewhere")
+        self.assertEqual(code, 2)
+        self.assertIn("project", result["error"])
+        self.assertTrue((self.project / ".neuroflow" / "project_config.md").is_file())
+
+    @unittest.skipUnless(shutil.which("git"), "needs git")
+    def test_clicks_records_local_state_and_the_team_opt_in(self) -> None:
+        # The person's keys (CRLF kept), a record in user.yaml and one in the flowie, the machine-local state.
+        user_yaml = self.write(self.nf / "user.yaml",
+                               "name: Jana Example\r\nworkbench: on\r\nworkbench_levels: [\"flowie\", \"hive+example-lab+hive\"]\r\n"
+                               "workbench_records: [{\"url\": \"https://claude.ai/code/artifact/aaa\", \"account\": \"personal\"}]\r\n"
+                               "workbench_index_only:\r\n  - flowie\r\nflowie_handle: jana\r\n")
+        self.write(self.nf / "workbench" / "pending.json",
+                   json.dumps({"count": 3, "checked_at": "2026-11-20T10:00:00Z", "oldest": "2026-11-19T09:00:00Z", "levels": []}))
+        self.write(self.nf / "workbench" / "ledger.json", "{}")
+        self.write(self.nf / "local-projects.json", json.dumps([{"id": "oddball-eeg", "path": str(self.project)}]))
+        rerun = self.write(self.flowie / "tasks" / "active" / "rerun-ica.md",
+                           "---\ntitle: Rerun ICA\nstatus: active\ncreated: 2026-11-01\n---\n\nNotes.\n")
+        self.write(self.flowie / "tasks" / "done" / "old-card.md", "---\ntitle: Old card\nstatus: done\n---\n")
+        self.write(self.flowie / "workbench.json",
+                   json.dumps({"workbenches": [{"url": "https://claude.ai/code/artifact/bbb", "account": "institute"}]}))
+        run_git(self.flowie, "init", "-q")
+        run_git(self.flowie, "add", "-A")
+        run_git(self.flowie, "commit", "-q", "-m", "init")
+        self.write(self.hive / "hive.md", "---\nname: Example lab\nworkbench_mirror: allow\n---\n\n# Example lab\n")
+        self.write(self.hive / "tasks" / "inbox" / "qc.md", "---\ntitle: QC report\nstatus: inbox\n---\n")
+        run_git(self.hive, "init", "-q")
+        run_git(self.hive, "remote", "add", "origin", "https://github.com/example-lab/hive.git")
+        run_git(self.hive, "add", "-A")
+        run_git(self.hive, "commit", "-q", "-m", "init")
+        self.write(self.project / ".neuroflow" / "tasks" / "inbox" / "plot.md", "---\ntitle: Plot\nstatus: inbox\n---\n")
+
+        # The page's clicks, as an ArtifactData listing saved under the viewer's resolved id.
+        listing = Path(self._tmp.name) / "listing"
+        base = migrate.pj.task_hash(self.read(rerun))
+        self.intent(listing, "i-01", {"op": "move", "level": "flowie", "target": {"slug": "rerun-ica"}, "from": "active",
+                                      "to": "review", "base": base, "created_at": "2026-11-20T09:00:01Z"})
+        self.intent(listing, "i-02", {"op": "move", "level": "hive+example-lab+hive", "target": {"slug": "qc"},
+                                      "from": "inbox", "to": "active", "base": "0" * 64, "created_at": "2026-11-20T09:00:02Z"})
+        self.intent(listing, "i-03", {"op": "move", "level": "hive+example-lab+hive", "target": {"slug": "qc"},
+                                      "from": "active", "to": "review", "base": "0" * 64, "created_at": "2026-11-20T09:00:03Z"})
+        self.intent(listing, "i-04", {"op": "add", "level": "flowie", "fields": {"title": "Write the summary", "tags": ["eeg", "qc"]},
+                                      "created_at": "2026-11-20T09:00:04Z"})
+        self.intent(listing, "i-05", {"op": "move", "level": "flowie", "target": {"intent": "i-04"}, "from": "inbox",
+                                      "to": "active", "created_at": "2026-11-20T09:00:05Z"})
+        self.intent(listing, "i-06", {"op": "add", "level": "flowie", "fields": {"title": "Never mind"}, "created_at": "2026-11-20T09:00:06Z"})
+        self.intent(listing, "i-07", {"op": "cancel", "level": "flowie", "target": {"intent": "i-06"}, "created_at": "2026-11-20T09:00:07Z"})
+        self.intent(listing, "i-08", {"op": "move", "level": "flowie", "target": {"slug": "rerun-ica"}, "from": "inbox",
+                                      "to": "done", "status": "done", "created_at": "2026-11-19T09:00:00Z"})
+        self.intent(listing, "i-09", {"op": "move", "level": "project+another-study", "target": {"slug": "x"}, "from": "inbox",
+                                      "to": "done", "created_at": "2026-11-20T09:00:09Z"})
+        self.intent(listing, "i-10", {"op": "move", "level": "flowie", "target": {"slug": "old-card"}, "from": "active",
+                                      "to": "review", "created_at": "2026-11-20T09:00:10Z"})
+        self.intent(listing, "i-11", {"op": "move", "level": "project+oddball-eeg", "target": {"slug": "plot"}, "from": "inbox",
+                                      "to": "active", "created_at": "2026-11-20T09:00:11Z"})
+        self.intent(listing, "i-12", {"intent_schema": 2, "op": "move", "level": "flowie", "created_at": "2026-11-20T09:00:12Z"})
+
+        code, result = self.run_migrate("--intents", str(listing))
+        self.assertEqual(code, 1)
+        self.assertEqual({(item["url"], item["store"]) for item in result["records"]},
+                         {("https://claude.ai/code/artifact/aaa", "~/.neuroflow/user.yaml"),
+                          ("https://claude.ai/code/artifact/bbb", "~/.neuroflow/flowie/workbench.json")})
+        self.assertEqual(result["pending"]["count"], 3)
+        self.assertEqual({item["target"] for item in result["mirror"]}, {"project", "example-lab-hive"})
+        clicks = {click["id"]: click for click in result["clicks"]}
+        self.assertEqual(clicks["i-01"]["status"], "ready")
+        self.assertEqual(clicks["i-01"]["args"], ["move", "--level", "flowie", "--slug", "rerun-ica", "--to", "review"])
+        self.assertEqual(clicks["i-03"]["ids"], ["i-02", "i-03"])  # two moves of one card are one
+        self.assertEqual(clicks["i-03"]["args"], ["move", "--level", "hive", "--hive", "example-lab-hive", "--slug", "qc",
+                                                  "--to", "review"])
+        self.assertEqual(clicks["i-03"]["status"], "stale")  # its content hash is not the file's
+        self.assertEqual(clicks["i-05"]["args"], ["add", "--level", "flowie", "--title", "Write the summary",
+                                                  "--column", "active", "--tags", "eeg,qc"])
+        self.assertNotIn("i-06", clicks)  # cancelled on the page
+        self.assertNotIn("i-07", clicks)
+        self.assertNotIn("i-08", clicks)  # already applied
+        self.assertEqual(clicks["i-09"]["status"], "unresolved")
+        self.assertNotIn("args", clicks["i-09"])
+        self.assertEqual(clicks["i-10"]["status"], "stale")
+        self.assertIn("done now", clicks["i-10"]["reason"])
+        self.assertEqual(clicks["i-11"]["args"][:4], ["move", "--level", "project", "--root"])
+        self.assertEqual((clicks["i-12"]["status"], clicks["i-12"]["reason"]), ("skipped", "schema"))
+        # A dry run writes nothing.
+        self.assertIn("workbench: on", self.read(user_yaml))
+        self.assertTrue((self.nf / "workbench").is_dir())
+
+        # The ready clicks go through tasks.py, the one implementation of a move and an add.
+        tasks_spec = importlib.util.spec_from_file_location("nf_tasks_for_migrate_test", SCRIPT.with_name("tasks.py"))
+        tasks = importlib.util.module_from_spec(tasks_spec)
+        sys.modules[tasks_spec.name] = tasks  # its dataclasses look their module up
+        tasks_spec.loader.exec_module(tasks)
+        for ident in ("i-01", "i-05"):
+            with contextlib.redirect_stdout(io.StringIO()), mock.patch.dict(os.environ, {"GIT_AUTHOR_NAME": "Test",
+                    "GIT_AUTHOR_EMAIL": "test@example.org", "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "test@example.org"}):
+                self.assertEqual(tasks.main([*clicks[ident]["args"], "--home", str(self.home), "--json"]), 0)
+        self.assertTrue((self.flowie / "tasks" / "review" / "rerun-ica.md").is_file())
+        self.assertTrue((self.flowie / "tasks" / "active" / "write-the-summary.md").is_file())
+
+        # --apply removes the records, the person's keys and the machine-local state; the project's opt-in after a yes.
+        code, result = self.run_migrate("--apply", "--remove-mirror", "project")
+        self.assertEqual(code, 1, result)  # the hive's opt-in is still there
+        self.assertEqual(self.read(user_yaml), "name: Jana Example\r\nflowie_handle: jana\r\n")
+        self.assertFalse((self.nf / "workbench").exists())
+        self.assertFalse((self.flowie / "workbench.json").exists())
+        self.assertEqual(result["commit_paths"], {str(self.flowie): ["workbench.json"]})
+        self.assertIn("D  workbench.json", run_git(self.flowie, "status", "--porcelain"))
+        config = self.read(self.project / ".neuroflow" / "project_config.md")
+        self.assertNotIn("workbench", config)
+        self.assertIn("Notes stay.", config)
+        self.assertIn("workbench_mirror: allow", self.read(self.hive / "hive.md"))
+        self.assertEqual([item["target"] for item in result["mirror"]], ["example-lab-hive"])
+        self.assertEqual(result["records"], [])
+
+        # The hive's opt-in, after the person's yes: staged in the clone, never committed or pushed.
+        code, result = self.run_migrate("--apply", "--remove-mirror", "example-lab-hive")
+        self.assertEqual(code, 0, result)
+        self.assertEqual(self.read(self.hive / "hive.md"), "---\nname: Example lab\n---\n\n# Example lab\n")
+        self.assertEqual(result["commit_paths"], {str(self.hive): ["hive.md"]})
+        self.assertIn("M  hive.md", run_git(self.hive, "status", "--porcelain"))
+        self.assertEqual(run_git(self.hive, "log", "--oneline").count("\n"), 1)
+
+        # Once: nothing is left to offer.
+        code, result = self.run_migrate()
+        self.assertEqual(code, 0, result)
 
 
 if __name__ == "__main__":

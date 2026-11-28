@@ -39,8 +39,15 @@ jobs:
           mkdocs build --strict
 
   mod:
-    name: neuroflow mod (validate, tests, policy)
+    # The mod runs on every Claude Code from the version it is tested from (VERSION_FLOOR in
+    # hooks/mod/features/status.ts) to the newest. Both ends are required: a newer release that breaks the
+    # mod blocks every PR until neuroflow is fixed.
+    name: neuroflow mod on Claude Code ${{ matrix.claude }} (validate, types, tests, policy)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        claude: ["2.1.292", "latest"]
     steps:
       - uses: actions/checkout@v4
 
@@ -52,20 +59,107 @@ jobs:
         with:
           node-version: "22"  # @anthropic-ai/claude-code requires Node 22 or later (engines)
 
-      - name: Install Claude Code (the version the mod is tested from)
-        run: npm install -g @anthropic-ai/claude-code@2.1.292
+      - name: Install Claude Code ${{ matrix.claude }}
+        run: |
+          npm install -g @anthropic-ai/claude-code@${{ matrix.claude }}
+          claude --version
 
       - name: Validate the plugin and its hooks module
         run: claude plugin validate .
+
+      - name: Mod types (no TypeScript error against this Claude Code)
+        if: ${{ !cancelled() }}
+        run: python scripts/automation/mod_types.py
 
       - name: Mod tests
         if: ${{ !cancelled() }}
         run: claude plugin test .
 
-      - name: Workbench page tests (node --test)
-        if: ${{ !cancelled() }}
-        run: node --test tests/workbench/workbench.test.mjs
-
       - name: Mod policy (hooks/mod/policy.json)
         if: ${{ !cancelled() }}
         run: python scripts/automation/mod_policy.py
+
+  scripts-os:
+    # The skill scripts and the app server on the three systems people run them on (the full validate job
+    # runs on Linux): paths, line endings, process groups and windowless children differ on each.
+    name: Unit tests on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Unit tests (scripts, repo checks, app server)
+        run: python -m unittest discover -s tests -p "test_*.py"
+
+  app-web:
+    # The /app frontend (skills/phase-app/web). Users install nothing: the build in
+    # skills/phase-app/assets/app/ is committed, so a clean rebuild must reproduce it byte for byte
+    # (checked on Linux). Then the unit tests (Vitest) and the end-to-end, axe, speed and visual tests
+    # (Playwright, Chromium only, headless) against `vite preview` with the mock API, on all three
+    # systems. Chromium is installed on the runner, never in the repo. Visual baselines are kept per
+    # operating system in tests/__screenshots__/; a missing one is written and uploaded with the report.
+    name: /app frontend on ${{ matrix.os }} (build, unit, end-to-end, axe, visual)
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    defaults:
+      run:
+        working-directory: skills/phase-app/web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: skills/phase-app/web/package-lock.json
+
+      - name: Install the dev toolchain (package-lock.json)
+        run: npm ci
+
+      - name: Types
+        run: npm run typecheck
+
+      - name: The committed build matches a clean rebuild
+        if: ${{ matrix.os == 'ubuntu-latest' }}
+        shell: bash
+        run: |
+          npm run build
+          git diff --exit-code -- ../assets/app
+          test -z "$(git status --porcelain -- ../assets/app)" || { git status --porcelain -- ../assets/app; exit 1; }
+
+      - name: Unit tests (Vitest)
+        if: ${{ !cancelled() }}
+        run: npm test
+
+      - name: Build (for the end-to-end tests on Windows and macOS)
+        if: ${{ matrix.os != 'ubuntu-latest' }}
+        run: npm run build
+
+      - name: Install Chromium for Playwright (on the runner)
+        if: ${{ !cancelled() }}
+        run: npx playwright install --with-deps chromium
+
+      - name: End-to-end, axe, speed and visual tests (Playwright)
+        if: ${{ !cancelled() }}
+        run: npx playwright test
+
+      - name: Keep the Playwright report and any new baselines
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-web-playwright-${{ matrix.os }}
+          path: |
+            skills/phase-app/web/playwright-report/
+            skills/phase-app/web/test-results/
+            skills/phase-app/web/tests/__screenshots__/
+          if-no-files-found: ignore

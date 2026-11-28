@@ -14,8 +14,8 @@ neuroflow/
 ├── .github/
 │   └── workflows/
 │       ├── validate.yml             ← every PR and push to main: validate_pr.py, unit tests, strict docs build;
-│       │                              mod job: claude plugin validate / test on 2.1.292, mod_policy.py
-│       ├── mod-canary.yml           ← weekly: the same mod checks on the newest Claude Code; opens an issue on failure
+│       │                              mod job on 2.1.292 and latest: plugin validate, mod_types.py, plugin test, mod_policy.py
+│       ├── mod-canary.yml           ← daily: the same mod checks on the newest Claude Code; opens an issue on failure, closes it when green
 │       ├── deploy-docs.yml          ← on push to main: fetches the intro video (release intro-video),
 │       │                              then builds and deploys the MkDocs site
 │       ├── daily-maintenance.yml    ← posts daily maintainer report (Discussion #167)
@@ -24,11 +24,13 @@ neuroflow/
 ├── .githooks/pre-push     ← local version-bump check (install_hooks.py)
 ├── scripts/
 │   └── automation/                  ← maintainer and CI scripts (stdlib)
-│       ├── repo_checks.py           ← the one implementation of every repo check (V1–V15)
+│       ├── repo_checks.py           ← the one implementation of every repo check (V1–V19)
 │       ├── validate_pr.py           ← runs repo_checks — CI on every PR, and locally
 │       ├── sentinel_check.py        ← daily report on the same checks
 │       ├── bump_version.py          ← bumps or syncs the four version sites
 │       ├── brand_assets.py          ← writes and checks the ring images (Visual style)
+│       ├── mod_policy.py, mod_types.py ← the mod's allowlist (hooks/mod/policy.json) and its type check
+│       ├── release_video.py         ← the What's new video covers the release (V18) and its player markup
 │       ├── pre_push_version_check.py, install_hooks.py
 │       ├── daily_maintenance.py, research_radar.py, post_discussion.py
 │       └── requirements.txt
@@ -47,7 +49,7 @@ neuroflow/
 ├── mkdocs.yml             ← docs site nav, theme, plugins, extra.version
 ├── requirements.txt       ← Python deps for the docs build (mkdocs-material)
 ├── .neuroflow/            ← plugin-level project memory (dev decisions, sentinel reports)
-└── README.md              ← GitHub front page: logo, pitch, video, links, the newest What's new, install, Commands/Skills/Agents tables
+└── README.md              ← GitHub front page: logo, pitch, video, links, badges, the newest What's new, install, Commands/Skills/Agents tables
 ```
 
 ## Before adding anything — overlap audit
@@ -237,6 +239,8 @@ python scripts/automation/brand_assets.py           # --check: the same check th
 | `⚠` | overdue, or due within three days |
 | `▸` | due within two weeks |
 
+Two marks belong to the task boards, always with their word in the footer: `◆` a card of this project, `⬡` a team task on your flowie board (a pointer task, `/tasks` → Pointer tasks).
+
 Outside phases and dates a view may give one of these glyphs another job — `▸` marks the picked card or finding, `·` a row with no state to mark — always with a word beside it. A file that still draws other marks — `/flowie`'s project timeline (`✓`) — moves to this legend when it is next changed.
 
 The mod's views (`hooks/mod/features/views.tsx`, `user.tsx`) draw this look with what every terminal has:
@@ -245,11 +249,30 @@ The mod's views (`hooks/mod/features/views.tsx`, `user.tsx`) draw this look with
 - **Type:** the mark heads each view before its name, in the text colour and never bold — the wordmark on the dashboard (`◌ neuroflow`), then `◌ tasks`, `◌ switch phase`, `◌ wiki cards`, `◌ X-ray`, `◌ living paper`; section labels are UPPERCASE and dim (`PHASE`, `NEEDS ATTENTION`, `INBOX 2`); a rule (`─`) sets off the body, with a heavy segment (`━`) under the shown tab; board columns have round corners (`╭╮╰╯`); text cut to its room ends in `…`; key legends are dim.
 - **Layout:** from the body's width — narrow under 56 cells, medium to 89, wide from 90 — and the terminal's height (compact under 30 rows): `hooks/mod/lib/layout.ts` holds the breakpoints, the phase flow line, the dates ruler and the board's grid and pages, each with its plain-text form.
 
+**In the app** (`/app`, `skills/phase-app/web/`) the hex palette applies again: its tokens are made from `docs/stylesheets/nf.css`, and `tests/automation/test_brand_assets.py` keeps the app's ring geometry equal to the generator's. Every ring the app draws comes from the one ring, and each is listed here — a new one is added to this table before it ships:
+
+| Ring | Where | What it shows |
+|---|---|---|
+| The phase ring (`Mark`) | header, empty states | nineteen phase dots, the current one at the top |
+| Mini ring (`MiniRing`) | Home's project cards | a project's current and visited phases |
+| Sync ring (`SyncRing`) | header | every repository's sync state; the word beside it says which |
+| Spiking loader (`Spiking`) | wherever something takes time | the spike `◌ ○ ◎ ◉ ● ◉ ◎ ○`; a still `◉` under reduced motion. No other spinner |
+| Agenda ring (`AgendaRing`) | a meeting | its agenda as arcs, the time used as the turning dot |
+| People ring (`PeopleRing`) | a meeting, presence | who is here, opt-in, no history |
+| 24-hour dial (`GliaDial`) | the glia view | the day's runs around the clock, failures marked |
+| Radial wiki graph (`WikiGraph`) | the wiki | every page a dot, grouped by folder, links through the middle |
+| Lab pulse (`PulseRing`) | the team view | the team's activity per day — totals only, never a person |
+| Celebration ring (`CelebrationRing`) | a milestone reached | a short burst of the ring's dots; none under reduced motion |
+
+Every ring has a text equivalent (`aria-label` or a word beside it), and every state it marks has a glyph and a word, as in the terminal.
+
+**README badges** sit under the header links: the checks on `main` and the mod canary (live from GitHub Actions), the version (read from `plugin.json`), and two static ones: the Claude Code range the mod job tests (`2.1.292 to latest`, the `claude` matrix in `.github/workflows/validate.yml`) and the systems the tests run on. When the pinned Claude Code version or the matrix of systems changes, change those two badges with it.
+
 ## Release workflow
 
 1. Make your changes
    - If you added, renamed, or removed a **command, skill, or agent**: place it in the docs index (`mkdocs.yml` nav, each page once) — `validate_pr.py` V10 fails the PR otherwise. A new phase also belongs on the landing page's ring (`overrides/home.html`) and in the Phases list of `docs/overview.md`.
-2. **Add the `docs/changelog.md` entry first** — a `## X.Y.Z` heading on top (newest first) and one-line summaries of everything that changed. The changelog is the permanent record of every release; the README and the docs link to it. Links are relative to `docs/`: `commands/<name>.md` is the command's docs page, and `skills/…` and `agents/…` are copied in at build time. Write anything else in the repo (`hooks/`, `scripts/`, `.github/`, `overrides/`) as code, or link it with its full GitHub URL: `mkdocs build --strict` fails on a link it cannot resolve. When a command, skill or agent is removed later, the same build names the entries that link to its page — keep their text and drop the link.
+2. **Add the `docs/changelog.md` entry first** — a `## X.Y.Z` heading on top (newest first), then an `**In short:** …` line, optionally a `**Try:** …` line, and one-line summaries of everything that changed. **In short** is one plain sentence on what the release means for a researcher; **Try** names one thing to try first, usually a command. Both come before the bullets, one per line. `/news` and the what's-new notice (`skills/neuroflow-core/scripts/news.py`) show them first, word for word, and `validate_pr.py` V17 fails an entry from 0.2.32 on that does not open with **In short**. The changelog is the permanent record of every release; the README and the docs link to it. Links are relative to `docs/`: `commands/<name>.md` is the command's docs page, and `skills/…` and `agents/…` are copied in at build time. Write anything else in the repo (`hooks/`, `scripts/`, `.github/`, `overrides/`) as code, or link it with its full GitHub URL: `mkdocs build --strict` fails on a link it cannot resolve. When a command, skill or agent is removed later, the same build names the entries that link to its page — keep their text and drop the link.
 3. **Replace the README's single What's new section** — `README.md` keeps one section, for the newest release. Rename its heading to `## What's new in X.Y.Z` and rewrite the bullets: up to 3, each linking to the relevant file. This is the first thing people see after the header — keep it tight. Never add a second section: the earlier notes are already in `docs/changelog.md`, and `validate_pr.py` V12 fails on two. Keep the `<a id="whats-new"></a>` line right above the heading. For a small fix release, keep the previous release's headline bullet, marked with its version, so the README still shows what is new. Add a new command, skill or agent to its README table, with a link to the file (V10).
 4. **`mkdocs.yml` `extra.version`** must match the new version — `bump_version.py` writes it in step 7.
 5. If the release changes a format that existing projects keep (`project_config.md`, task files, reasoning logs, git files), make sure `/neuroflow:migrate` converts it — the first command after the update points every person there (`docs/upgrading.md`).
@@ -259,8 +282,15 @@ The mod's views (`hooks/mod/features/views.tsx`, `user.tsx`) draw this look with
    - `.claude-plugin/marketplace.json` → `plugins[].version` field
    - `.neuroflow/project_config.md` → `plugin_version` (the plugin's own project memory; the `Plugin version:` line in the legacy dialect). This is the one writer besides the scaffold and `/neuroflow:migrate` (neuroflow-core → the config contract): when a memory format changed in the release, run `/neuroflow:migrate` on the repo first
    - `mkdocs.yml` → `extra.version` field
-8. Run `python scripts/automation/validate_pr.py --base origin/main` and `python -m unittest discover -s tests -p "test_*.py"` — CI runs both on the PR (`validate.yml`). Run sentinel-dev for the checks that need judgement.
-9. Commit and push to GitHub:
+8. **Make the What's new video** (every release from 0.2.32 on), after the release's features are final and before the merge.
+   - **What:** an English video that covers 100% of the changelog entry, in the style and pipeline of the intro video (the video project kept outside this repo: scenes in the ring style, synthetic narration, synthesized music, a web encode under 20 MB).
+   - **The chapters file:** `docs/assets/video/whats-new-X.Y.Z.json`, with `version`, `duration` (`m:ss`), `size_mb`, and `chapters` (`at`, `title`, and `covers`: the start of the bullet the chapter covers).
+   - **The poster:** `docs/assets/video/whats-new-X.Y.Z.jpg`.
+   - **The player:** paste the output of `python scripts/automation/release_video.py markup --version X.Y.Z` under the entry's In short and Try lines.
+   - **The upload:** `gh release create whats-new-X.Y.Z whats-new-X.Y.Z.mp4` (never commit the mp4).
+   - `release_video.py check` (repo check V18) fails while a bullet has no chapter.
+9. Run `python scripts/automation/validate_pr.py --base origin/main` and `python -m unittest discover -s tests -p "test_*.py"` — CI runs both on the PR (`validate.yml`). Run sentinel-dev for the checks that need judgement.
+10. Commit and push to GitHub:
 
 ```bash
 git add -A
@@ -268,7 +298,7 @@ git commit -m "feat: describe what changed"
 git push
 ```
 
-10. Users update their local install. From a shell:
+11. Users update their local install. From a shell:
 
 ```bash
 claude plugin marketplace update neuroflow

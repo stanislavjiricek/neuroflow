@@ -34,12 +34,23 @@ Ids are stable: never renumber or reuse one - retire it instead.
   V13  plugin-repo memory (warn): the repo's own .neuroflow/ holds only reasoning/ and sessions/
   V14  sensitive info: PEM private keys (fail); emails and hardcoded secrets (warn, human review)
   V15  path hygiene (warn): stale flowie/hive paths and legacy field names
+  V16  project-optional commands: a utility command that writes a personal or team level (a path
+       under ~/.neuroflow/ other than user.yaml) never stops just because .neuroflow/ is missing
+  V17  In short: from 0.2.32 on, the docs/changelog.md entry for plugin.json's version opens with an
+       `**In short:** ...` line (an optional `**Try:** ...` line may follow) - /news and the what's-new
+       notice show it; parsed by skills/neuroflow-core/scripts/news.py
+  V18  What's new video: from 0.2.32 on, the release has its chapters file, poster and player, and a
+       chapter covers every bullet of its changelog entry (scripts/automation/release_video.py)
+  V19  mod tests only in the mod: `claude plugin test .` runs every *.test.ts / *.test.tsx in the plugin
+       as a mod test, so one anywhere but hooks/mod/ (the /app's Vitest files, say) breaks it - name
+       those *.spec.ts(x)
 """
 
 from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import sys
@@ -52,6 +63,8 @@ ROOT = Path(__file__).resolve().parents[2]
 CORE_SKILL = "skills/neuroflow-core/SKILL.md"
 FAIL, WARN = "fail", "warn"
 FIX_VERSION_SYNC = "version-sync"
+# Never read by a check: caches and installed toolchains (skills/phase-app/web/node_modules is a dev-only npm install).
+_SKIP_PARTS = {"__pycache__", "node_modules"}
 
 
 def _load_nf_check():
@@ -68,6 +81,19 @@ def _load_nf_check():
 
 
 nf = _load_nf_check()
+
+
+def _load_news():
+    """news.py is the one home of the changelog parser (/news, the what's-new notice, V17)."""
+    path = Path(__file__).resolve().parents[2] / "skills" / "neuroflow-core" / "scripts" / "news.py"
+    name = "neuroflow_news"
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
 
 
 @dataclass(frozen=True)
@@ -516,7 +542,8 @@ def rule_ids(root: Path) -> tuple[set[str], bool]:
 
 
 def _prose_files(root: Path) -> list[Path]:
-    files = sorted((root / "skills").rglob("*.md")) + sorted((root / "commands").glob("*.md"))
+    files = sorted(p for p in (root / "skills").rglob("*.md") if not _SKIP_PARTS & set(p.parts))
+    files += sorted((root / "commands").glob("*.md"))
     return files + sorted((root / "agents").glob("*.md"))
 
 
@@ -888,7 +915,7 @@ def _scan_files(root: Path, dirs: tuple[str, ...]) -> list[Path]:
         base = root / d
         if base.is_dir():
             files.extend(sorted(p for p in base.rglob("*")
-                                if p.is_file() and p.suffix in _SCAN_SUFFIXES and "__pycache__" not in p.parts))
+                                if p.is_file() and p.suffix in _SCAN_SUFFIXES and not _SKIP_PARTS & set(p.parts)))
     return files
 
 
@@ -975,6 +1002,107 @@ def v15_path_hygiene(ctx: Context) -> list[Finding]:
 
 
 # ---------------------------------------------------------------------------
+# V16: commands that work without a project
+# ---------------------------------------------------------------------------
+
+# The unconditional stop: "If `.neuroflow/` does not exist, stop ..." with no condition between the two.
+_STOPS_WITHOUT_PROJECT_RE = re.compile(r"If `\.neuroflow/` does not exist, stop\b")
+
+
+def _home_level_writes(frontmatter: dict) -> list[str]:
+    """The command's writes under ~/.neuroflow/ (the flowie, hives, boards...), user.yaml aside."""
+    writes = frontmatter.get("writes") or []
+    if isinstance(writes, str):
+        writes = [writes]
+    paths = [str(w).strip() for w in writes]
+    return [p for p in paths if p.startswith("~/.neuroflow/") and not p.startswith("~/.neuroflow/user.yaml")]
+
+
+def v16_project_optional(ctx: Context) -> list[Finding]:
+    out = []
+    for path in sorted((ctx.root / "commands").glob("*.md")):
+        fm = read_frontmatter(path) or {}
+        if fm.get("phase") != "utility":
+            continue
+        levels = _home_level_writes(fm)
+        if not levels:
+            continue
+        for lineno, line in enumerate(_read(path).splitlines(), 1):
+            if _STOPS_WITHOUT_PROJECT_RE.search(line):
+                out.append(Finding("V16", f"commands/{path.name}:{lineno} stops when `.neuroflow/` is missing, but the "
+                                          f"command works at a personal or team level (`{levels[0]}`) - go on without a "
+                                          f"project and gate only the steps that need one"))
+    return out
+
+
+# ---------------------------------------------------------------------------
+# V17: the newest changelog entry opens with In short
+# ---------------------------------------------------------------------------
+
+
+def v17_in_short(ctx: Context) -> list[Finding]:
+    found = site_versions(ctx.root, PLUGIN_JSON) or []
+    changelog = ctx.root / "docs" / "changelog.md"
+    if not found or not changelog.is_file():
+        return []
+    news = _load_news()
+    version = found[0]
+    if news.compare(version, news.IN_SHORT_FROM) < 0:
+        return []
+    entries = news.parse_changelog(_read(changelog))
+    # A missing entry is V12's finding.
+    entry = next((e for e in entries if news.compare(e["version"], version) == 0), None)
+    problem = news.in_short_problem(entry)
+    if problem is None:
+        return []
+    return [Finding("V17", f"docs/changelog.md `## {version}`: {problem} - open the entry with `**In short:** <one "
+                           f"sentence>` (a `**Try:** ...` line may follow); /news and the what's-new notice show it")]
+
+
+# ---------------------------------------------------------------------------
+# V18: the release's What's new video covers its whole changelog entry
+# ---------------------------------------------------------------------------
+
+
+def _load_release_video():
+    """release_video.py is the one home of the video coverage check."""
+    name = "neuroflow_release_video"
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name("release_video.py"))
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def v18_release_video(ctx: Context) -> list[Finding]:
+    return [Finding("V18", problem) for problem in _load_release_video().check(ctx.root)]
+
+
+# ---------------------------------------------------------------------------
+# V19: mod tests only in the mod
+# ---------------------------------------------------------------------------
+
+# Folders no plugin install ships, or that hold other checkouts: installed packages, git, worktrees, the docs build.
+V19_SKIP = {"node_modules", ".git", ".claude", "site", "__pycache__"}
+
+
+def v19_mod_tests(ctx: Context) -> list[Finding]:
+    out = []
+    for folder, dirs, files in os.walk(ctx.root):
+        dirs[:] = sorted(d for d in dirs if d not in V19_SKIP)
+        rel = Path(folder).relative_to(ctx.root)
+        if rel.parts[:2] == ("hooks", "mod"):
+            continue
+        for name in sorted(files):
+            if name.endswith((".test.ts", ".test.tsx")):
+                out.append(Finding("V19", f"{(rel / name).as_posix()}: `claude plugin test .` runs every *.test.ts(x) "
+                                          f"in the plugin as a mod test - outside hooks/mod/ name it *.spec.ts(x)"))
+    return out
+
+
+# ---------------------------------------------------------------------------
 # Registry
 # ---------------------------------------------------------------------------
 
@@ -994,6 +1122,10 @@ CHECKS: tuple[Check, ...] = (
     Check("V13", "Plugin-repo memory", v13_repo_memory),
     Check("V14", "Sensitive info", v14_sensitive),
     Check("V15", "Path hygiene", v15_path_hygiene),
+    Check("V16", "Project-optional commands", v16_project_optional),
+    Check("V17", "Changelog In short line", v17_in_short),
+    Check("V18", "What's new video covers the release", v18_release_video),
+    Check("V19", "Mod tests only in the mod", v19_mod_tests),
 )
 CHECK_IDS = tuple(c.id for c in CHECKS)
 

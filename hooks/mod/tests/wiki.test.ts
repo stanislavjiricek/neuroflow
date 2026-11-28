@@ -5,6 +5,9 @@ import { captureAllowed, cardText, parseCard, parseJudge, setCardStatus, slugify
 import { answerAsks } from './ask'
 import { buttons, hotkeys, lines } from './drawn'
 import { fakeFs } from './fakefs'
+import { must, typed } from './strict'
+
+// A command as the person types it: the origin and presentation the engine stamps on `command.run`.
 
 /** A card file from an earlier day, already settled by the person. */
 const settledCard = (title: string, status: 'accepted' | 'skipped'): string =>
@@ -82,7 +85,7 @@ describe('auto wiki in a session', () => {
     const opens: { id: string; focus?: boolean; rows?: number }[] = []
     on('ui.open', ($, e) => {
       opens.push(e as never)
-      return { value: undefined }
+      return { value: { isPlaced: true } }
     })
     const closed: string[] = []
     on('ui.close', ($, e) => {
@@ -109,7 +112,7 @@ describe('auto wiki in a session', () => {
       }
     })
     await $.session.start({ cwd: root, surface: 'terminal', isInteractive: true })
-    await $.command.run({ command: 'neuroflow:data-analyze', args: '' })
+    await $.command.run({ command: 'neuroflow:data-analyze', args: '', ...typed })
     fs.files[`${root}/.neuroflow/reasoning/data-analyze.jsonl`] += '{"statement": "Use FDR across electrodes", "reasoning": "Bonferroni too conservative"}\n'
     await $.turn.complete({ reason: 'answer', answer: 'done', durationMs: 1, isAborted: false, turnId: 't1' } as never)
     expect(asked.join(' ')).toContain('Use FDR across electrodes')
@@ -129,7 +132,7 @@ describe('auto wiki in a session', () => {
     await quietBand.unmount()
     expect(wikiCardsToast(2)).toBe('neuroflow: 2 wiki cards to review — /neuroflow:wiki --review, or the dashboard\'s now tab')
 
-    const review = await $.command.run({ command: 'neuroflow:wiki', args: '--review' })
+    const review = await $.command.run({ command: 'neuroflow:wiki', args: '--review', ...typed })
     expect(review.text).toContain('1 wiki card waiting — Tab to accept (runs /neuroflow:wiki --add for the card) or skip (for good), Enter, then your yes')
     expect(opens.map(open => [open.id, open.focus, open.rows])).toEqual([['nf-wiki', true, 12]])
     ran.length = 0
@@ -152,13 +155,13 @@ describe('auto wiki in a session', () => {
       { question: 'Accept "FDR across electrodes"? /neuroflow:wiki --add writes the page from the card, as a model turn.', options: ['Not now', 'Accept'], header: 'Wiki' },
       { question: 'Skip "FDR across electrodes" for good? A skipped card is never raised again.', options: ['Keep it waiting', 'Skip it'], header: 'Wiki' },
     ])
-    expect(parseCard(fs.files[card])?.status).toBe('pending')
+    expect(parseCard(must(fs.files[card], 'the card'))?.status).toBe('pending')
     expect([ran, closed]).toEqual([[], []])
     // The person's yes skips it.
     dialog.answer(() => 'Skip it')
     await clock.advance(500)
     await pane.press({ key: 'nf-wiki-skip' })
-    expect(parseCard(fs.files[card])?.status).toBe('skipped')
+    expect(parseCard(must(fs.files[card], 'the card'))?.status).toBe('skipped')
   })
 
   test('a skipped or accepted card is never raised again', { options: { runtime: 'on' } }, async ($, on) => {
@@ -193,13 +196,13 @@ describe('auto wiki in a session', () => {
       }
     })
     await $.session.start({ cwd: root, surface: 'terminal', isInteractive: true })
-    await $.command.run({ command: 'neuroflow:data-analyze', args: '' })
+    await $.command.run({ command: 'neuroflow:data-analyze', args: '', ...typed })
     fs.files[`${root}/.neuroflow/reasoning/data-analyze.jsonl`] += '{"statement": "Use FDR across electrodes", "reasoning": "Bonferroni too conservative"}\n'
     await $.turn.complete({ reason: 'answer', answer: 'done', durationMs: 1, isAborted: false, turnId: 't1' } as never)
     expect(asked.length).toBe(1)
     expect(asked[0]).toContain('Cards already in the queue (pending, accepted or skipped): Baseline window; FDR across electrodes')
     expect(Object.keys(fs.files).filter(path => path.startsWith(`${pending}/2026-10-07`))).toEqual([])
-    expect(parseCard(fs.files[`${pending}/2026-10-01-fdr-across-electrodes.md`])?.status).toBe('skipped')
+    expect(parseCard(must(fs.files[`${pending}/2026-10-01-fdr-across-electrodes.md`], 'the card'))?.status).toBe('skipped')
   })
 
   test('accept, on Enter and a yes, closes the pane and runs /neuroflow:wiki --add for the card; a stray Enter does neither', { options: { runtime: 'observe' } }, async ($, on) => {
@@ -212,7 +215,7 @@ describe('auto wiki in a session', () => {
     on('session.start', ($, e) => ({ cwd: e.cwd }))
     on('ui.status', () => ({ value: undefined }))
     on('ui.toast', () => ({ value: undefined }))
-    on('ui.open', () => ({ value: undefined }))
+    on('ui.open', () => ({ value: { isPlaced: true } }))
     const closed: string[] = []
     on('ui.close', ($, e) => {
       closed.push(e.id)
@@ -225,7 +228,7 @@ describe('auto wiki in a session', () => {
     })
     const dialog = answerAsks(on)
     await $.session.start({ cwd: root, surface: 'terminal', isInteractive: true })
-    await $.command.run({ command: 'neuroflow:wiki', args: '--review' })
+    await $.command.run({ command: 'neuroflow:wiki', args: '--review', ...typed })
     const pane = await $.ui.mount({
       plugin: 'neuroflow', surface: 'terminal', component: 'Pane', requestId: 'nf-wiki',
       props: { title: 'wiki cards', isFocused: true, bodyColumns: 100, placement: 'inline', scroll: { offset: 0, bodyRows: 12 }, view: {} },
@@ -251,9 +254,9 @@ describe('auto wiki in a session', () => {
     mock.store(on)
     on('session.start', ($, e) => ({ cwd: e.cwd }))
     on('ui.status', () => ({ value: undefined }))
-    on('ui.open', () => ({ value: undefined }))
+    on('ui.open', () => ({ value: { isPlaced: true } }))
     await $.session.start({ cwd: root, surface: 'terminal', isInteractive: true })
-    await $.command.run({ command: 'neuroflow:wiki', args: '--review' })
+    await $.command.run({ command: 'neuroflow:wiki', args: '--review', ...typed })
     const pane = await $.ui.mount({
       plugin: 'neuroflow', surface: 'terminal', component: 'Pane', requestId: 'nf-wiki',
       props: { title: 'wiki cards', isFocused: true, bodyColumns: 64, placement: 'inline', scroll: { offset: 0, bodyRows: 12 }, view: {} },
@@ -280,7 +283,7 @@ describe('auto wiki in a session', () => {
       return { value: { isAnswered: false, reason: 'empty-reply', usage: { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } } }
     })
     await $.session.start({ cwd: root, surface: 'terminal', isInteractive: true })
-    await $.command.run({ command: 'neuroflow:data-analyze', args: '' })
+    await $.command.run({ command: 'neuroflow:data-analyze', args: '', ...typed })
     fs.files[`${root}/.neuroflow/reasoning/data-analyze.jsonl`] += '{"statement": "Use FDR"}\n'
     await $.turn.complete({ reason: 'answer', answer: 'done', durationMs: 1, isAborted: false, turnId: 't1' } as never)
     expect(calls).toBe(0)

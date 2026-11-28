@@ -35,6 +35,9 @@ import { answerAsks } from './ask'
 import type { Asked } from './ask'
 import { buttons, elements, hotkeys, keyProblems, lines } from './drawn'
 import { fakeFs } from './fakefs'
+import { must, stubFocus, typed } from './strict'
+
+// A command as the person types it: the origin and presentation the engine stamps on `command.run`.
 
 const snapshot = (over: Partial<NfSnapshot> = {}): NfSnapshot => ({
   root: '/work/proj',
@@ -76,7 +79,7 @@ describe('band items', () => {
     })
     const quiet = bandItems(snap, true)
     expect(quiet.map(item => item.level)).toEqual(['alert', 'warn', 'warn'])
-    expect(quiet[0].text).toBe('Abstract — tomorrow')
+    expect(must(quiet[0], 'the first band item').text).toBe('Abstract — tomorrow')
     const normal = bandItems(snap, false)
     expect(normal.some(item => item.text === 'next phase: paper')).toBe(true)
     expect(normal.some(item => item.text.startsWith('Lab retreat'))).toBe(true)
@@ -90,8 +93,8 @@ describe('band items', () => {
     const items = bandItems(snapshot({ pluginVersion: '0.2.9', runningVersion: '0.2.10' }), true)
     // The same sentence the prose says (neuroflow-core → Command lifecycle, version notice).
     expect(items.map(item => item.text)).toEqual(['neuroflow 0.2.10 is installed; this project is on 0.2.9 — run /neuroflow:migrate to bring the project, your flowie and the team hive up to date'])
-    expect(items[0].actions?.map(action => [action.command, action.args, action.hotkey])).toEqual([['neuroflow:migrate', '', 'm']])
-    expect(bandItems(snapshot({ pluginVersion: null }), true)[0].text).toContain('this project is on an older version')
+    expect(must(items[0], 'the first band item').actions?.map(action => [action.command, action.args, action.hotkey])).toEqual([['neuroflow:migrate', '', 'm']])
+    expect(must(bandItems(snapshot({ pluginVersion: null }), true)[0], 'the first band item').text).toContain('this project is on an older version')
     expect(bandItems(snapshot({ pluginVersion: '0.2.23' }), false).some(item => item.text.includes('is installed'))).toBe(false)
     expect(bandItems(snapshot({ runningVersion: null, pluginVersion: '0.2.1' }), false).some(item => item.text.includes('is installed'))).toBe(false)
   })
@@ -107,7 +110,7 @@ describe('band items', () => {
       'neuroflow 0.2.22 is installed; this project is on 0.2.21 — run /neuroflow:migrate to bring the project, your flowie and the team hive up to date',
     ])
     // The quiet band shows the first item and its keys only.
-    expect(quiet[0].actions?.map(action => action.key)).toEqual(['nf-meet-prepare', 'nf-meet-notes'])
+    expect(must(quiet[0], 'the first band item').actions?.map(action => action.key)).toEqual(['nf-meet-prepare', 'nf-meet-notes'])
     // A meeting later in the day is information: the notice takes the seat again.
     const later = bandItems(snapshot({ pluginVersion: '0.2.21', meetings: [{ ...soon, startsIn: 180 }], loadedAt: now }), true)
     expect(later.map(item => item.actions?.[0]?.key)).toEqual(['nf-migrate'])
@@ -157,7 +160,7 @@ describe('dashboard lines', () => {
     await $.session.start({ cwd: project, surface: 'terminal', isInteractive: true })
     /** The rows a tab draws on the desktop: no rules, no flow line, no ruler — the plain-text path (charter rule 8). */
     const drawn = async (tab: string): Promise<string[]> => {
-      await $.command.run({ command: 'neuroflow:dashboard', args: tab })
+      await $.command.run({ command: 'neuroflow:dashboard', args: tab, ...typed })
       const ui = await $.ui.mount({
         plugin: 'neuroflow', surface: 'desktop', component: 'Pane', requestId: 'nf-dashboard',
         props: { title: 'neuroflow', isFocused: true, bodyColumns: 116, placement: 'inline', scroll: { offset: 0, bodyRows: 18 }, view: {} },
@@ -291,14 +294,14 @@ describe('the dashboard\'s rows', () => {
     const view = {
       levels: [
         level('project', 'project', [card('rerun-ica', { title: 'Rerun ICA', owner: 'jana', due: '2026-10-01', overdue: true, isMine: true })]),
-        level('flowie', 'flowie', [card('read', { title: 'Read the review', due: '2026-10-20', isMine: true, web: true })], 'Oddball EEG'),
+        level('flowie', 'flowie', [card('read', { title: 'Read the review', due: '2026-10-20', isMine: true })], 'Oddball EEG'),
       ],
     } as never
     expect(cardRows(view).map(row => [row.marks, row.title, row.owner, row.due, row.level])).toEqual([
       ['⚠', 'Rerun ICA', '@jana', 'due 10-01', 'project'],
-      ['◆ ↻', 'Read the review', '', 'due 10-20', 'flowie'],
+      ['◆', 'Read the review', '', 'due 10-20', 'flowie'],
     ])
-    expect(cardLegend(view)).toEqual(['◆ this project (Oddball EEG)', '⚠ overdue', '↻ a workbench change waits'])
+    expect(cardLegend(view)).toEqual(['◆ this project (Oddball EEG)', '⚠ overdue'])
   })
 })
 
@@ -483,7 +486,7 @@ describe('engine', () => {
     on('ui.open', () => ({ value: { isPlaced: true } }))
     on('ui.status', () => ({ value: undefined }))
     await $.session.start({ cwd: project, surface: 'terminal', isInteractive: true })
-    await $.command.run({ command: 'neuroflow:dashboard', args: 'phase' } as never)
+    await $.command.run({ command: 'neuroflow:dashboard', args: 'phase', ...typed })
     const ui = await $.ui.mount({
       plugin: 'neuroflow',
       surface: 'terminal',
@@ -509,7 +512,7 @@ describe('engine', () => {
     const clock = mock.clock(on, { now: new Date(2026, 9, 7, 9, 0).getTime() })
     mock.store(on)
     on('session.start', ($, e) => ({ cwd: e.cwd }))
-    on('ui.open', () => ({ value: undefined }))
+    on('ui.open', () => ({ value: { isPlaced: true } }))
     on('ui.toast', () => ({ value: undefined }))
     on('ui.status', () => ({ value: undefined }))
     const ran: string[] = []
@@ -519,7 +522,7 @@ describe('engine', () => {
     })
     const dialog = answerAsks(on)
     await $.session.start({ cwd: project, surface: 'terminal', isInteractive: true })
-    await $.command.run({ command: 'neuroflow:dashboard', args: '' })
+    await $.command.run({ command: 'neuroflow:dashboard', args: '', ...typed })
     const ui = await $.ui.mount({
       plugin: 'neuroflow',
       surface: 'terminal',
@@ -581,7 +584,7 @@ describe('keyboard first', () => {
     })
     on('ui.status', () => ({ value: undefined }))
     on('ui.toast', () => ({ value: undefined }))
-    on('ui.focus', () => ({}))
+    stubFocus(on)
     on('command.run', ($, e) => {
       seen.ran.push(`${e.command} ${e.args}`.trim())
       return { text: '', ref: 1 }
@@ -603,10 +606,10 @@ describe('keyboard first', () => {
     await $.session.start({ cwd: project, surface: 'terminal', isInteractive: true })
     // A drawing measured a tall terminal: each view asks for its full height.
     await (await $.ui.mount(band(116, 'terminal', 40) as never)).unmount()
-    await $.command.run({ command: 'neuroflow:dashboard', args: '' })
-    await $.command.run({ command: 'neuroflow:dashboard', args: 'phase' })
-    await $.command.run({ command: 'neuroflow:tasks', args: '' })
-    await $.command.run({ command: 'neuroflow:phase', args: '' })
+    await $.command.run({ command: 'neuroflow:dashboard', args: '', ...typed })
+    await $.command.run({ command: 'neuroflow:dashboard', args: 'phase', ...typed })
+    await $.command.run({ command: 'neuroflow:tasks', args: '', ...typed })
+    await $.command.run({ command: 'neuroflow:phase', args: '', ...typed })
     expect(seen.opens.map(open => [open.id, open.focus, open.rows])).toEqual([
       ['nf-dashboard', true, 18],
       ['nf-dashboard', true, 18],
@@ -615,20 +618,21 @@ describe('keyboard first', () => {
     ])
     // Esc gives the keys back and leaves a pane open; only the picker, a dialog, closes on Esc — and has no q.
     expect(seen.opens.map(open => open.closeOnEscape)).toEqual([undefined, undefined, undefined, true])
-    expect(Object.entries(VIEW_KEYS).filter(([, keys]) => keys.q === 'close').map(([view]) => view)).toEqual(['dashboard', 'board', 'wiki', 'xray', 'paper'])
+    // (The live meeting pane is the one view that opens beside the prompt without the keys: tests/meetings.test.ts.)
+    expect(Object.entries(VIEW_KEYS).filter(([, keys]) => keys.q === 'close').map(([view]) => view)).toEqual(['dashboard', 'board', 'wiki', 'xray', 'paper', 'meeting', 'glia'])
     // Docked beside a fullscreen transcript, each view asks for its width too.
     expect(seen.opens.map(open => open.columns)).toEqual([64, 64, 84, 56])
     // 24 rows over SSH: the compact height, so the transcript keeps room.
     await (await $.ui.mount(band(75, 'terminal', 24) as never)).unmount()
-    await $.command.run({ command: 'neuroflow:dashboard', args: '' })
-    await $.command.run({ command: 'neuroflow:tasks', args: '' })
+    await $.command.run({ command: 'neuroflow:dashboard', args: '', ...typed })
+    await $.command.run({ command: 'neuroflow:tasks', args: '', ...typed })
     expect(seen.opens.slice(4).map(open => [open.id, open.rows])).toEqual([['nf-dashboard', 10], ['nf-board', 10]])
   })
 
   test('the dashboard opens on now; keys typed through the open do nothing, and a now row acts only on Enter and a yes', { options: { runtime: 'observe' } }, async ($, on) => {
     const seen = setUp(on)
     await $.session.start({ cwd: project, surface: 'terminal', isInteractive: true })
-    const opened = await $.command.run({ command: 'neuroflow:dashboard', args: '' })
+    const opened = await $.command.run({ command: 'neuroflow:dashboard', args: '', ...typed })
     expect(opened.text).toBe('Dashboard open — 1–6 tabs, h/l previous/next, r reread, q close, Esc back to the prompt.')
     const ui = await $.ui.mount(pane('nf-dashboard') as never)
     const now = await ui.drawn()
@@ -672,7 +676,7 @@ describe('keyboard first', () => {
   test('from the dashboard, b and g hand the keys over: the dashboard closes, the boards or the picker open holding them', { options: { runtime: 'observe' } }, async ($, on) => {
     const seen = setUp(on)
     await $.session.start({ cwd: project, surface: 'terminal', isInteractive: true })
-    await $.command.run({ command: 'neuroflow:dashboard', args: 'tasks' })
+    await $.command.run({ command: 'neuroflow:dashboard', args: 'tasks', ...typed })
     const ui = await $.ui.mount(pane('nf-dashboard') as never)
     await seen.clock.advance(500)
     await ui.press({ key: 'nf-dash-boards' })
@@ -682,7 +686,7 @@ describe('keyboard first', () => {
     // The boards hold the keys now: a 2 picks their second level and g is none of theirs, so the picker is reached
     // from the dashboard opened again (the live check says so).
     expect([VIEW_KEYS.board['2'], VIEW_KEYS.board.g]).toEqual(['pick', undefined])
-    await $.command.run({ command: 'neuroflow:dashboard', args: 'phase' })
+    await $.command.run({ command: 'neuroflow:dashboard', args: 'phase', ...typed })
     const again = await $.ui.mount(pane('nf-dashboard') as never)
     expect(buttons(await again.drawn()).find(button => button.key === 'nf-dash-switch')).toMatchObject({ hotkey: 'g', label: 'go to phase…', plain: true })
     await seen.clock.advance(500)
@@ -695,9 +699,9 @@ describe('keyboard first', () => {
   test('a pane that does not hold the keys says how to give them to it (on the terminal): its command first, then where ^X Tab lands', { options: { runtime: 'observe' } }, async ($, on) => {
     setUp(on)
     await $.session.start({ cwd: project, surface: 'terminal', isInteractive: true })
-    await $.command.run({ command: 'neuroflow:dashboard', args: '' })
-    await $.command.run({ command: 'neuroflow:tasks', args: '' })
-    await $.command.run({ command: 'neuroflow:phase', args: '' })
+    await $.command.run({ command: 'neuroflow:dashboard', args: '', ...typed })
+    await $.command.run({ command: 'neuroflow:tasks', args: '', ...typed })
+    await $.command.run({ command: 'neuroflow:phase', args: '', ...typed })
     // The band here shows the meeting with its keys: ^X Tab lands on the band first, where x would hide the band and
     // not cancel a pick. The command is the sure way back into the pane; a narrow foot cuts the chord first.
     const shown = await $.ui.mount(band(116) as never)
@@ -746,7 +750,7 @@ describe('keyboard first', () => {
   test('a person who learned the chord in an earlier session sees no hint; the band\'s d opens the dashboard on now', { options: { runtime: 'observe', band: 'quiet' } }, async ($, on) => {
     const seen = setUp(on, { 'keys.learned': 3 })
     await $.session.start({ cwd: project, surface: 'terminal', isInteractive: true })
-    await $.command.run({ command: 'neuroflow:dashboard', args: 'loop' })
+    await $.command.run({ command: 'neuroflow:dashboard', args: 'loop', ...typed })
     const ui = await $.ui.mount(band(116) as never)
     expect(JSON.stringify(await ui.drawn())).not.toContain('^X Tab')
     await ui.press({ key: 'nf-band-dashboard' })
@@ -858,6 +862,12 @@ describe('the live check\'s band states (docs/maintenance/mod-live-check.md → 
   const STATES: Record<string, Record<string, string>> = {
     deadline: { [`${project}/.neuroflow/timeline.md`]: '| Date | What | Gates |\n|---|---|---|\n| 2026-10-08 | Abstract deadline | paper |\n' },
     meeting: { ...LAB, ...PI },
+    report: {
+      [`${project}/.neuroflow/meetings/lab-2026-10-07.md`]: '---\ntitle: Lab meeting\ndate: 2026-10-07T13:45\nlinked_tasks: []\nclosed: ""\n---\n',
+      [`${project}/.neuroflow/tasks/meeting/report-qc.md`]: '---\ntitle: Report qc\nstatus: meeting\ncreated: 2026-10-04\n---\n',
+      [`${project}/.neuroflow/tasks/meeting/report-pilot.md`]: '---\ntitle: Report pilot\nstatus: meeting\ncreated: 2026-10-04\n---\n',
+      [`${project}/.neuroflow/meetings/tensions.md`]: '# Tensions\n\n- [ ] Average or mastoid reference? — @li 2026-10-06\n',
+    },
     'open-meeting': PI,
     notice: {},
     wiki: Object.fromEntries([1, 2].map(n => [`${project}/.neuroflow/wiki/.pending/2026-10-07-card-${n}.md`, `---\ntitle: Card ${n}\ntype: decision\nevidence: reasoning/data-analyze.jsonl\nstatus: pending\nby: mod\n---\nA card to review.\n`])),
@@ -897,6 +907,12 @@ describe('the live check\'s band states (docs/maintenance/mod-live-check.md → 
     const { narrow, wide } = await draw($, on, 'meeting')
     expect(narrow).toEqual([['◌', '▸ meeting "Lab meeting" in 45 min', '+1'], ['p: prepare', 'o: notes', 'd: dashboard', 'x: hide']])
     expect(wide).toEqual([['◌', '▸ meeting "Lab meeting" in 45 min', '+1 more', '^X Tab: keys'], ['p: prepare', 'o: notes', 'd: dashboard', 'x: hide today']])
+  })
+
+  test('--band report: the meeting with what waits to be reported there, and its p and o', { options: { runtime: 'observe', band: 'quiet' } }, async ($, on) => {
+    const { narrow, wide } = await draw($, on, 'report')
+    expect(narrow).toEqual([['◌', '▸ meeting "Lab meeting" in 45 min · 3 to report'], ['p: prepare', 'o: notes', 'd: dashboard', 'x: hide']])
+    expect(wide).toEqual([['◌', '▸ meeting "Lab meeting" in 45 min · 3 to report', '^X Tab: keys'], ['p: prepare', 'o: notes', 'd: dashboard', 'x: hide today']])
   })
 
   test('--band open-meeting: c, and the hint at 120 columns only', { options: { runtime: 'observe', band: 'quiet' } }, async ($, on) => {
@@ -942,12 +958,12 @@ describe('phase switching', () => {
   test('/neuroflow:phase <name> switches at once and logs it', { options: { runtime: 'observe' } }, async ($, on) => {
     const { fs } = setup(on)
     await $.session.start({ cwd: project, surface: 'terminal', isInteractive: true })
-    const result = await $.command.run({ command: 'neuroflow:phase', args: 'paper' })
+    const result = await $.command.run({ command: 'neuroflow:phase', args: 'paper', ...typed })
     expect(result.text).toBe('Active phase is now paper.')
     expect(fs.files[`${project}/.neuroflow/project_config.md`]).toContain('active_phase: paper\n')
     expect(fs.files[`${project}/.neuroflow/project_config.md`]).toContain('# Notes')
     expect(fs.files[`${project}/.neuroflow/sessions/2026-10-07.md`]).toBe('## 09:30 — [phase] Active phase → paper (phase command) (auto)\n')
-    const decision = JSON.parse(fs.files[`${project}/.neuroflow/reasoning/general.jsonl`].trim())
+    const decision = JSON.parse(must(fs.files[`${project}/.neuroflow/reasoning/general.jsonl`], 'the reasoning log').trim())
     expect(decision.statement).toBe('Active phase set to paper')
     expect(decision.approved_by).toBe('person')
   })
@@ -967,7 +983,7 @@ describe('phase switching', () => {
       return { isFilled: true, text: e.text, cursor: e.text.length }
     })
     await $.session.start({ cwd: project, surface: 'terminal', isInteractive: true })
-    const result = await $.command.run({ command: 'neuroflow:phase', args: 'paper' })
+    const result = await $.command.run({ command: 'neuroflow:phase', args: 'paper', ...typed })
     expect(result.text).toContain('Press Enter to record it on your flowie')
     expect(filled).toEqual(['/neuroflow:phase --sync'])
   })
@@ -976,7 +992,7 @@ describe('phase switching', () => {
     const { fs, clock } = setup(on)
     const dialog = answerAsks(on)
     await $.session.start({ cwd: project, surface: 'terminal', isInteractive: true })
-    const opened = await $.command.run({ command: 'neuroflow:phase', args: '' })
+    const opened = await $.command.run({ command: 'neuroflow:phase', args: '', ...typed })
     expect(opened.text).toContain('Phase picker open')
     for (const surface of ['terminal', 'desktop'] as const) {
       const ui = await $.ui.mount({
@@ -1029,7 +1045,7 @@ describe('phase switching', () => {
     on('session.start', ($, e) => ({ cwd: e.cwd }))
     on('ui.toast', () => ({ value: undefined }))
     await $.session.start({ cwd: project, surface: 'terminal', isInteractive: true })
-    expect((await $.command.run({ command: 'neuroflow:phase', args: 'paper' })).text).toBe('Active phase is now paper.')
+    expect((await $.command.run({ command: 'neuroflow:phase', args: 'paper', ...typed })).text).toBe('Active phase is now paper.')
     // Only /neuroflow:migrate raises plugin_version (neuroflow-core → the config contract).
     expect(fs.files[`${project}/.neuroflow/project_config.md`]).toBe(config.replace('active_phase: data', 'active_phase: paper'))
     const ui = await $.ui.mount({
@@ -1053,7 +1069,7 @@ describe('phase switching', () => {
       return { text: 'prose' }
     })
     await $.session.start({ cwd: '/tmp/nothing', surface: 'terminal', isInteractive: true })
-    expect((await $.command.run({ command: 'neuroflow:phase', args: '' })).text).toBe('prose')
+    expect((await $.command.run({ command: 'neuroflow:phase', args: '', ...typed })).text).toBe('prose')
     expect(ranProse).toBe(true)
   })
 })
@@ -1079,7 +1095,7 @@ describe('integrity actions in the dashboard', () => {
     on('session.start', ($, e) => ({ cwd: e.cwd }))
     on('ui.toast', () => ({ value: undefined }))
     on('ui.status', () => ({ value: undefined }))
-    on('ui.open', () => ({ value: undefined }))
+    on('ui.open', () => ({ value: { isPlaced: true } }))
     on('tool.call', ($, e) => {
       const input = e as unknown as { tool: string; questions?: { question: string }[] }
       const question = input.questions?.[0]?.question ?? ''
@@ -1089,7 +1105,7 @@ describe('integrity actions in the dashboard', () => {
     on('process.run', ($, e) => {
       const argv = (e as unknown as { argv: string[] }).argv
       if (/freeze\.py/.test(argv.join(' '))) seen.ran.push(argv)
-      return { value: { exitCode: /freeze\.py/.test(argv.join(' ')) ? 0 : 2, stdout: '{"status": "frozen"}', stderr: '' } }
+      return { value: { exitCode: /freeze\.py/.test(argv.join(' ')) ? 0 : 2, stdout: '{"status": "frozen"}', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     })
     return seen
   }
@@ -1097,7 +1113,7 @@ describe('integrity actions in the dashboard', () => {
   test('a key press and an explicit yes freeze the prereg documents as the person', { options: { runtime: 'observe' } }, async ($, on) => {
     const seen = setUp(on, 'Freeze — I froze it myself')
     await $.session.start({ cwd: root, surface: 'terminal', isInteractive: true })
-    await $.command.run({ command: 'neuroflow:dashboard', args: 'integrity' })
+    await $.command.run({ command: 'neuroflow:dashboard', args: 'integrity', ...typed })
     const ui = await $.ui.mount(pane as never)
     expect(JSON.stringify(await ui.drawn())).toContain('freeze prereg…')
     // A person's marker is set on Enter (or a click), never on a letter that could be a word typed for the prompt.
@@ -1115,7 +1131,7 @@ describe('integrity actions in the dashboard', () => {
   test('any answer but the exact yes freezes nothing; an Enter right after another key does not even ask', { options: { runtime: 'observe' } }, async ($, on) => {
     const seen = setUp(on, 'Not now')
     await $.session.start({ cwd: root, surface: 'terminal', isInteractive: true })
-    await $.command.run({ command: 'neuroflow:dashboard', args: 'integrity' })
+    await $.command.run({ command: 'neuroflow:dashboard', args: 'integrity', ...typed })
     const ui = await $.ui.mount(pane as never)
     await seen.clock.advance(500)
     // `r` typed, and Enter at once: typed through.
@@ -1148,7 +1164,7 @@ describe('the dashboard in the new look', () => {
     on('session.start', ($, e) => ({ cwd: e.cwd }))
     on('ui.open', () => ({ value: { isPlaced: true } }))
     on('ui.status', () => ({ value: undefined }))
-    on('ui.focus', () => ({}))
+    stubFocus(on)
     on('command.run', () => ({ text: '', ref: 1 }))
     return clock
   }
@@ -1161,7 +1177,7 @@ describe('the dashboard in the new look', () => {
   test('at 76 and 116 cells: the mark and the wordmark, the tabs over a rule heavy under the shown one, the legend', { options: { runtime: 'observe' } }, async ($, on) => {
     const clock = setUp(on)
     await $.session.start({ cwd: project, surface: 'terminal', isInteractive: true })
-    await $.command.run({ command: 'neuroflow:dashboard', args: '' })
+    await $.command.run({ command: 'neuroflow:dashboard', args: '', ...typed })
     const medium = await $.ui.mount(pane(76, 'terminal', 40) as never)
     const rows = lines(await medium.drawn())
     expect(rows.slice(0, 2)).toEqual(['◌ neuroflow', 'Oddball · data-analyze · critic'])
@@ -1191,7 +1207,7 @@ describe('the dashboard in the new look', () => {
   test('narrow (a 44-cell dock) and compact (24 rows): the title on the mark\'s line, a plain rule, no summary when short', { options: { runtime: 'observe' } }, async ($, on) => {
     setUp(on)
     await $.session.start({ cwd: project, surface: 'terminal', isInteractive: true })
-    await $.command.run({ command: 'neuroflow:dashboard', args: '' })
+    await $.command.run({ command: 'neuroflow:dashboard', args: '', ...typed })
     const narrow = await $.ui.mount(pane(44, 'terminal', 40) as never)
     const dock = lines(await narrow.drawn())
     expect(dock[0]).toBe('◌ neuroflow · Oddball · data-analyze · critic')
@@ -1212,7 +1228,7 @@ describe('the dashboard in the new look', () => {
   test('the deadlines tab: a ruler with week ticks on the terminal, the dates as a list on every surface', { options: { runtime: 'observe' } }, async ($, on) => {
     setUp(on)
     await $.session.start({ cwd: project, surface: 'terminal', isInteractive: true })
-    await $.command.run({ command: 'neuroflow:dashboard', args: 'deadlines' })
+    await $.command.run({ command: 'neuroflow:dashboard', args: 'deadlines', ...typed })
     const terminal = await $.ui.mount(pane(76) as never)
     const drawn = lines(await terminal.drawn())
     expect(drawn).toContain(`today ┼${'──────┬'.repeat(8)} +56 d`)
@@ -1239,7 +1255,7 @@ describe('the dashboard in the new look', () => {
   test('the phase tab: the ring unrolled into a flow line where each phase has nine cells, the word list elsewhere', { options: { runtime: 'observe' } }, async ($, on) => {
     setUp(on)
     await $.session.start({ cwd: project, surface: 'terminal', isInteractive: true })
-    await $.command.run({ command: 'neuroflow:dashboard', args: 'phase' })
+    await $.command.run({ command: 'neuroflow:dashboard', args: 'phase', ...typed })
     const terminal = await $.ui.mount(pane(76) as never)
     const drawn = lines(await terminal.drawn())
     expect(drawn).toContain(`●${'━'.repeat(14)}●${'━'.repeat(14)}●${'━'.repeat(14)}◉${'─'.repeat(14)}→`)
@@ -1258,7 +1274,7 @@ describe('the dashboard in the new look', () => {
         '| Name | Location | Iterations | Best | Status |\n|---|---|---|---|---|\n| connectivity-sweep-alpha | analysis/loops/sweep/ | 23 | v019 | running |\n',
     })
     await $.session.start({ cwd: project, surface: 'terminal', isInteractive: true })
-    await $.command.run({ command: 'neuroflow:dashboard', args: 'loop' })
+    await $.command.run({ command: 'neuroflow:dashboard', args: 'loop', ...typed })
     for (const columns of [64, 116]) {
       const ui = await $.ui.mount(pane(columns) as never)
       const tree = await ui.drawn()
@@ -1299,7 +1315,7 @@ describe('words typed into a dashboard that holds the keys', () => {
     on('ui.toast', () => ({ value: undefined }))
     on('ui.log', () => ({ value: undefined }))
     on('ui.open', () => ({ value: { isPlaced: true } }))
-    on('ui.focus', () => ({}))
+    stubFocus(on)
     const ran: string[] = []
     on('command.run', ($$, e) => {
       ran.push(`${e.command} ${e.args}`.trim())
@@ -1321,9 +1337,9 @@ describe('words typed into a dashboard that holds the keys', () => {
     const dialog = answerAsks(on)
     await $.session.start({ cwd: project, surface: 'terminal', isInteractive: true })
     // A command turn that logged no decision: the mod drafts one, kept only on the person's yes.
-    await $.command.run({ command: 'neuroflow:data-analyze', args: '' })
+    await $.command.run({ command: 'neuroflow:data-analyze', args: '', ...typed })
     await $.turn.complete({ reason: 'answer', answer: 'We compared Bonferroni and FDR. '.repeat(10), durationMs: 1, isAborted: false, turnId: 't1' } as never)
-    await $.command.run({ command: 'neuroflow:dashboard', args: '' })
+    await $.command.run({ command: 'neuroflow:dashboard', args: '', ...typed })
     ran.length = 0
     const ui = await $.ui.mount(PANE as never)
     const tree = await ui.drawn()

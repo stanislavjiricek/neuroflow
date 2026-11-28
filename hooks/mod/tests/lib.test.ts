@@ -2,8 +2,9 @@ import { describe, expect, test } from 'claude-code/testing'
 
 import { parseLegacyConfig, parseYamlSubset, splitFrontmatter } from '../lib/frontmatter'
 import { readOptions } from '../lib/options'
-import { fold, isInside, relativeTo, resolveFrom, toSlash } from '../lib/paths'
+import { fold, folderKey, isInside, relativeTo, resolveFrom, toSlash } from '../lib/paths'
 import { parseTimeline } from '../lib/project'
+import { must } from './strict'
 
 describe('frontmatter', () => {
   test('reads the C1 config contract', () => {
@@ -58,13 +59,20 @@ describe('paths', () => {
     expect(relativeTo('/work/proj/.neuroflow/flow.md', '/work/proj')).toBe('.neuroflow/flow.md')
     expect(toSlash('C:\\a\\b\\')).toBe('C:/a/b')
   })
+
+  test('folderKey spells a folder one way: a Windows path in lower case, a POSIX path as it is', () => {
+    for (const path of ['C:\\JN\\Oddball', 'c:/jn/oddball/', ' C:/jn/oddball ']) expect(folderKey(path)).toBe('c:/jn/oddball')
+    expect(folderKey('\\\\Lab-Server\\Share\\Oddball')).toBe('//lab-server/share/oddball')
+    expect(folderKey('/Home/Jana/Proj/')).toBe('/Home/Jana/Proj')
+  })
 })
 
 describe('options', () => {
   test('unknown values fall back to the quiet defaults', () => {
-    expect(readOptions({})).toEqual({ runtime: 'observe', guards: 'warn', band: 'quiet', citations: false })
-    expect(readOptions({ runtime: 'loud', guards: 'enforce', band: 'normal', citations: true }))
-      .toEqual({ runtime: 'observe', guards: 'enforce', band: 'normal', citations: true })
+    expect(readOptions({})).toEqual({ runtime: 'observe', guards: 'warn', band: 'quiet', citations: false, neuroVerbs: 'on' })
+    expect(readOptions({ runtime: 'loud', guards: 'enforce', band: 'normal', citations: true, neuro_verbs: 'loud' }))
+      .toEqual({ runtime: 'observe', guards: 'enforce', band: 'normal', citations: true, neuroVerbs: 'on' })
+    expect(readOptions({ neuro_verbs: 'off' }).neuroVerbs).toBe('off')
   })
 })
 
@@ -79,8 +87,8 @@ describe('timeline', () => {
       '| 2026-10-08 | Lab meeting | |',
     ].join('\n'), now)
     expect(rows.map(row => row.date)).toEqual(['2026-10-08', '2026-10-10'])
-    expect(rows[0].daysLeft).toBe(1)
-    expect(rows[1].what).toBe('Abstract deadline')
-    expect(rows[1].gates).toBe('paper')
+    expect(must(rows[0], 'the first row').daysLeft).toBe(1)
+    expect(must(rows[1], 'the second row').what).toBe('Abstract deadline')
+    expect(must(rows[1], 'the second row').gates).toBe('paper')
   })
 })

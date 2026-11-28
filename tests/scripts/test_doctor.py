@@ -184,6 +184,66 @@ class FlowieTest(unittest.TestCase):
         self.assertIn("1 flowie auto-sync failure(s) since 2026-10-08T07:30:00Z", found["flowie-sync-log"]["message"])
 
 
+class GliaTest(unittest.TestCase):
+    """glia: installed and running, its login, its last error — nothing at all where glia is not used."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self._tmp.name)
+        self.home = self.base / "home"
+        self.gdir = self.home / ".neuroflow" / "glia"
+        self.project = self.base / "project"
+        (self.project / ".neuroflow").mkdir(parents=True)
+        self.now = 1_800_000_000.0
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def found(self) -> dict:
+        checks: list = []
+        doctor.check_glia(checks, self.home, self.project, self.now)
+        return {item["id"]: item for item in checks}
+
+    def put(self, path: Path, data) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data), encoding="utf-8")
+
+    def test_no_glia_says_nothing(self):
+        self.assertEqual(self.found(), {})
+        doctor.check_glia([], None, self.project, self.now)
+
+    def test_rules_without_the_service(self):
+        self.put(self.project / ".neuroflow" / "glia" / "rules.json", {"rules": []})
+        item = self.found()["glia"]
+        self.assertEqual(item["status"], "warn")
+        self.assertIn("/neuroflow:glia --install", item["message"])
+
+    def test_installed_running_or_not(self):
+        self.put(self.gdir / "service.json", {"kind": "systemd"})
+        self.put(self.gdir / "heartbeat.json", {"ts": self.now - 30, "interval": 60})
+        self.assertEqual(self.found()["glia"]["status"], "ok")
+        self.put(self.gdir / "heartbeat.json", {"ts": self.now - 3600, "interval": 60})
+        item = self.found()["glia"]
+        self.assertEqual(item["status"], "warn")
+        self.assertIn("not running", item["message"])
+
+    def test_login_and_last_error(self):
+        self.put(self.gdir / "service.json", {"kind": "schtasks"})
+        self.put(self.gdir / "machine.json", {"auth": {"checked_at": "2027-01-15T08:00:00Z", "logged_in": True,
+                                                       "expires_at": "2027-01-18T08:00:00Z", "expiring": True},
+                                              "last_error": {"at": "2027-01-14T10:00:00Z", "message": "old"}})
+        self.put(self.project / ".neuroflow" / "glia" / "local" / "status.json",
+                 {"last_error": {"at": "2027-01-15T09:00:00Z", "rule": "intake-qc", "message": "ValueError: no channels"}})
+        found = self.found()
+        self.assertEqual(found["glia-login"]["status"], "warn")
+        self.assertIn("expires 2027-01-18", found["glia-login"]["message"])
+        self.assertIn("rule intake-qc", found["glia-error"]["message"])
+        self.assertIn("no channels", found["glia-error"]["message"])
+        self.put(self.gdir / "machine.json", {"auth": {"checked_at": "2027-01-15T08:00:00Z", "logged_in": False}})
+        self.assertEqual(self.found()["glia-login"]["status"], "warn")
+        self.put(self.gdir / "machine.json", {"auth": {"checked_at": "2027-01-15T08:00:00Z", "logged_in": True, "expires_at": "2027-06-01T00:00:00Z"}})
+        self.assertEqual(self.found()["glia-login"]["status"], "ok")
+
 @unittest.skipUnless(shutil.which("git"), "needs git")
 class FlowieGitTest(unittest.TestCase):
     """The unpushed count needs a git repository with an upstream; a local bare remote keeps it offline."""
@@ -257,6 +317,45 @@ class FlowieGitTest(unittest.TestCase):
         project.mkdir()
         code, checks = report(project, self.home)
         self.assertEqual((code, checks["flowie-uncommitted"]["status"]), (1, "warn"))
+
+
+
+class RecallIndexTest(unittest.TestCase):
+    """The recall index check is information only and never builds or changes the index."""
+
+    def recall_check(self, home: Path) -> dict:
+        checks: list = []
+        doctor.check_recall(checks, home)
+        return {item["id"]: item for item in checks}["recall"]
+
+    def test_not_built_yet(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            item = self.recall_check(Path(tmp))
+            self.assertEqual(item["status"], "info")
+            self.assertIn("not built yet", item["message"])
+            self.assertFalse((Path(tmp) / ".neuroflow" / "index").exists())
+
+    def test_built_index_is_reported_with_size_and_update(self):
+        recall = doctor._load_recall()
+        if not recall.fts5_available():
+            self.skipTest("this Python's SQLite has no FTS5")
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home / ".neuroflow" / "flowie").mkdir(parents=True)
+            (home / ".neuroflow" / "flowie" / "ideas.md").write_text("# Ideas\n\nTheta bursts.\n", encoding="utf-8")
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(recall.main(["build", "--home", str(home), "--project", str(home)]), 0)
+            item = self.recall_check(home)
+            self.assertEqual(item["status"], "ok")
+            self.assertRegex(item["message"], r"recall index: 1 chunks, [0-9.]+ MB, updated \d{4}-\d{2}-\d{2}T")
+
+    def test_missing_fts5_is_named(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            recall = doctor._load_recall()
+            with mock.patch.object(doctor, "_load_recall", return_value=recall), mock.patch.object(recall, "fts5_available", return_value=False):
+                item = self.recall_check(Path(tmp))
+            self.assertEqual(item["status"], "info")
+            self.assertIn("no FTS5", item["message"])
 
 
 if __name__ == "__main__":

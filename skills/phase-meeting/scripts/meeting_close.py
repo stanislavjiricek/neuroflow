@@ -16,11 +16,28 @@ creates the task files, adds them to the meeting's `linked_tasks` and stamps
 `closed:` in the meeting frontmatter. Items already converted from this
 meeting are reported as "exists" and never duplicated.
 
+The agenda's `### Updates` and `### Tensions` lines that name a task
+(`- [level:slug] title`) are listed under "reported" with the column each
+task is in now, so /meeting --close can ask which of them are done; the
+script never moves a task (tasks.py does). On --write they join
+`linked_tasks` too.
+
+--item LINE (the live mode, /meeting --live) plans and writes only the
+action item on that line of the meeting file, and leaves `closed:` alone:
+the meeting is still running. A later --close finds the task as "exists".
+
 It never sends invites or emails, never pushes, and never touches the network.
 
 Level roots: project = <project root>/.neuroflow, flowie = ~/.neuroflow/flowie,
 hive = the hive cache folder (pass --hive-root). The meeting's own level root
 is derived from its path (<root>/meetings/<file>).
+
+A flowie or hive task names its project by the project card's id (neuroflow-core
+-> Project registry), resolved the way /tasks resolves This project (projects.py
+linked_id): this folder's entry in ~/.neuroflow/local-projects.json, else the
+card whose repos list this repository's origin. Never a repository or folder
+name: without a card a flowie task gets no project and the plan says so, and a
+hive task is an error until --project names a card.
 
 Exit codes: 0 = plan is clean (or written); 1 = findings (items that need a
 person's decision; with --write nothing is written); 2 = usage or runtime error.
@@ -28,6 +45,7 @@ person's decision; with --write nothing is written); 2 = usage or runtime error.
 
 import argparse
 import codecs
+import importlib.util
 import json
 import os
 import re
@@ -49,8 +67,13 @@ PLAIN_BULLET_RE = re.compile(rf"^\s*{BULLET}\s+(?!\[[ xX]\])(\S.*?)\s*$")
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
 ANNOT_RE = re.compile(r"\[\s*([A-Za-z][\w-]*)\s*(?:/\s*([A-Za-z][\w-]*)\s*)?\]\s*$")
 DUE_RE = re.compile(r"(?<!\S)due:\s*(\S+)", re.IGNORECASE)
+REPORTED_RE = re.compile(
+    rf"^\s*{BULLET}\s+(?:\[[ xX]\]\s*)?\[(project|flowie|hive):([a-z0-9][a-z0-9-]*)\]\s*(.*?)\s*$"
+)
+REPORT_SECTIONS = ("Updates", "Tensions")
 OWNER_RE = re.compile(r"\s*(?:→|->)\s*@([A-Za-z0-9][\w.-]*)\s*$")
 FM_KEY_RE = re.compile(r"^([A-Za-z_][\w-]*):\s*(.*?)\s*$")
+PROJECTS_PY = Path(__file__).resolve().parents[2] / "neuroflow-core" / "scripts" / "projects.py"
 SETUP_HINT = {
     "project": "run /neuroflow first",
     "flowie": "run /flowie first",
@@ -88,6 +111,11 @@ class Plan:
     linked_tasks: list[str] = field(default_factory=list)
     created: list[str] = field(default_factory=list)
     meeting_updated: bool = False
+    project: str | None = None  # the card id flowie and hive tasks name
+    project_source: str = ""  # "--project", "card" or "none"; empty when no item needs a project
+    warnings: list[str] = field(default_factory=list)
+    reported: list[dict] = field(default_factory=list)  # agenda Updates/Tensions lines naming a task
+    item_mode: bool = False  # --item: one action item, the meeting still running
 
     @property
     def errors(self) -> int:
@@ -103,6 +131,7 @@ class Meeting:
     level: str
     roots: dict[str, Path | None]
     project_root: Path
+    home: Path
 
 
 # --- small parsers -----------------------------------------------------------
@@ -206,21 +235,58 @@ def existing_tasks(root: Path) -> list[dict]:
     return found
 
 
-def project_name(project_root: Path) -> str:
-    """project_name from project_config.md (frontmatter or legacy line), else the folder name."""
-    config = project_root / ".neuroflow" / "project_config.md"
+def load_projects():
+    """neuroflow-core's projects.py: the one resolver of This project and of cards (loaded by path)."""
+    spec = importlib.util.spec_from_file_location("nf_projects_for_meeting_close", PROJECTS_PY)
+    if spec is None or spec.loader is None:
+        raise UsageError(f"cannot load {PROJECTS_PY}")
+    module = importlib.util.module_from_spec(spec)
     try:
-        for line in config.read_text(
-            encoding="utf-8-sig", errors="replace"
-        ).splitlines():
-            m = re.match(
-                r"^\s*(?:\*\*)?project_name(?:\*\*)?:\s*(?:\*\*)?\s*(.+?)\s*$", line
-            )
-            if m:
-                return unquote(m.group(1))
-    except OSError:
-        pass
-    return project_root.resolve().name
+        spec.loader.exec_module(module)
+    except (OSError, SyntaxError) as exc:
+        raise UsageError(f"cannot load {PROJECTS_PY}: {exc}") from exc
+    return module
+
+
+def registry_levels(projects, meeting: Meeting) -> list:
+    """The flowie and the hives under the home folder, plus a --hive-root clone kept elsewhere."""
+    levels = projects.all_levels(meeting.home)
+    hive = meeting.roots.get("hive")
+    if hive is not None and hive.is_dir() and all(level.root.resolve() != hive.resolve() for level in levels):
+        key = projects.repo_key(projects.origin_url(hive) or "")
+        repo = "/".join(key.split("/")[1:]) if key else None
+        levels.append(projects.Level("hive", hive, hive.name, repo))
+    return levels
+
+
+def resolve_project(plan: Plan, meeting: Meeting, wanted: str | None) -> None:
+    """The card id flowie and hive tasks name (--project, else This project's card); findings on the items."""
+    needing = [i for i in plan.items if i.action != "error" and i.level in ("flowie", "hive")]
+    if not needing:
+        return
+    projects = load_projects()
+    levels = registry_levels(projects, meeting)
+    if wanted:
+        plan.project, plan.project_source = wanted, "--project"
+        if projects.find_card(levels, wanted)[1] is None:
+            note = f"project {wanted} has no card in the flowie or a hive here"
+            for item in needing:
+                if item.level == "hive":
+                    item.action, item.message = "error", f"{note} - pass the id of a registered card (/hive --projects)"
+            if any(item.level == "flowie" for item in needing):
+                plan.warnings.append(f"{note}; the flowie task names it all the same")
+        return
+    card = projects.linked_id(meeting.home, levels, meeting.project_root)
+    if card:
+        plan.project, plan.project_source = card, "card"
+        return
+    plan.project_source = "none"
+    for item in needing:
+        if item.level == "hive":
+            item.action = "error"
+            item.message = "no registered project card for this folder - pass --project <card id> (/hive --projects lists them)"
+    if any(item.level == "flowie" for item in needing):
+        plan.warnings.append("no registered project card for this folder - flowie tasks get no project: (pass --project <card id> to set one)")
 
 
 # --- loading -----------------------------------------------------------------
@@ -254,6 +320,7 @@ def load_meeting(args: argparse.Namespace) -> Meeting:
     lines = raw.decode("utf-8-sig", errors="replace").splitlines()
     level = infer_level(path, frontmatter_scalars(lines))
     own_root = path.parent.parent
+    home = Path(args.home).expanduser().resolve() if args.home else Path.home()
     if args.project_root:
         project_root = Path(args.project_root).expanduser().resolve()
     elif level == "project" and own_root.name.lower() == ".neuroflow":
@@ -264,14 +331,14 @@ def load_meeting(args: argparse.Namespace) -> Meeting:
         "project": project_root / ".neuroflow",
         "flowie": Path(args.flowie_root).expanduser().resolve()
         if args.flowie_root
-        else Path.home() / ".neuroflow" / "flowie",
+        else home / ".neuroflow" / "flowie",
         "hive": Path(args.hive_root).expanduser().resolve() if args.hive_root else None,
     }
     if level == "flowie" and not args.flowie_root:
         roots["flowie"] = own_root
     if level == "hive" and not args.hive_root:
         roots["hive"] = own_root
-    return Meeting(path, lines, newline, bom, level, roots, project_root)
+    return Meeting(path, lines, newline, bom, level, roots, project_root, home)
 
 
 def source_ref(meeting: Meeting) -> str:
@@ -376,6 +443,9 @@ def build_plan(args: argparse.Namespace, meeting: Meeting) -> Plan:
             )
         return columns_cache[lvl]
 
+    plan.item_mode = args.item is not None
+    if not plan.item_mode:
+        plan.reported = reported_tasks(meeting)
     section = find_section(meeting.lines, args.section)
     if section is None:
         plan.items.append(
@@ -406,6 +476,13 @@ def build_plan(args: argparse.Namespace, meeting: Meeting) -> Plan:
                 {"line": idx + 1, "text": bullet.group(1), "reason": "not a checkbox"}
             )
 
+    if plan.item_mode:
+        chosen = [item for item in plan.items if item.line == args.item]
+        if not chosen:
+            chosen = [Item(line=args.item, text="", action="error",
+                           message=f"line {args.item} is no open action item under '{args.section}'")]
+        plan.items, plan.skipped = chosen, []
+
     existing: dict[str, list[dict]] = {}
     taken: dict[str, set[str]] = {}
     claimed: set[tuple[str, str]] = set()
@@ -430,6 +507,10 @@ def build_plan(args: argparse.Namespace, meeting: Meeting) -> Plan:
             ]
             taken[item.level] = {t["slug"] for t in existing_tasks(root)}
         ready.append(item)
+
+    # The project flowie and hive tasks name: only once their level is known to be there.
+    resolve_project(plan, meeting, args.project)
+    ready = [item for item in ready if item.action != "error"]
 
     # Already converted from this meeting? Match by title first, then by slug.
     for by_title in (True, False):
@@ -469,14 +550,46 @@ def build_plan(args: argparse.Namespace, meeting: Meeting) -> Plan:
         ref = f"{item.level}:{item.slug}"
         if ref not in plan.linked_tasks:
             plan.linked_tasks.append(ref)
+    for entry in plan.reported:
+        ref = f"{entry['level']}:{entry['slug']}"
+        if entry["column"] is not None and ref not in plan.linked_tasks:
+            plan.linked_tasks.append(ref)
     return plan
+
+
+def reported_tasks(meeting: Meeting) -> list[dict]:
+    """The agenda's Updates and Tensions lines that name a task, each with the column it is in now (None: not found)."""
+    out: list[dict] = []
+    boards: dict[str, dict[str, str]] = {}
+    for heading in REPORT_SECTIONS:
+        section = find_section(meeting.lines, heading)
+        if section is None:
+            continue
+        for idx in range(*section):
+            m = REPORTED_RE.match(meeting.lines[idx])
+            if not m:
+                continue
+            level, slug = m.group(1), m.group(2)
+            entry = {"section": heading.lower(), "line": idx + 1, "level": level, "slug": slug,
+                     "text": m.group(3), "column": None, "message": ""}
+            root = meeting.roots.get(level)
+            if root is None:
+                entry["message"] = "no hive root - pass --hive-root ~/.neuroflow/hives/<org-repo>"
+            else:
+                if level not in boards:
+                    boards[level] = {t["slug"]: t["column"] for t in existing_tasks(root)}
+                entry["column"] = boards[level].get(slug)
+                if entry["column"] is None:
+                    entry["message"] = f"no task {slug} at {level} level (renamed or removed?)"
+            out.append(entry)
+    return out
 
 
 # --- writing -----------------------------------------------------------------
 
 
 def task_text(
-    item: Item, plan: Plan, meeting_fm: dict[str, str], today: str, project: str
+    item: Item, plan: Plan, meeting_fm: dict[str, str], today: str
 ) -> str:
     out = [
         "---",
@@ -488,8 +601,8 @@ def task_text(
     if item.due:
         out.append(f"due: {item.due}")
     out += [f"created: {today}", f"updated: {today}"]
-    if item.level != "project":
-        out.append(f"project: {json.dumps(project, ensure_ascii=False)}")
+    if item.level != "project" and plan.project:
+        out.append(f"project: {json.dumps(plan.project, ensure_ascii=False)}")
     out += [f"source: {plan.source}", "---", ""]
     title = meeting_fm.get("title") or Path(plan.meeting).stem
     when = (meeting_fm.get("date") or "")[:10]
@@ -510,15 +623,16 @@ def parse_list_value(value: str) -> list[str]:
     return [unquote(value)]
 
 
-def update_meeting(lines: list[str], refs: list[str], today: str) -> list[str]:
-    """Merge refs into linked_tasks (flow style) and stamp closed: if empty or missing."""
+def update_meeting(lines: list[str], refs: list[str], today: str, stamp_closed: bool = True) -> list[str]:
+    """Merge refs into linked_tasks (flow style) and, unless the meeting is still running, stamp closed: if empty or
+    missing."""
     lines = list(lines)
     bounds = split_frontmatter(lines)
     if not bounds:
         return [
             "---",
             f"linked_tasks: [{', '.join(refs)}]",
-            f"closed: {today}",
+            *([f"closed: {today}"] if stamp_closed else []),
             "---",
             *lines,
         ]
@@ -548,6 +662,8 @@ def update_meeting(lines: list[str], refs: list[str], today: str) -> list[str]:
     else:
         lines.insert(end, f"linked_tasks: [{', '.join(refs)}]")
         end += 1
+    if not stamp_closed:
+        return lines
     for idx in range(start + 1, end):
         m = FM_KEY_RE.match(lines[idx])
         if m and m.group(1) == "closed" and not lines[idx].startswith((" ", "\t")):
@@ -560,7 +676,7 @@ def update_meeting(lines: list[str], refs: list[str], today: str) -> list[str]:
     return lines
 
 
-def write_plan(plan: Plan, meeting: Meeting, today: str, project: str) -> None:
+def write_plan(plan: Plan, meeting: Meeting, today: str) -> None:
     meeting_fm = frontmatter_scalars(meeting.lines)
     for item in plan.items:
         if item.action != "create":
@@ -569,14 +685,14 @@ def write_plan(plan: Plan, meeting: Meeting, today: str, project: str) -> None:
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("x", encoding="utf-8", newline="\n") as fh:
-                fh.write(task_text(item, plan, meeting_fm, today, project))
+                fh.write(task_text(item, plan, meeting_fm, today))
         except FileExistsError as exc:
             raise UsageError(f"{path} appeared while writing - run again") from exc
         except OSError as exc:
             raise UsageError(f"cannot write {path}: {exc.strerror or exc}") from exc
         plan.created.append(str(path))
     text = (
-        meeting.newline.join(update_meeting(meeting.lines, plan.linked_tasks, today))
+        meeting.newline.join(update_meeting(meeting.lines, plan.linked_tasks, today, stamp_closed=not plan.item_mode))
         + meeting.newline
     )
     data = (codecs.BOM_UTF8 if meeting.bom else b"") + text.encode("utf-8")
@@ -601,6 +717,12 @@ def display(path: str) -> str:
 
 def render_text(plan: Plan) -> str:
     out = [f"Meeting: {display(plan.meeting)} ({plan.meeting_level})"]
+    if plan.project_source == "card":
+        out.append(f"Project: {plan.project} (the card this folder belongs to)")
+    elif plan.project_source == "--project":
+        out.append(f"Project: {plan.project} (--project)")
+    elif plan.project_source == "none":
+        out.append("Project: none - no registered card for this folder")
     out.append(
         "Written:" if plan.meeting_updated else "Plan (dry run - nothing written):"
     )
@@ -630,6 +752,12 @@ def render_text(plan: Plan) -> str:
         )
     if not plan.items:
         out.append("  (no open action items)")
+    if plan.reported:
+        out.append("Reported (agenda Updates and Tensions):")
+        for entry in plan.reported:
+            where = f"in {entry['column']}" if entry["column"] else entry["message"]
+            out.append(f"  {entry['section']:<8} {entry['level']}:{entry['slug']:<28} {where}")
+    out += [f"Warning: {w}" for w in plan.warnings]
     if plan.skipped:
         checked = sum(1 for s in plan.skipped if s["reason"] == "checked")
         plain = [s for s in plan.skipped if s["reason"] == "not a checkbox"]
@@ -642,7 +770,8 @@ def render_text(plan: Plan) -> str:
         )
     elif plan.meeting_updated:
         out.append(
-            f"Created {len(plan.created)} task file(s); linked_tasks and closed: updated in the meeting file."
+            f"Created {len(plan.created)} task file(s); linked_tasks"
+            + (" updated (the meeting is still running)." if plan.item_mode else " and closed: updated in the meeting file.")
         )
     else:
         out.append(
@@ -672,7 +801,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ap.add_argument(
         "--project",
-        help="project name for flowie/hive tasks (default: project_name from project_config.md)",
+        help="the project card id flowie/hive tasks name (default: this folder's card, as /tasks resolves it)",
+    )
+    ap.add_argument("--home", help=argparse.SUPPRESS)  # stands in for the home folder (tests)
+    ap.add_argument(
+        "--item",
+        type=int,
+        metavar="LINE",
+        help="only the action item on this line of the meeting file; closed: stays empty (/meeting --live)",
     )
     ap.add_argument(
         "--section",
@@ -717,9 +853,7 @@ def main(argv: list[str] | None = None) -> int:
         meeting = load_meeting(args)
         plan = build_plan(args, meeting)
         if args.write and plan.errors == 0:
-            write_plan(
-                plan, meeting, today, args.project or project_name(meeting.project_root)
-            )
+            write_plan(plan, meeting, today)
     except UsageError as exc:
         print(f"meeting_close: {exc}", file=sys.stderr)
         return 2

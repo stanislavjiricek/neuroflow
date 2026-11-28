@@ -37,7 +37,38 @@ class BaselineTests(RepoCase):
         self.assertEqual(self.run_checks(), [])
 
     def test_ids_are_stable_and_unique(self):
-        self.assertEqual(rc.CHECK_IDS, tuple(f"V{i}" for i in range(1, 16)))
+        self.assertEqual(rc.CHECK_IDS, tuple(f"V{i}" for i in range(1, 20)))
+
+
+def utility_command(writes: list[str], body: str, phase: str = "utility") -> str:
+    listed = "".join(f"  - {path}\n" for path in writes)
+    return (f"---\nname: beta\ndescription: Beta\nphase: {phase}\nreads:\n  - .neuroflow/project_config.md\n"
+            f"writes:\n{listed}lifecycle: light\n---\n\n# /beta\n\n{body}\n")
+
+
+class ProjectOptionalTests(RepoCase):
+    STOP = "## Step 0\n\nIf `.neuroflow/` does not exist, stop and tell the user to run `/neuroflow` first."
+
+    def test_a_personal_level_command_must_not_stop_without_a_project(self):
+        write(self.root, {"commands/beta.md": utility_command(["~/.neuroflow/flowie/tasks/", ".neuroflow/sessions/YYYY-MM-DD.md"], self.STOP)})
+        found = self.run_checks("V16")
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0].severity, rc.FAIL)
+        self.assertIn("commands/beta.md:", found[0].message)
+        self.assertIn("~/.neuroflow/flowie/tasks/", found[0].message)
+
+    def test_a_project_only_command_may_stop(self):
+        write(self.root, {"commands/beta.md": utility_command([".neuroflow/wiki/", "~/.neuroflow/user.yaml"], self.STOP)})
+        self.assertEqual(self.run_checks("V16"), [])
+
+    def test_a_phase_command_is_not_checked(self):
+        write(self.root, {"commands/beta.md": utility_command(["~/.neuroflow/flowie/notes/"], self.STOP, phase="alpha")})
+        self.assertEqual(self.run_checks("V16"), [])
+
+    def test_a_conditional_stop_passes(self):
+        body = "## Step 0\n\nIf `.neuroflow/` does not exist and the level is `project`, stop and offer `/neuroflow`."
+        write(self.root, {"commands/beta.md": utility_command(["~/.neuroflow/hives/{org-repo}/"], body)})
+        self.assertEqual(self.run_checks("V16"), [])
 
     def test_validate_pr_exit_codes(self):
         out = io.StringIO()
@@ -364,6 +395,66 @@ class ReleaseNotesTests(RepoCase):
         self.assertEqual([(f.severity, f.message) for f in found], [(rc.WARN, "docs/changelog.md has no `## 1.2.3` entry")])
 
 
+class InShortTests(RepoCase):
+    """V17: from 0.2.32 on, the changelog entry for plugin.json's version opens with an In short line."""
+
+    def changelog(self, version: str, entry: str) -> list:
+        rc.set_site_version(self.root, rc.PLUGIN_JSON, version)
+        write(self.root, {"docs/changelog.md": f"# Changelog\n\n## {version}\n\n{entry}\n\n## 0.2.0\n\n- older, no In short\n"})
+        return self.run_checks("V17")
+
+    def test_an_entry_without_in_short_fails(self):
+        found = self.changelog("0.2.32", "- a change")
+        self.assertEqual(len(found), 1)
+        self.assertEqual(found[0].severity, rc.FAIL)
+        self.assertIn("docs/changelog.md `## 0.2.32`: its first line is not `**In short:** …`", found[0].message)
+
+    def test_in_short_with_or_without_try_passes(self):
+        self.assertEqual(self.changelog("0.2.32", "**In short:** the news come to you.\n\n- a change"), [])
+        self.assertEqual(self.changelog("0.3.0", "**In short:** the news come to you.\n**Try:** `/neuroflow:news`\n\n- a change"), [])
+
+    def test_an_empty_line_or_a_late_try_fails(self):
+        self.assertIn("is empty", self.changelog("0.2.32", "**In short:**\n\n- a change")[0].message)
+        self.assertIn("Try", self.changelog("0.2.32", "**In short:** x\n\n- a change\n\n**Try:** y")[0].message)
+
+    def test_versions_before_0_2_32_are_not_checked(self):
+        # The rule starts with 0.2.32; 0.2.31 and older entries have no In short line. Numbers, not text: 0.2.4 < 0.2.32.
+        self.assertEqual(self.changelog("0.2.31", "- a change"), [])
+        self.assertEqual(self.changelog("0.2.4", "- a change"), [])
+        self.assertEqual(len(self.changelog("0.2.100", "- a change")), 1)
+
+    def test_a_missing_entry_is_left_to_v12(self):
+        rc.set_site_version(self.root, rc.PLUGIN_JSON, "0.2.32")
+        self.assertEqual(self.run_checks("V17"), [])
+        self.assertEqual([f.check for f in self.run_checks("V12", "V17") if "changelog" in f.message], ["V12"])
+
+    def test_the_repo_itself_passes(self):
+        self.assertEqual(rc.run(rc.ROOT, only={"V17"}), [])
+
+
+class ModTestPlacementTests(RepoCase):
+    """V19: `claude plugin test .` runs every *.test.ts(x) in the plugin, so only the mod's tests end that way."""
+
+    def test_a_test_file_outside_the_mod_fails(self):
+        write(self.root, {"skills/phase-app/web/src/lib/lib.test.ts": "import { test } from 'vitest'\n",
+                          "skills/phase-app/web/src/design/rings.test.tsx": "export {}\n"})
+        found = self.run_checks("V19")
+        self.assertEqual([f.severity for f in found], [rc.FAIL, rc.FAIL])
+        self.assertIn("skills/phase-app/web/src/design/rings.test.tsx", found[0].message)
+        self.assertIn("*.spec.ts(x)", found[0].message)
+
+    def test_mod_tests_specs_and_installed_packages_pass(self):
+        write(self.root, {"hooks/mod/tests/views.test.ts": "export {}\n",
+                          "hooks/mod/features/x.test.tsx": "export {}\n",
+                          "skills/phase-app/web/src/lib/lib.spec.ts": "export {}\n",
+                          "skills/phase-app/web/node_modules/zod/index.test.ts": "export {}\n",
+                          ".claude/worktrees/agent-1/skills/a.test.ts": "export {}\n"})
+        self.assertEqual(self.run_checks("V19"), [])
+
+    def test_the_repo_itself_passes(self):
+        self.assertEqual(rc.run(rc.ROOT, only={"V19"}), [])
+
+
 class HygieneTests(RepoCase):
 
     def test_private_key_material_not_mentions(self):
@@ -371,6 +462,13 @@ class HygieneTests(RepoCase):
         self.assertEqual(self.run_checks("V14"), [])
         write(self.root, {"scripts/key.md": "-----BEGIN RSA PRIVATE KEY-----\n" + "A" * 64 + "\n-----END RSA PRIVATE KEY-----\n"})
         self.assertEqual([f.severity for f in self.run_checks("V14")], [rc.FAIL])
+
+    def test_node_modules_is_never_scanned(self):
+        # skills/phase-app/web/node_modules is a dev-only npm install: its licences and package files are not ours.
+        write(self.root, {"skills/phase-alpha/web/node_modules/pkg/package.json": '{"author": "dev@example.com"}\n',
+                          "skills/phase-alpha/web/node_modules/pkg/README.md": "<!-- nf-rule: NOT-A-RULE -->\nx\n"})
+        self.assertEqual(self.run_checks("V14"), [])
+        self.assertNotIn("NOT-A-RULE", self.text("V8"))
 
     def test_stale_paths(self):
         write(self.root, {"commands/alpha.md": FILES["commands/alpha.md"] + "Save it to .neuroflow/flowie/profile.md\n"

@@ -22,6 +22,8 @@ the neuroflow mod is live.**
 | `.gitignore` and `.gitattributes` | local-only files stay out of git; append-only logs merge cleanly |
 | your flowie, if set up: unpushed commits, failures in `~/.neuroflow/flowie-sync.log` (count and first timestamp) | changes that never reached your private repo exist on this machine only — [`/flowie --sync`](flowie.md) resolves both; nothing is reported without flowie |
 | your flowie, if set up: uncommitted changes (a count and up to three paths, never file contents) | they exist on this machine only, and changes to tracked files stop every pull, so your flowie stops updating — [`/flowie --sync`](flowie.md) commits and pushes them |
+| the recall index: size, last update, whether FTS5 is available | past context is found through it ([memory](../concepts/memory.md)); information only — without it [`/search`](search.md) reads the `flow.md` files instead |
+| [glia](../concepts/glia.md), if you use it: installed and running, the Claude Code login it uses, its last error | background automation that stopped, or a login about to expire, fails silently — [`/glia`](glia.md) shows why; nothing is reported without glia |
 
 ## Is the mod live?
 

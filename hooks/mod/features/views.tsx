@@ -7,6 +7,9 @@
 //  - /neuroflow:phase answered in code (M163, M011): a picker — arrows and Enter, or a click
 //  - /neuroflow:dashboard opens the pane; its integrity tab freezes, verifies and unfreezes a
 //    preregistration on a person's key press and confirmation (M018), through freeze.py
+//  - a request from the neuroflow app (features/app.ts reads ~/.neuroflow/app/requests.jsonl): the band offers the
+//    newest one after the drafted decision, a driven loop and a note capture — Enter puts its command in the prompt for
+//    the person to send, x dismisses it; either appends the request's new status line to the file
 //  - /neuroflow:tasks opens the task boards of every level — project, flowie, each hive (M070, M163); a move runs
 //    on Enter and the person's yes at project and flowie level, and goes into the prompt at a hive's for the person
 //    to send (rule 16)
@@ -21,12 +24,12 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On } from 'claude-code'
 
-import type { NfBoard, NfCard, NfDashboardTab, NfDraftedDecision, NfDrive, NfFlowieSync, NfLoopView, NfSnapshot, NfTaskLevel, NfTaskView } from '../../../types'
+import type { NfBoard, NfCard, NfDashboardTab, NfDraftedDecision, NfDrive, NfFlowieSync, NfLoopView, NfNews, NfSnapshot, NfTaskLevel, NfTaskView } from '../../../types'
 import { completions } from '../lib/complete'
 import { setActivePhase } from '../lib/config'
 import { NO_SYNC, SYNC_QUEUE, asQueue, checkRemoteEntry, enqueue, syncState } from '../lib/flowiesync'
 import type { NfIo } from '../lib/io'
-import { BAND, CHORD, DASH, DASHBOARD_TABS, DIGITS, KEYS_LEARNED, LEARNED_AFTER, NAV, gridNeighbour, isPastTypeThrough, lineNeighbour, paneRows, tabNeighbour, unfocusedHint } from '../lib/keys'
+import { BAND, BOARD_KEYS, CHORD, DASH, DASHBOARD_TABS, DIGITS, KEYS_LEARNED, LEARNED_AFTER, NAV, gridNeighbour, isPastTypeThrough, lineNeighbour, paneRows, tabNeighbour, unfocusedHint } from '../lib/keys'
 import type { Direction } from '../lib/keys'
 import {
   BOARD_GAP,
@@ -53,15 +56,18 @@ import {
   tabStrip,
   widthClass,
 } from '../lib/layout'
+import { isNextMeeting } from '../lib/meetings'
 import { appendLine, isoDate, sessionLine, sessionLogPath } from '../lib/memory'
 import type { NfOptions } from '../lib/options'
 import { join, resolveFrom, toSlash } from '../lib/paths'
 import { PHASES, PHASE_GLYPH, isPhase, nextPhase, phaseLegend, phaseMap, phaseNodes, phaseStateMark, phaseSummary, pickerOrder, travelledTo } from '../lib/phases'
 import { KNOWN_SCHEMA, loadSnapshot, versionNotice } from '../lib/project'
 import { parseJson, runScript } from '../lib/scripts'
-import { MINE, levelArgs, levelCardLine, levelSummary, loadTaskView, moveCommand, moveTargets, openColumnsOf, openingLevel, topCards } from '../lib/tasks'
-import { pendingBandItem, pendingText } from '../lib/workbench'
+import { MINE, TEAM, levelArgs, levelCardLine, levelSummary, loadTaskView, moveCommand, moveTargets, openColumnsOf, openingLevel, takeCommand, takenKeys, topCards } from '../lib/tasks'
+import { markRequest, offeredRequest, requestText } from '../lib/app'
+import { TURN_ENDS } from '../lib/matchers'
 import { isQuiet } from './scope'
+import { NEWS_COMMAND, newsShows } from './status'
 
 const scopeAtom = atom({ plugin: 'neuroflow', key: 'scope' } as const, null)
 const snapshotAtom = atom({ plugin: 'neuroflow', key: 'snapshot' } as const, null)
@@ -83,22 +89,31 @@ const openedAtAtom = atom({ plugin: 'neuroflow', key: 'openedAt' } as const, {})
 const keyAtAtom = atom({ plugin: 'neuroflow', key: 'keyAt' } as const, {})
 const keysLearnedAtom = atom({ plugin: 'neuroflow', key: 'keysLearned' } as const, null)
 const paneRingAtom = atom({ plugin: 'neuroflow', key: 'paneRing' } as const, {})
+const newsAtom = atom({ plugin: 'neuroflow', key: 'news' } as const, null)
+const appBridgeAtom = atom({ plugin: 'neuroflow', key: 'appBridge' } as const, null)
 
 const DASHBOARD = 'nf-dashboard'
 const PROJECTS_SCRIPT = 'skills/neuroflow-core/scripts/projects.py'
 const PICKER = 'nf-phase'
 const BOARD = 'nf-board'
+/** The panes whose focus ring the mod follows (j, k, h and l go on from where it is). */
+const PANES_WITH_RING = /^(nf-dashboard|nf-board)$/
 /** $.store key: the ISO date on which the person hid the band (a preference, not research state). */
 const BAND_HIDDEN_ON = 'band.hiddenOn'
-/** The band's elements its ring starts on when it takes the keys: never one that writes or consents. */
-const BAND_TAKES: readonly string[] = ['nf-band-dashboard', 'nf-wellbeing']
+/**
+ * The band's elements its ring starts on when it takes the keys: never one that writes project memory, consents or
+ * starts a model turn. An app request's Enter only puts its command in the prompt (and records it taken in the app's
+ * own requests.jsonl): the person sends it.
+ */
+const BAND_TAKES: readonly string[] = ['nf-band-dashboard', 'nf-wellbeing', 'nf-app-take']
 
 // ── pure helpers (exported for tests) ──────────────────────────────────────────────────────────
 
 export type Tone = 'error' | 'warning' | 'success' | 'suggestion' | 'subtle'
-/** A press on the band runs one neuroflow command (the person's explicit request); `fill` puts it in the prompt instead. */
-export type BandAction = { key: string; label: string; hotkey: string; command: string; args: string; fill?: boolean }
-export type BandItem = { level: 'alert' | 'warn' | 'info'; glyph: string; text: string; actions?: BandAction[] }
+/** A press on the band runs one neuroflow command (the person's explicit request). */
+export type BandAction = { key: string; label: string; hotkey: string; command: string; args: string }
+/** `quietToo`: an info item the quiet band shows as well (the what's-new notice); an empty glyph draws none. */
+export type BandItem = { level: 'alert' | 'warn' | 'info'; glyph: string; text: string; actions?: BandAction[]; quietToo?: true }
 
 export const when = (days: number): string => (days === 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days`)
 
@@ -138,8 +153,23 @@ export const flowieSyncItem = (sync: NfFlowieSync | null): BandItem | null => {
  */
 export const keyFillsPrompt = (sync: NfFlowieSync | null): boolean => sync !== null && sync.pending.length > 0 && !sync.isHeld
 
-/** What the band may show, most urgent first. Quiet mode keeps alerts and warnings only. */
-export const bandItems = (snap: NfSnapshot, quiet: boolean, sync: NfFlowieSync | null = null): BandItem[] => {
+/**
+ * The what's-new notice after an update (news.py --state; neuroflow-core → Command lifecycle, step 3): its line after
+ * the band's mark, `◌ neuroflow X · what's new — /news`, with the key that runs /neuroflow:news.
+ */
+export const newsBandItem = (news: NfNews): BandItem => ({
+  level: 'info',
+  glyph: '',
+  text: news.line,
+  quietToo: true,
+  actions: [{ key: 'nf-news', label: "what's new", hotkey: BAND.news, command: NEWS_COMMAND, args: '' }],
+})
+
+/**
+ * What the band may show, most urgent first. Quiet mode keeps alerts and warnings only, and the what's-new notice
+ * (`news`, passed only while it shows), which waits behind them and the version notice.
+ */
+export const bandItems = (snap: NfSnapshot, quiet: boolean, sync: NfFlowieSync | null = null, news: NfNews | null = null): BandItem[] => {
   const items: BandItem[] = []
   const ethics = snap.ethics
   if (ethics !== null && (ethics.status === 'expired' || ethics.status === 'withdrawn')) {
@@ -155,13 +185,15 @@ export const bandItems = (snap: NfSnapshot, quiet: boolean, sync: NfFlowieSync |
     items.push({ level: 'warn', glyph: '?', text: 'the preregistration "frozen" marker was not set by a person' })
   }
   for (const problem of snap.problems) items.push({ level: 'warn', glyph: '!', text: problem })
-  // Meetings (M082): the next one within a day, and a past one left unclosed with open action items.
-  const upcoming = snap.meetings.find(meeting => !meeting.closed && meeting.startsIn >= -15 && meeting.startsIn <= 24 * 60)
+  // Meetings (M082): the next one within a day — the project's, the flowie's or a hive's — with what waits to be
+  // reported there (nothing said when nothing waits), and a past one left unclosed with open action items.
+  const upcoming = snap.meetings.find(isNextMeeting)
   if (upcoming !== undefined) {
+    const report = upcoming.toReport ?? 0
     items.push({
       level: upcoming.startsIn <= 120 ? 'warn' : 'info',
       glyph: '▸',
-      text: `meeting "${upcoming.title}" ${meetingWhen(upcoming.startsIn, upcoming.date, snap.loadedAt)}`,
+      text: `meeting "${upcoming.title}" ${meetingWhen(upcoming.startsIn, upcoming.date, snap.loadedAt)}${report > 0 ? ` · ${report} to report` : ''}`,
       actions: [
         { key: 'nf-meet-prepare', label: 'prepare', hotkey: BAND.prepare, command: 'neuroflow:meeting', args: `--prepare ${upcoming.slug}` },
         { key: 'nf-meet-notes', label: 'notes', hotkey: BAND.notes, command: 'neuroflow:meeting', args: `--notes ${upcoming.slug}` },
@@ -181,9 +213,6 @@ export const bandItems = (snap: NfSnapshot, quiet: boolean, sync: NfFlowieSync |
   // because /neuroflow:migrate skips a flowie with uncommitted changes.
   const syncing = flowieSyncItem(sync)
   if (syncing !== null) items.push(syncing)
-  // Clicks on the claude.ai workbench wait for Claude Code (pending.json); `a` fills /neuroflow:tasks --apply-web.
-  const web = pendingBandItem(snap.workbench ?? null)
-  if (web !== null) items.push(web)
   // After a plugin update, until /neuroflow:migrate has run (neuroflow-core → Command lifecycle, version notice).
   // It waits behind the time-bound items: a meeting within two hours keeps the one quiet-band seat and its keys.
   const behind = versionNotice(snap)
@@ -195,6 +224,7 @@ export const bandItems = (snap: NfSnapshot, quiet: boolean, sync: NfFlowieSync |
       actions: [{ key: 'nf-migrate', label: 'migrate', hotkey: BAND.migrate, command: 'neuroflow:migrate', args: '' }],
     })
   }
+  if (news !== null) items.push(newsBandItem(news))
   if (!quiet) {
     if (snap.wikiPending > 0) {
       items.push({
@@ -204,6 +234,10 @@ export const bandItems = (snap: NfSnapshot, quiet: boolean, sync: NfFlowieSync |
         actions: [{ key: 'nf-wiki-review', label: 'review', hotkey: BAND.review, command: 'neuroflow:wiki', args: '--review' }],
       })
     }
+    // The wiki consolidation the prose offers at most once a day (neuroflow-core → Command lifecycle, step 9).
+    if (snap.consolidation) {
+      items.push({ level: 'info', glyph: '✎', text: `wiki consolidation due: ${snap.consolidation} — /neuroflow:wiki --consolidate` })
+    }
     for (const loop of snap.loops.filter(item => /running/i.test(item.status))) {
       items.push({ level: 'info', glyph: '↻', text: `autoresearch ${loop.name}: iteration ${loop.iterations}, best ${loop.best}` })
     }
@@ -212,30 +246,26 @@ export const bandItems = (snap: NfSnapshot, quiet: boolean, sync: NfFlowieSync |
   }
   const rank = { alert: 0, warn: 1, info: 2 } as const
   const sorted = [...items].sort((a, b) => rank[a.level] - rank[b.level])
-  return quiet ? sorted.filter(item => item.level !== 'info') : sorted
+  return quiet ? sorted.filter(item => item.level !== 'info' || item.quietToo === true) : sorted
 }
 
 /**
- * The keys the band offers for the items it shows: the first item's own, and the version notice's migrate key
- * wherever the notice stands among them (a key already taken is not offered twice).
+ * The keys the band offers for the items it shows: the first item's own, and the version notice's migrate key and the
+ * what's-new notice's key wherever the notice stands among them (a key already taken is not offered twice).
  */
 export const bandActions = (shown: readonly BandItem[]): BandAction[] => {
   const actions = [...(shown[0]?.actions ?? [])]
   for (const item of shown.slice(1)) {
     for (const action of item.actions ?? []) {
-      if (action.key === 'nf-migrate' && !actions.some(taken => taken.key === action.key || taken.hotkey === action.hotkey)) actions.push(action)
+      if ((action.key === 'nf-migrate' || action.key === 'nf-news') && !actions.some(taken => taken.key === action.key || taken.hotkey === action.hotkey)) actions.push(action)
     }
   }
   return actions
 }
 
-/**
- * What a row of the dashboard's now tab does on Enter: a neuroflow command run (`command`) or put in the prompt for
- * the person to send (`fill`, as the band's key for it does), or one of the band's own acts.
- */
+/** What a row of the dashboard's now tab does on Enter: a neuroflow command run (`command`), or one of the band's own acts. */
 export type NowAct =
   | { kind: 'command'; command: string; args: string }
-  | { kind: 'fill'; command: string; args: string }
   | { kind: 'keep' }
   | { kind: 'drop' }
   | { kind: 'stop-drive' }
@@ -291,7 +321,7 @@ export const nowRows = (snap: NfSnapshot, sync: NfFlowieSync | null, live: NowLi
       actions: (item.actions ?? []).map(action => ({
         key: `nf-now-${action.key.replace(/^nf-/, '')}`,
         label: action.label,
-        act: { kind: action.fill ? 'fill' : 'command', command: action.command, args: action.args },
+        act: { kind: 'command', command: action.command, args: action.args },
       })),
     })
   }
@@ -326,17 +356,23 @@ export const cardColumn = (board: NfBoard, slug: string): string | null =>
 
 /**
  * The board's foot: what is done and archived, the level, and a word for each mark its cards carry — `◆ Oddball EEG
- * (this project)` at flowie and hive level, `⚠ overdue` (commands/tasks.md → Rendering).
+ * (this project)` at flowie and hive level, `⬡ team` for a pointer to a hive task, `⚠ overdue` (commands/tasks.md →
+ * Rendering, Pointer tasks) — then the pointers it could not draw: a hive not cloned here, a hive task that is gone.
  */
-export const boardFoot = (level: Pick<NfTaskLevel, 'kind' | 'name' | 'mine' | 'project' | 'board'>): string => {
+export const boardFoot = (level: Pick<NfTaskLevel, 'kind' | 'name' | 'mine' | 'project' | 'board' | 'unreachable' | 'dangling'>): string => {
   const marked = (level.kind === 'flowie' || level.kind === 'hive') && level.mine > 0 && level.project !== null
-  const overdue = level.board.columns.some(column => column.cards.some(card => card.overdue))
+  const cards = level.board.columns.flatMap(column => column.cards)
+  const unreachable = level.unreachable ?? 0
+  const dangling = level.dangling ?? 0
   return [
     `done ${level.board.done}`,
     `archived ${level.board.archived}`,
     `level: ${level.name}`,
     ...(marked ? [`${MINE} ${level.project} (this project)`] : []),
-    ...(overdue ? ['⚠ overdue'] : []),
+    ...(cards.some(card => card.team !== undefined) ? [`${TEAM} team`] : []),
+    ...(cards.some(card => card.overdue) ? ['⚠ overdue'] : []),
+    ...(unreachable > 0 ? [`${unreachable} team task${unreachable === 1 ? '' : 's'} not reachable here`] : []),
+    ...(dangling > 0 ? [`${dangling} pointer${dangling === 1 ? ' leads' : 's lead'} nowhere — /neuroflow:tasks`] : []),
   ].join(' · ')
 }
 
@@ -507,12 +543,12 @@ export const dateRows = (snap: NfSnapshot, max = 12): DateRow[] =>
     gates: deadline.gates,
   }))
 
-/** One row of the tasks tab: its marks (◆ ⚠ ↻), the title, owner, due date and level. */
+/** One row of the tasks tab: its marks (◆ ⬡ ⚠ ↻), the title, owner, due date and level. */
 export type CardRow = { marks: string; title: string; owner: string; due: string; level: string; overdue: boolean }
 
 export const cardRows = (view: NfTaskView, max = 5): CardRow[] =>
   topCards(view, max).map(({ level, card }) => ({
-    marks: [card.isMine && level.kind !== 'project' && level.kind !== 'remote' ? MINE : '', card.overdue ? '⚠' : '', card.web ? '↻' : ''].filter(Boolean).join(' '),
+    marks: [card.isMine && level.kind !== 'project' && level.kind !== 'remote' ? MINE : '', card.team ? TEAM : '', card.overdue ? '⚠' : ''].filter(Boolean).join(' '),
     title: card.title,
     owner: card.owner ? `@${card.owner}` : '',
     due: card.due ? `due ${card.due.slice(5)}` : '',
@@ -529,8 +565,8 @@ export const cardLegend = (view: NfTaskView, max = 5): string[] => {
   )
   return [
     ...(names.length > 0 ? [`${MINE} this project (${names.join(', ')})`] : []),
+    ...(cards.some(({ card }) => card.team !== undefined) ? [`${TEAM} team task`] : []),
     ...(cards.some(({ card }) => card.overdue) ? ['⚠ overdue'] : []),
-    ...(cards.some(({ card }) => card.web === true) ? ['↻ a workbench change waits'] : []),
   ]
 }
 
@@ -908,10 +944,13 @@ export const moveQuestion = (level: Pick<NfTaskLevel, 'kind' | 'name'>, slug: st
 /**
  * Enter on a move target. At project and flowie level the move runs after the person's yes (runKey, with the safe
  * answer first: the board holds the keys while the person may type); at a hive's it only goes into the prompt: the
- * push to the team's repository is the person's to send (rule 16). A move not made leaves the card picked.
+ * push to the team's repository is the person's to send (rule 16). So does the move of a pointer card on the flowie
+ * board: `/tasks --level flowie --move` moves its hive task first (commands/tasks.md → Pointer tasks), and that move
+ * is pushed only after the person's yes. A move not made leaves the card picked.
  */
 const runMove = async ($: EngineInterface, level: NfTaskLevel, slug: string, target: string): Promise<void> => {
-  if (level.kind === 'hive') {
+  const isTeam = level.kind === 'flowie' && level.board.columns.some(column => column.cards.some(card => card.slug === slug && card.team !== undefined))
+  if (level.kind === 'hive' || isTeam) {
     await update($, boardPickAtom, () => null)
     const text = moveCommand(level, slug, target)
     const filled = await $.prompt.fill({ text }).then(
@@ -920,8 +959,8 @@ const runMove = async ($: EngineInterface, level: NfTaskLevel, slug: string, tar
     )
     $.ui.toast(
       filled
-        ? 'neuroflow: the move is in the prompt — Esc, then Enter sends it; /tasks shows what goes to the hive and pushes only after your yes'
-        : `neuroflow: a hive move is yours to send — type ${text}`,
+        ? `neuroflow: the move is in the prompt — Esc, then Enter sends it; ${isTeam ? 'it moves the team task, and ' : ''}/tasks shows what goes to the hive and pushes only after your yes`
+        : `neuroflow: a ${isTeam ? 'team task' : 'hive'} move is yours to send — type ${text}`,
     )
     return
   }
@@ -930,6 +969,20 @@ const runMove = async ($: EngineInterface, level: NfTaskLevel, slug: string, tar
   if (await runKey($, 'neuroflow:tasks', args, { question: moveQuestion(level, slug, title, target), yes: 'Move it', header: 'Tasks', pane: BOARD_PANE })) {
     await update($, boardPickAtom, () => null)
   }
+}
+
+/**
+ * `t` on a picked hive card: puts `/neuroflow:tasks --level flowie --take {slug} --hive {org-repo}` in the prompt for the
+ * person to send (commands/tasks.md → Pointer tasks), as a hive move does; the pick is put back.
+ */
+const takeCard = async ($: EngineInterface, level: NfTaskLevel, slug: string): Promise<void> => {
+  await update($, boardPickAtom, () => null)
+  const text = takeCommand(level.name, slug)
+  const filled = await $.prompt.fill({ text }).then(
+    result => result.isFilled,
+    () => false,
+  )
+  $.ui.toast(filled ? 'neuroflow: the take is in the prompt — Esc, then Enter sends it; the task goes on your flowie board as a pointer' : `neuroflow: type ${text}`)
 }
 
 const hideBandToday = async ($: EngineInterface): Promise<void> => {
@@ -961,6 +1014,8 @@ const runKey = async ($: EngineInterface, command: string, args: string, ask?: A
   }
   if (ask !== undefined && !(await confirm($, ask.question, 'Not now', ask.yes, ask.header, ask.pane))) return false
   await $.command.run({ command, args })
+  // A key's command does not reach the mod's own command.run hooks, so the band drops the what's-new notice here.
+  if (command === NEWS_COMMAND) await update($, newsAtom, () => null)
   return true
 }
 
@@ -984,13 +1039,25 @@ const endCapture = async ($: EngineInterface): Promise<void> => {
 }
 
 /**
- * A key whose command the person sends themselves (the workbench's apply, which may ask about a hive push): the band's
- * and the now tab's. The band or pane keeps the keys after the press, so Esc comes before the Enter that sends it.
+ * The band's Enter on a request from the app: its command goes into the prompt for the person to send (never run
+ * from here), and the request is marked taken — in this session at once, and in requests.jsonl as its last line, so
+ * no other session offers it again. x dismisses it the same way, with nothing in the prompt.
  */
-const fillKey = async ($: EngineInterface, command: string, args: string): Promise<void> => {
-  const text = `/${command}${args === '' ? '' : ` ${args}`}`
-  const filled = await $.prompt.fill({ text }).then(result => result.isFilled, () => false)
-  $.ui.toast(filled ? `neuroflow: ${text} is in the prompt — Esc, then Enter sends it` : `neuroflow: run ${text} to apply your workbench changes`)
+const settleRequest = async ($: EngineInterface, id: string, take: boolean): Promise<void> => {
+  const bridge = await read($, appBridgeAtom)
+  const request = bridge?.pending.find(item => item.id === id)
+  if (bridge === null || request === undefined || bridge.handled.includes(id)) return
+  await update($, appBridgeAtom, current => (current === null ? null : { ...current, handled: [...current.handled, id].slice(-200) }))
+  if (take) {
+    const filled = await $.prompt.fill({ text: request.command }).then(result => result.isFilled, () => false)
+    $.ui.toast(filled ? `neuroflow: ${request.command} from the app is in the prompt — Esc, then Enter sends it` : `neuroflow: the app asks for ${request.command} — type it to run it`)
+  }
+  const io = ioOf($)
+  const home = await io.home()
+  if (home === undefined || home === '') return
+  if ((await markRequest(io, toSlash(home), id, take ? 'taken' : 'dismissed')) === 'failed') {
+    $.ui.toast(`neuroflow: could not mark the app's request ${take ? 'taken' : 'dismissed'} in ~/.neuroflow/app/requests.jsonl — this session will not offer it again`)
+  }
 }
 
 /** The check this session runs (one at a time): a second caller waits for the first. */
@@ -1109,14 +1176,9 @@ const settleDraft = async ($: EngineInterface, keep: boolean): Promise<void> => 
 
 /**
  * Enter on a now-tab row: the band's own act for it, after the person's yes in the engine's question dialog, the safe
- * answer first — the pane holds the keys while the person may be typing for the prompt (confirm). Only the workbench's
- * apply goes ahead without a question: it puts its command in the prompt, for the person to send.
+ * answer first — the pane holds the keys while the person may be typing for the prompt (confirm).
  */
 const runNow = async ($: EngineInterface, now: NowAct): Promise<void> => {
-  if (now.kind === 'fill') {
-    await fillKey($, now.command, now.args)
-    return
-  }
   if (now.kind === 'command') {
     await runKey($, now.command, now.args, { ...runAsk(now.command, now.args), pane: DASH_PANE })
     return
@@ -1294,7 +1356,7 @@ export const registerViews = (on: On, opts: NfOptions): void => {
 
   on('command.run', { command: 'neuroflow:dashboard' }, async ($, e, next) => {
     const scope = await read($, scopeAtom)
-    // --web (the claude.ai workbench) asks, previews and uploads: the prose runs it (commands/dashboard.md → --web).
+    // --web, the removed claude.ai workbench's flag, goes to the prose, which points to /neuroflow:app.
     if (!scope?.isActive || /(^|\s)--web(\s|$)/.test(e.args) || !(await isPersonThere($))) return next(e)
     await openDashboard($, e.args.trim())
     return { text: 'Dashboard open — 1–6 tabs, h/l previous/next, r reread, q close, Esc back to the prompt.' }
@@ -1337,6 +1399,8 @@ export const registerViews = (on: On, opts: NfOptions): void => {
     const keysHere = e.surface !== 'terminal' || e.props.isFocused
     const canStep = first !== null
     const layout = boardLayout(width, board.columns.length)
+    // A picked hive card can go on the person's flowie board as a pointer, unless it is there already.
+    const canTake = picked !== null && level.kind === 'hive' && view.levels.some(item => item.kind === 'flowie') && !takenKeys(view).has(`${level.name.toLowerCase()}/${picked.slug}`)
     /** A card as the board draws it: ▸ when picked, this project's ◆, ⚠ overdue, ↻ a web change; cut with `…`. */
     const card = (item: NfCard, room: number): JSX.Element =>
       isRemote ? (
@@ -1395,7 +1459,6 @@ export const registerViews = (on: On, opts: NfOptions): void => {
       )
     const levelName = (item: NfTaskLevel): string =>
       `${item.name} ${item.open}${(item.kind === 'flowie' || item.kind === 'hive') && item.mine > 0 && item.project !== null ? ` (${MINE} ${item.mine})` : ''}${item.kind === 'remote' ? ' (read-only)' : ''}`
-    const now = await $.clock.now()
     return (
       <Box flexDirection="column">
         <Box flexDirection="row" columnGap={3}>
@@ -1423,14 +1486,12 @@ export const registerViews = (on: On, opts: NfOptions): void => {
             {moveTargets(board, cardColumn(board, picked.slug)).map(target => (
               <Button key={`nf-move-${target}`} label={target} plain onPress={runOn(() => runMove($, level, picked.slug, target))} />
             ))}
+            {canTake ? <Button key="nf-board-take" label="take" hotkey={BOARD_KEYS.take} plain onPress={run(() => takeCard($, level, picked.slug))} /> : null}
             <Button key="nf-board-cancel" label="cancel" hotkey={NAV.cancel} plain dimColor onPress={run(() => cancelPick($))} />
           </Box>
         ) : null}
         <Box flexDirection="column" marginTop={space}>
           <Text dimColor wrap="wrap">{boardFoot(level)}</Text>
-          {view.web ? (
-            <Text color="warning" wrap="wrap">{`↻ ${pendingText(view.web, now)}`}</Text>
-          ) : null}
         </Box>
         {term && !compact ? (
           <Text dimColor wrap="truncate-end">
@@ -1470,7 +1531,7 @@ export const registerViews = (on: On, opts: NfOptions): void => {
 
   // The boards and the tasks tab follow the files: once read this session, they are read again as each turn
   // ends (a /tasks --move the board ran has run by then). Only the local files are read, never pulled.
-  on('turn.complete', { reason: ['answer', 'aborted', 'error', 'refusal'] }, async ($, e, next) => {
+  on('turn.complete', { reason: TURN_ENDS }, async ($, e, next) => {
     const result = await next(e)
     if (e.agentId === undefined && (await read($, taskViewAtom)) !== null) await loadTasks($).catch(() => undefined)
     // The wellbeing remote check, if the one the session's start began did not finish (#253).
@@ -1493,7 +1554,7 @@ export const registerViews = (on: On, opts: NfOptions): void => {
   // recorded, onto a row or anywhere else (a tab key, the legend), and one onto an engine stop forgets it, so the
   // record never points at a row the ring has left. The panes and the nf- keys are the mod's own, whatever name the
   // engine gives the plugin's copy.
-  on('ui.focus', { requestId: [DASHBOARD, BOARD] }, async ($, e, next) => {
+  on('ui.focus', { requestId: PANES_WITH_RING }, async ($, e, next) => {
     const result = await next(e)
     if (result.deny !== undefined) return result
     const element = e.element
@@ -1528,10 +1589,14 @@ export const registerViews = (on: On, opts: NfOptions): void => {
     const columns = e.props.bodyColumns
     // The band's keys work once it holds the keyboard: the engine's chord says how, until it has been used.
     const hint = e.surface === 'terminal' && ((await read($, keysLearnedAtom)) ?? 0) < LEARNED_AFTER ? `${CHORD}: keys` : null
-    /** A band key: drawn as `k: text` (a plain Button), measured by the same words before anything is drawn. */
+    /**
+     * A band key: drawn as `k: text` (a plain Button), measured by the same words before anything is drawn. A key with
+     * no letter (`''`) is pressed only by Enter on it, or a click, and reads as its text alone.
+     */
     type Key = { element: string; hotkey: string; text: string; short?: string; onPress: () => unknown; autoFocus?: true }
     const key = (element: string, hotkey: string, text: string, onPress: () => unknown, short?: string): Key => ({ element, hotkey, text, onPress, ...(short === undefined ? {} : { short }) })
-    const labels = (keys: readonly Key[], short = false): string[] => keys.map(item => `${item.hotkey}: ${short ? (item.short ?? item.text) : item.text}`)
+    const labels = (keys: readonly Key[], short = false): string[] =>
+      keys.map(item => `${item.hotkey === '' ? '' : `${item.hotkey}: `}${short ? (item.short ?? item.text) : item.text}`)
     // The ring starts here when the band takes the keys: it writes and consents to nothing.
     const dashboard = (tab: NfDashboardTab): Key => ({ ...key('nf-band-dashboard', BAND.dashboard, 'dashboard', () => openDashboard($, tab)), autoFocus: true })
     /** The ring mark and the space after it, before the items. */
@@ -1573,7 +1638,7 @@ export const registerViews = (on: On, opts: NfOptions): void => {
               <Button
                 key={item.element}
                 label={fits.short ? (item.short ?? item.text) : item.text}
-                hotkey={item.hotkey}
+                {...(item.hotkey === '' ? {} : { hotkey: item.hotkey })}
                 plain
                 {...(item.autoFocus ? { autoFocus: true as const } : {})}
                 onPress={item.onPress}
@@ -1616,12 +1681,24 @@ export const registerViews = (on: On, opts: NfOptions): void => {
         [key('nf-capture-done', BAND.dismiss, 'stop', () => endCapture($))],
       )
     }
+    // A request from the neuroflow app: the person asked for it there a moment ago, so it shows on a band hidden for
+    // today and in quiet mode too. The ring starts on Enter, which only fills the prompt; x dismisses.
+    const bridge = await read($, appBridgeAtom)
+    const asked = bridge === null ? { request: null, more: 0 } : offeredRequest(bridge.pending, bridge.handled)
+    if (asked.request !== null) {
+      const id = asked.request.id
+      return row([{ text: requestText(asked.request, asked.more), color: 'suggestion' }], 1, [
+        { ...key('nf-app-take', '', 'Enter: run', () => settleRequest($, id, true)), autoFocus: true },
+        key('nf-app-dismiss', BAND.dismiss, 'dismiss', () => settleRequest($, id, false)),
+      ])
+    }
     // Hidden for today: the press sets the state (redraw now) and the store (kept across sessions).
     const isHidden = (await read($, bandHiddenAtom)) || (await $.store.get(BAND_HIDDEN_ON)) === isoDate(await $.clock.now())
     if (isHidden) return next(e)
     const snap = await read($, snapshotAtom)
     if (snap === null) return next(e)
-    const items = bandItems(snap, opts.band === 'quiet', await read($, flowieSyncAtom))
+    const news = await read($, newsAtom)
+    const items = bandItems(snap, opts.band === 'quiet', await read($, flowieSyncAtom), newsShows(news, await $.clock.now()) ? news : null)
     // Self-reported wellbeing (M146, opt-in in flowie): one field, no scores kept anywhere but the file. The ring
     // starts in the field, so ^X Tab and the scores are all it takes.
     const idle = (await read($, activeCommandAtom)) === null
@@ -1654,14 +1731,14 @@ export const registerViews = (on: On, opts: NfOptions): void => {
     if (items.length === 0) return next(e)
     const offered = items.slice(0, opts.band === 'quiet' ? 1 : 2)
     const fixed = (shown: readonly BandItem[]): Key[] => [
-      ...bandActions(shown).map(action => key(action.key, action.hotkey, action.label, () => (action.fill ? fillKey($, action.command, action.args) : runKey($, action.command, action.args)))),
+      ...bandActions(shown).map(action => key(action.key, action.hotkey, action.label, () => runKey($, action.command, action.args))),
       dashboard('now'),
       key('nf-band-hide', BAND.dismiss, 'hide today', () => hideBandToday($), 'hide'),
     ]
     // A second item stays only where it fits beside the keys it would bring; the first always shows.
     const shown = offered.slice(0, plan(offered.length, items.length, fixed(offered)).items)
     return row(
-      shown.map(item => ({ text: `${item.glyph} ${item.text}`, color: item.level === 'alert' ? 'error' : item.level === 'warn' ? 'warning' : 'suggestion' })),
+      shown.map(item => ({ text: item.glyph === '' ? item.text : `${item.glyph} ${item.text}`, color: item.level === 'alert' ? 'error' : item.level === 'warn' ? 'warning' : 'suggestion' })),
       items.length,
       fixed(shown),
     )

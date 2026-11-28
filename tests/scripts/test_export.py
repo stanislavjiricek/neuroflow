@@ -94,6 +94,8 @@ class ClassifyTests(unittest.TestCase):
         self.assertTrue(ex.is_local_tier("sub/.neuroflow/sessions/x.md"))
         self.assertTrue(ex.is_local_tier(".neuroflow\\review\\x.md"))
         self.assertFalse(ex.is_local_tier("sessions/x.md"))
+        self.assertTrue(ex.is_local_tier(".neuroflow/glia/local/runs.jsonl"), "glia's machine-local state")
+        self.assertFalse(ex.is_local_tier(".neuroflow/glia/rules.json"), "the rules are shared")
 
 
 class ConfigTests(unittest.TestCase):

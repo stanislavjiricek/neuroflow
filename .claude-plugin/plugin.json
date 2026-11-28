@@ -1,6 +1,6 @@
 {
   "name": "neuroflow",
-  "version": "0.2.31",
+  "version": "0.2.32",
   "description": "Your team's shared memory, inside Claude Code: a complete research system for neuroscience teams, from hypothesis to publication, with project memory, research-integrity rules, and an optional mod for live project views and guard-rails. Supports EEG, iEEG, fMRI, eye tracking, ECG and other modalities.",
   "author": {
     "name": "Stanislav Jiricek"
@@ -66,6 +66,16 @@
       "title": "Citation checks",
       "description": "After the model writes a manuscript, grant, poster or report, check that its new DOIs resolve; re-check notices weekly. Needs runtime on.",
       "default": false
+    },
+    "neuro_verbs": {
+      "type": "string",
+      "title": "Neuroscience spinner verbs",
+      "description": "on: in a neuroflow project, every other turn the spinner's word is a neuroscience verb (`◌ Spiking`), weighted by the project's phase; Claude Code's star and stats stay. off: the spinner is left alone.",
+      "options": [
+        "on",
+        "off"
+      ],
+      "default": "on"
     }
   },
   "mcpServers": {

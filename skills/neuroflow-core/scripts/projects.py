@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -46,6 +47,7 @@ CARD_FIELDS = ("description", "repos", "current_phase", "visited_phases", "statu
 LIST_FIELDS = ("repos", "visited_phases")
 CLOSED = {"done", "archive", "archived"}
 NO_PROJECT = {"", "-", "—", "none", "personal", "null", "~"}
+TASK_REF = re.compile(r"^hive:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([a-z0-9][a-z0-9-]*)$")  # a pointer task's ref:
 DEFAULT_COLUMNS = ["inbox", "ready", "active", "review", "meeting", "done", "archive"]
 CARD_SECTIONS = {"repos", "phase timeline", "linked repos"}  # a card's fields, written out in a flowie note
 BOARD_MARK = ".neuroflow-board"  # written into every cache folder this script creates: only those are ever replaced
@@ -120,9 +122,10 @@ def frontmatter(text: str) -> dict:
     for line in lines[1:]:
         if line.strip() == "---":
             break
-        match = re.match(r"^([A-Za-z_][\w-]*):\s*(.*?)\s*(?:#.*)?$", line)
+        match = re.match(r"^([A-Za-z_][\w-]*):\s*(.*)$", line)
         if match:
-            key, value = match.group(1), match.group(2)
+            # A comment starts at a # after whitespace (YAML): a pointer's hive:org/repo#slug keeps its slug.
+            key, value = match.group(1), re.sub(r"(?:^|\s+)#.*$", "", match.group(2)).strip()
             out[key] = _scalar(value) if value != "" else []
             continue
         item = re.match(r"^\s+-\s+(.*?)\s*$", line)
@@ -299,9 +302,9 @@ CONFLICT_MARK = re.compile(r"^(<{7}|>{7})( |$)", re.M)
 
 
 def task_hash(text: str) -> str:
-    """The content hash a workbench intent is checked against (neuroflow-core → Workbench snapshot): sha256 of the task
-    file as UTF-8 with its BOM dropped, LF line endings, and the frontmatter's top-level `status` and `updated` lines
-    left out. A move writes only those two, so a move half done still matches, while any other edit does not."""
+    """A task file's content hash: sha256 of the file as UTF-8 with its BOM dropped, LF line endings, and the
+    frontmatter's top-level `status` and `updated` lines left out. A move writes only those two, so a move half done
+    still matches, while any other edit does not (migrate.py checks a waiting workbench click against it)."""
     lines = text.lstrip("﻿").replace("\r\n", "\n").replace("\r", "\n").split("\n")
     if lines and lines[0].strip() == "---":
         end = next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), None)
@@ -322,7 +325,7 @@ def task_notes(text: str) -> str:
 
 def read_board(tasks: Path, details: bool = False) -> list[dict]:
     """Every task file of a board: one per `{column}/{slug}.md`; a legacy flat file counts in its `status` column.
-    With `details` (the workbench export) each task also carries its `status`, `created`, `updated`, `phase` and
+    With `details` each task also carries its `status`, `created`, `updated`, `phase` and
     `tags`, its notes, its content hash (task_hash), whether it is a legacy file and whether it holds conflict markers."""
     out: list[dict] = []
     if not tasks.is_dir():
@@ -480,11 +483,17 @@ def local_projects(home: Path) -> list[dict]:
     return entries
 
 
-def find_root(start: Path) -> Path | None:
-    for folder in [start, *start.parents]:
-        if (folder / ".neuroflow" / "project_config.md").is_file():
-            return folder
-    return None
+def find_root(start: Path, home: Path | None = None) -> Path | None:
+    """The project above `start` (neuroflow-core -> Finding the project): scaffold.py's walk-up, which stops at the git
+    repository root and never looks at or above the home folder, whose ~/.neuroflow/ is the user level."""
+    return _scaffold().find_project_root(start, home or Path.home(), keep_spelling=True)
+
+
+def _scaffold():
+    spec = importlib.util.spec_from_file_location("nf_scaffold_for_projects", Path(__file__).with_name("scaffold.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def linked_id(home: Path, levels: list[Level], root: Path) -> str | None:
@@ -640,6 +649,19 @@ def check(home: Path) -> list[dict]:
             if task["open"] and project and project.lower() not in NO_PROJECT and known and project not in known:
                 findings.append({"kind": "unknown-project", "where": level.label, "file": task["file"],
                                  "message": f"{task['file']}: project {project} is not a registered project"})
+        # A pointer task (/tasks -> Pointer tasks) leads to a hive task; one whose hive task is gone leads nowhere.
+        # A hive that is not cloned on this machine is not a finding: the board shows it as unresolved.
+        if level.kind == "flowie":
+            for task in tasks:
+                text = read_text(level.root / "tasks" / task["file"]) or ""
+                ref = TASK_REF.match(str(frontmatter(text).get("ref") or ""))
+                if not ref:
+                    continue
+                hive = hive_for_ref(levels, f"hive:{ref.group(1)}")
+                if hive is not None and not list((hive.root / "tasks").glob(f"*/{ref.group(2)}.md")):
+                    findings.append({"kind": "dangling-ref", "where": level.label, "file": task["file"],
+                                     "message": f"{task['file']}: the pointer leads to {ref.group(2)} in hive {ref.group(1)}, "
+                                                "which is gone - remove the pointer or point it at the task's new name"})
     return findings
 
 

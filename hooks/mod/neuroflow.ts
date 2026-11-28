@@ -11,13 +11,17 @@
 import type { Register } from 'claude-code'
 
 import { readOptions } from './lib/options'
+import { registerApp } from './features/app'
 import { registerBookkeeping } from './features/bookkeeping'
 import { registerCapture } from './features/capture'
 import { registerChecks } from './features/checks'
 import { registerContext } from './features/context'
+import { registerGlia } from './features/glia'
 import { registerGuards } from './features/guards'
 import { registerLoop } from './features/loop'
+import { registerMeeting } from './features/meeting'
 import { registerScope } from './features/scope'
+import { registerSpinner } from './features/spinner'
 import { registerStatus } from './features/status'
 import { registerUser } from './features/user'
 import { registerViews } from './features/views'
@@ -31,9 +35,13 @@ export const register: Register = (on, options) => {
   registerContext(on, opts)
   registerBookkeeping(on, opts)
   registerStatus(on, opts)
+  registerGlia(on, opts)
+  registerMeeting(on, opts)
   registerViews(on, opts)
   registerLoop(on, opts)
   registerCapture(on, opts)
   registerChecks(on, opts)
   registerUser(on, opts)
+  registerApp(on, opts)
+  registerSpinner(on, opts)
 }

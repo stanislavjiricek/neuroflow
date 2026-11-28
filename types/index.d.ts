@@ -39,9 +39,18 @@ export type NfPrereg = NfStatusFile & {
 /** A dated row of timeline.md; `gates` is the phase it gates, when the row names one. */
 export type NfDeadline = { date: string; what: string; gates: string | null; daysLeft: number }
 
-/** A meeting file (.neuroflow/meetings/ or the flowie meetings folder), as the band needs it. */
+/** A meeting file (.neuroflow/meetings/, the flowie's or a hive clone's meetings folder), as the band needs it. */
 export type NfMeeting = {
-  level: 'project' | 'flowie'
+  level: 'project' | 'flowie' | 'hive'
+  /** The hive clone's folder under ~/.neuroflow/hives/ for a hive meeting. */
+  hive?: string | null
+  /** The recurring template it comes from (`template:`), whose `report_from` may name the levels it reports from. */
+  template?: string | null
+  /**
+   * For the next meeting within a day: the items waiting to be reported — the tasks in the `meeting` column of the
+   * levels `--prepare` reads (phase-meeting → --prepare) and the open entries of tensions.md at the meeting's level.
+   */
+  toReport?: number
   slug: string
   title: string
   /** Local date-time as written (YYYY-MM-DDTHH:MM:SS, no timezone). */
@@ -51,6 +60,110 @@ export type NfMeeting = {
   closed: boolean
   /** Unchecked `- [ ]` action items in the file. */
   openActions: number
+}
+
+/** A running meeting's file as the nf-meeting pane draws it (phase-meeting → --live), read from that file alone. */
+export type NfLiveMeetingView = {
+  title: string
+  /** The agenda's `### Updates` lines. */
+  updates: string[]
+  /** The agenda's `### Tensions` lines, then the `t:` notes taken during the meeting (`isNew`). */
+  tensions: { text: string; isNew: boolean }[]
+  /** `linked_tasks` entries (`{level}:{slug}`): the tasks the meeting wrote so far, one per `a:` item. */
+  newTasks: string[]
+  /** `## Decisions` lines and `d:` notes, each once. */
+  decisions: string[]
+  /** How many `next` notes were taken: the agenda item under discussion, updates first, then tensions. */
+  position: number
+  /** `[HH:MM]` notes taken so far. */
+  notes: number
+}
+
+/** The meeting `/neuroflow:meeting --live <slug>` runs, while its pane is open. */
+export type NfLiveMeeting = {
+  slug: string
+  level: 'project' | 'flowie' | 'hive'
+  /** The meeting file, absolute. */
+  file: string
+  /** When --live started (ms): the pane's start time and elapsed time. */
+  startedAt: number
+  /** The file's mtime when it was last read (ms): a change is read again. */
+  mtime: number
+  /** The minute last drawn, so the elapsed time is redrawn once a minute. */
+  minute: number
+  view: NfLiveMeetingView
+}
+
+/** One glia rule's state on this machine (glia.py status: active, unapproved, changed, paused, other-host, …). */
+export type NfGliaRule = { id: string; state: string; detail: string; runsOn: string | null }
+
+/** One glia limit with what its current period has used (null for a per-run limit). */
+export type NfGliaLimit = { metric: string; max: number; per: string; scope: string; onHit: string; used: number | null; hit: boolean; rule: string | null }
+
+/** One glia run from status.json's recent list; times in ms since the epoch. */
+export type NfGliaRun = { at: number | null; rule: string; unit: string; job: string; status: string; usd: number; error: string | null }
+
+/** .neuroflow/glia/local/status.json as the mod reads it (written by glia.py; the mod never writes it). Times in ms. */
+export type NfGliaStatus = {
+  host: string | null
+  machineOn: boolean
+  installed: boolean
+  heartbeat: number | null
+  stopped: boolean
+  paused: boolean
+  running: { rule: string; unit: string; since: number | null; job?: string | null } | null
+  queued: number
+  settling: number
+  rules: NfGliaRule[]
+  limits: NfGliaLimit[]
+  recent: NfGliaRun[]
+  seenAt: number | null
+  sinceSeen: { done: number; failed: number; usd: number }
+  login: { loggedIn: boolean | null; expiresAt: number | null; expiring: boolean }
+  usageWaitUntil: number | null
+  writtenAt: number | null
+}
+
+/** What the glia feature keeps: the status, whether the session's start card still shows, and what was toasted. */
+export type NfGliaView = {
+  status: NfGliaStatus
+  /** The card above the prompt shows until the person sends a prompt. */
+  card: boolean
+  /** Runs after this time count as "since your last visit" (ms; null: never visited). */
+  since: number | null
+  /** When this session started watching (ms): only runs that fail after it are toasted. */
+  watchingSince: number
+  /** Jobs already toasted as failed this session. */
+  toasted: string[]
+  /**
+   * The person edited (Write, Edit) a file the running job processes — its input or its recipe's script — while it
+   * ran: the band warns until that job is over. Project-relative path.
+   */
+  editWarning?: { file: string; rule: string; job: string } | null
+}
+
+/** One glia rule as the nf-glia pane shows it: on or off, its state, what starts it, what it runs, its own limits. */
+export type NfGliaRuleRow = { id: string; on: boolean; state: string; detail: string; trigger: string; recipe: string; limits: string[] }
+
+/** One queued unit (glia.py status → queue): ready, or settling until a time (ms). */
+export type NfGliaQueued = { rule: string; unit: string; ready: boolean; settles: number | null }
+
+/** One recent job (glia.py status → recent): when, which rule and unit, the result, how long and what it cost. */
+export type NfGliaJob = { at: number | null; rule: string; unit: string; job: string; status: string; minutes: number | null; usd: number; turns: number | null; error: string | null }
+
+/** The nf-glia pane, from `glia.py status --json` and the rules in .neuroflow/glia/rules.json. */
+export type NfGliaPane = {
+  status: NfGliaStatus
+  rules: NfGliaRuleRow[]
+  queue: NfGliaQueued[]
+  runs: NfGliaJob[]
+  /** What needs a person, each with its fix (glia.py status → attention). */
+  attention: string[]
+  /** The job whose details show (Enter on its row), with the last lines of its log once read. */
+  detail: { job: string; log: string[] | null } | null
+  /** The recent job j and k last moved to (its row's key), null before they moved. */
+  at: string | null
+  loadedAt: number
 }
 
 /** One row of a phase's autoresearch pointer registry. */
@@ -94,21 +207,48 @@ export type NfSnapshot = {
   /** Things the loader could not read or understand, in plain words. */
   problems: string[]
   loadedAt: number
-  /** Changes on the person's claude.ai workbench waiting for /neuroflow:tasks --apply-web (pending.json); null when none. */
-  workbench?: NfWebPending | null
+  /**
+   * Why a consolidation of the project wiki is due (neuroflow-core → Command lifecycle, Consolidation check), in plain
+   * words; null when it is not, or the project has no wiki.
+   */
+  consolidation?: string | null
+}
+
+/** A command the person sent from the neuroflow app to the live session (~/.neuroflow/app/requests.jsonl), still pending. */
+export type NfAppRequest = {
+  id: string
+  /** When the app asked, ms since the epoch. */
+  at: number
+  /** One line starting with `/`, as the person sent it. */
+  command: string
+  /** The project folder the app window was opened in; null for a window opened outside a project. */
+  project: string | null
 }
 
 /**
- * ~/.neuroflow/workbench/pending.json as workbench.py last wrote it (neuroflow-core → Workbench snapshot): how many
- * workbench changes wait for Claude Code, since when (`oldest`), and per level the board and the slugs they touch. As of
- * `checkedAt` only.
+ * The bridge from the app as this session sees it: the pending requests for this project, newest first, and the ids
+ * taken or dismissed here (also appended to requests.jsonl as their last line, which every session reads). A mirror
+ * of that file and per-session bookkeeping, never a second truth.
  */
-export type NfWebPending = {
-  checkedAt: string | null
-  oldest: string | null
-  count: number
-  /** `root`: a project's folder as workbench.py reached it; `roots`: that and the folder it resolves to. */
-  levels: { level: string; kind: string | null; board: string | null; root: string | null; roots: string[]; slugs: string[]; count: number }[]
+export type NfAppBridge = {
+  pending: NfAppRequest[]
+  handled: string[]
+  /** `{size}:{mtimeMs}` of requests.jsonl when it was last read: an unchanged file is not read again. */
+  seen: string | null
+  /** The model turn running now (turn.start's id); null while idle, when the 5 s look runs. */
+  turn: string | null
+  /** The look's chain (the session start's time): a chain whose id is no longer this one stops. */
+  chain: number | null
+  /** When the look last ran (ms): a chain a hot reload cancelled is started again when a turn ends. */
+  lookedAt: number | null
+  /**
+   * This session's id, the name of its heartbeat `~/.neuroflow/app/sessions/{session}.json`, written on every look
+   * and removed at session end (the app gives a project's task to its live session while the heartbeat is fresh);
+   * null or absent when the id was not known.
+   */
+  session?: string | null
+  /** The running neuroflow version, as the heartbeat names it. */
+  version?: string | null
 }
 
 /** One row of a wiki's index.md: which wiki, the page title, its file and one-line summary. */
@@ -173,8 +313,12 @@ export type NfCard = {
   project: string | null
   /** The task belongs to this project: every task at project level, a matching `project:` elsewhere. */
   isMine: boolean
-  /** A change from the claude.ai workbench waits for this card (pending.json). */
-  web?: boolean
+  /**
+   * A pointer task on the flowie board (commands/tasks.md → Pointer tasks), drawn `⬡`: the hive (`org/repo` as its
+   * `ref:` names it), the clone's folder under ~/.neuroflow/hives/ and the hive task's slug. Every other field of the
+   * card is the hive task's.
+   */
+  team?: { hive: string; folder: string; slug: string }
 }
 
 /** One level's task board as the board pane draws it (commands/tasks.md format). */
@@ -212,6 +356,10 @@ export type NfTaskLevel = {
   board: NfBoard
   /** The level's first open cards: this project's first, overdue first, then by due date. */
   top: NfCard[]
+  /** Flowie pointers whose hive is not cloned on this machine (not drawn; the foot counts them). */
+  unreachable?: number
+  /** Flowie pointers whose hive task is gone (not drawn; the foot counts them, `projects.py check`: dangling-ref). */
+  dangling?: number
 }
 
 /** The task boards of every level, for the dashboard's tasks tab and the board pane. */
@@ -222,8 +370,6 @@ export type NfTaskView = {
   card?: string | null
   /** Whether the card lists other repositories, whose boards the cache can hold. */
   hasRemote?: boolean
-  /** Workbench changes waiting for Claude Code (pending.json): when it was written, since when the oldest waits, how many. */
-  web?: { checkedAt: string | null; oldest?: string | null; count: number } | null
 }
 
 /** A flowie sync the mod queued (in $.store): the files it wrote there and the commit message. */
@@ -289,6 +435,18 @@ export type NfDrive = {
   costAtStart: number | null
 }
 
+/**
+ * The what's-new notice after an update (skills/neuroflow-core/scripts/news.py --state): the band shows `line` until
+ * /neuroflow:news runs or `until` (epoch ms; null when unknown) has passed.
+ */
+export type NfNews = { version: string; line: string; until: number | null }
+
+/**
+ * The recall index as the mod uses it (neuroflow-core → Recall index): `warming` while the session's first update
+ * runs, `ready` once it answered (with the Python that ran it), `off` when it cannot run here (no Python, no FTS5).
+ */
+export type NfRecall = { state: 'warming' | 'ready' | 'off'; python: string[] | null; reason: string | null }
+
 /** The neuroflow command running in this turn, if any. */
 export type NfActiveCommand = { name: string; phase: string; lifecycle: string; startedAt: number }
 
@@ -325,6 +483,8 @@ declare module 'claude-code' {
       wikiIndex: NfWikiPage[]
       /** The flowie profile digest for the system prompt (identity and wellbeing left out), or null. */
       profileDigest: string | null
+      /** The recall index for prompt-time snippets: null until the session started it. */
+      recall: NfRecall | null
       // </feature:context>
       // <feature:bookkeeping>
       /** Lines in the command's reasoning log when it started (to see whether a decision was logged). */
@@ -333,6 +493,8 @@ declare module 'claude-code' {
       draftedDecision: NfDraftedDecision | null
       // </feature:bookkeeping>
       // <feature:status>
+      /** The what's-new notice the band shows this session (null when none is due, or once /neuroflow:news ran). */
+      news: NfNews | null
       // </feature:status>
       // <feature:guards>
       /** Whether this machine is an HPC login node (null until the first shell call checks). */
@@ -394,6 +556,20 @@ declare module 'claude-code' {
       /** The card picked in the review pane (its file name). */
       wikiPick: string | null
       // </feature:user>
+      // <feature:glia>
+      /** glia's state in this project, from .neuroflow/glia/local/status.json (null: the project does not use glia). */
+      glia: NfGliaView | null
+      /** The nf-glia pane's data, from glia.py status --json (null until /neuroflow:glia opened it). */
+      gliaPane: NfGliaPane | null
+      // </feature:glia>
+      // <feature:meeting>
+      /** The meeting /neuroflow:meeting --live runs, while its nf-meeting pane is open (null otherwise). */
+      liveMeeting: NfLiveMeeting | null
+      // </feature:meeting>
+      // <feature:app>
+      /** The bridge from the neuroflow app: requests the band offers (null outside an interactive project session). */
+      appBridge: NfAppBridge | null
+      // </feature:app>
     }
   }
 }

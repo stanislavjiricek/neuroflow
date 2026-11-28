@@ -4,7 +4,7 @@ title: Maintenance Automation
 
 # Maintenance Automation
 
-Six GitHub Actions workflows maintain **neuroflow**. Three scheduled ones post reports to GitHub Discussions, a weekly canary tests the neuroflow mod against the newest Claude Code release, one validates every pull request and push to `main`, and one deploys the documentation site. The three report workflows read the repo's own specification files (skills, commands, agents, docs) as their ground truth ("Option A"), so their output is always grounded in what the repo actually contains.
+Six GitHub Actions workflows maintain **neuroflow**. Three scheduled ones post reports to GitHub Discussions, a daily canary tests the neuroflow mod against the newest Claude Code release, one validates every pull request and push to `main`, and one deploys the documentation site. The three report workflows read the repo's own specification files (skills, commands, agents, docs) as their ground truth ("Option A"), so their output is always grounded in what the repo actually contains.
 
 ---
 
@@ -15,7 +15,7 @@ Six GitHub Actions workflows maintain **neuroflow**. Three scheduled ones post r
 | Daily Maintainer Report | Daily 20:00 UTC | [#167](https://github.com/stanislavjiricek/neuroflow/discussions/167) | No |
 | Sentinel-dev | Daily 20:00 UTC | [#168](https://github.com/stanislavjiricek/neuroflow/discussions/168) | Yes (auto-fixable only) |
 | Research Radar | Weekly, Friday 20:00 UTC | [#169](https://github.com/stanislavjiricek/neuroflow/discussions/169) | No |
-| Mod canary | Weekly, Monday 05:17 UTC | — (opens an issue when the mod breaks) | No |
+| Mod canary | Daily, 05:17 UTC | — (opens an issue when the mod breaks, closes it when it passes) | No |
 | Validate | Every pull request and push to `main` | — | No |
 | Deploy documentation | Every push to `main` | — | No |
 
@@ -95,6 +95,10 @@ Change `--discussion-number 167` in the workflow's `run:` step.
 | V13 | The repo's own `.neuroflow/` holds only `reasoning/` and `sessions/` (warning) |
 | V14 | No private keys; emails and hardcoded secrets flagged for review |
 | V15 | No stale flowie/hive paths or legacy field names (warning) |
+| V16 | A utility command that works at a personal or team level (it writes under `~/.neuroflow/`, `user.yaml` aside) never stops because the folder has no `.neuroflow/` |
+| V17 | From 0.2.32 on, the changelog entry for the current version opens with an `**In short:**` line, optionally followed by a `**Try:**` line: [`/news`](../commands/news.md) and the what's-new notice show them |
+| V18 | From 0.2.32 on, the release's What's new video covers every bullet of its changelog entry: chapters file, poster and player present (`release_video.py`) |
+| V19 | No `*.test.ts` or `*.test.tsx` outside `hooks/mod/`: `claude plugin test .` runs every such file in the plugin as a mod test; the `/app`'s Vitest and Playwright files are `*.spec.ts(x)` |
 
 ### Auto-fixable issues (will create a PR)
 
@@ -162,17 +166,18 @@ schedule:
 
 **`validate` job:**
 
-1. `python scripts/automation/validate_pr.py --base origin/<base branch>` — all checks V1–V15 from `repo_checks.py`. Findings marked `fail` fail the job; `warn` findings are printed for review. Exit codes: `0` no failures, `1` failures, `2` usage or internal error.
+1. `python scripts/automation/validate_pr.py --base origin/<base branch>` — all checks V1–V19 from `repo_checks.py`. Findings marked `fail` fail the job; `warn` findings are printed for review. Exit codes: `0` no failures, `1` failures, `2` usage or internal error.
 2. `python -m unittest discover -s tests -p "test_*.py" -v` — unit tests for the repo checks, `bump_version.py`, the pre-push hook, a smoke test that feeds simulated tool events into the `hooks/hooks.json` commands, and the skills' portable scripts. Runs even when step 1 failed.
 3. `mkdocs build --strict` — the docs site builds without broken links.
 
-**`mod` job** (the neuroflow mod): installs Claude Code 2.1.292, the version the mod is tested from, then runs
+**`mod` job** (the neuroflow mod): runs twice, as a matrix — on Claude Code 2.1.292, the version the mod is tested from, and on the newest release (`latest`). Both are required, so a release that breaks the mod blocks every pull request until neuroflow is fixed. Each runs
 
 1. `claude plugin validate .` — the plugin manifest and its hooks module;
-2. `claude plugin test .` — the mod's tests in `hooks/mod/tests/`;
-3. `python scripts/automation/mod_policy.py` — compares the events the module hooks and the calls, environment variables and state the validator reports with the allowlist in `hooks/mod/policy.json`; anything new fails until a reviewer adds it.
+2. `python scripts/automation/mod_types.py` — fails on any TypeScript error the validator reports against that release (the validator prints them as warnings and exits 0); exit codes `0` clean or no `claude` CLI, `1` type errors, grouped by file, `2` the validator could not run;
+3. `claude plugin test .` — the mod's tests in `hooks/mod/tests/`;
+4. `python scripts/automation/mod_policy.py` — compares the events the module hooks and the calls, environment variables and state the validator reports with the allowlist in `hooks/mod/policy.json`; anything new fails until a reviewer adds it.
 
-Steps 2 and 3 run even when an earlier step failed.
+Steps 2 to 4 run even when an earlier step failed.
 
 The same validation runs locally from the repo root. To bump the version in all four places at once: `python scripts/automation/bump_version.py` (`--dry-run`, `--sync`, `--check`).
 
@@ -182,15 +187,24 @@ The same validation runs locally from the repo root. To bump the version in all 
 
 **Purpose:** Find out when a new Claude Code release breaks the neuroflow mod — function hooks are an early-access API that changes between releases — before users do.
 
-**Schedule:** weekly, Monday 05:17 UTC (`cron: "17 5 * * 1"`).
+**Schedule:** daily, 05:17 UTC (`cron: "17 5 * * *"`).
 
-**Steps:** installs the newest Claude Code (`@anthropic-ai/claude-code@latest`) and runs the `mod` job's three checks. When one fails, it opens an issue titled `mod canary: the neuroflow mod fails on Claude Code <version>`, unless an open issue with that title already exists.
+**Steps:** installs the newest Claude Code (`@anthropic-ai/claude-code@latest`) and runs the `mod` job's four checks. When one fails, it opens an issue titled `mod canary: the neuroflow mod fails on Claude Code <version>`, unless an open issue with that title already exists. When all pass, it closes every open canary issue with a comment naming the release and the run.
 
 ---
 
 ## 6 — Deploy documentation (`.github/workflows/deploy-docs.yml`)
 
 **Purpose:** Publish the documentation site. On every push to `main` it installs `requirements.txt`, downloads the intro video, runs `mkdocs build --strict` and deploys the result to GitHub Pages.
+
+**The What's new video.** Every release from 0.2.32 on has one, published like the intro video:
+
+- **The mp4** is the asset `whats-new-X.Y.Z.mp4` of the GitHub Release `whats-new-X.Y.Z`, never in git.
+- **Committed:** the poster `docs/assets/video/whats-new-X.Y.Z.jpg` and the chapters file `docs/assets/video/whats-new-X.Y.Z.json`.
+- **The deploy:** the step *Fetch the What's new video* downloads the current version's video when its chapters file exists, and fails like the intro video's step when it cannot.
+- **On the changelog page,** the entry's player (`release_video.py markup`) lists the chapters under the video (`docs/javascripts/nf.js`).
+- **`/news`** links to it ("Watch: …").
+- **The check:** `python scripts/automation/release_video.py check` (repo check V18) fails while any bullet of the entry has no chapter. Exit codes: `0` covered, or no video due; `1` findings; `2` usage error.
 
 **The intro video** plays on the landing page and on the Overview (`overview/#intro-video`). It is the asset `neuroflow-en.mp4` of the GitHub Release `intro-video`, not a file in git, so plugin installs never contain it: `.gitignore` keeps `docs/assets/video/*.mp4` out, and only the poster, `docs/assets/video/poster-en.jpg`, is committed. Before the build, the step *Fetch the intro video* runs `gh release download intro-video --pattern neuroflow-en.mp4 --dir docs/assets/video` with the workflow's own token. If the release or the asset is missing, or the file is under 1 MB, the build job fails with an error annotation, the deploy job is skipped and the live site stays as it was. Pull-request builds (`validate`) never fetch it; their players show the poster, and `tests/automation/test_site_video.py` checks the video markup that strict mode cannot see.
 

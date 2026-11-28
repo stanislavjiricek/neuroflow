@@ -74,7 +74,7 @@ markdown_extensions:
   - pymdownx.smartsymbols
 
 extra:
-  version: "0.2.31"
+  version: "0.2.32"
   social:
     - icon: fontawesome/brands/github
       link: https://github.com/stanislavjiricek/neuroflow
@@ -137,7 +137,7 @@ nav:
       - "hive": commands/hive.md
       - "tasks": commands/tasks.md
       - "dashboard": commands/dashboard.md
-      - Your workbench: concepts/workbench.md
+      - "app": commands/app.md
       - "meeting": commands/meeting.md
       - "wiki": commands/wiki.md
   - Commands:
@@ -146,11 +146,13 @@ nav:
       - "setup": commands/setup.md
       - "phase": commands/phase.md
       - "migrate": commands/migrate.md
+      - "news": commands/news.md
       - "doctor": commands/doctor.md
       - "search": commands/search.md
       - "ethics": commands/ethics.md
       - "pipeline": commands/pipeline.md
       - "autoresearch": commands/autoresearch.md
+      - "glia": commands/glia.md
       - "sentinel": commands/sentinel.md
       - "fails": commands/fails.md
       - "git": commands/git.md
@@ -160,6 +162,8 @@ nav:
       - "idk": commands/idk.md
   - The harness:
       - The neuroflow mod: concepts/mods.md
+      - Always-on agents (glia): concepts/glia.md
+      - The neuroflow app: concepts/app.md
       - Hooks: concepts/hooks.md
       - Design record: concepts/design-record.md
   - Agents:
@@ -206,6 +210,8 @@ nav:
           - "phase-fails": skills/phase-fails/SKILL.md
           - "phase-output": skills/phase-output/SKILL.md
           - "phase-pipeline": skills/phase-pipeline/SKILL.md
+          - "phase-glia": skills/phase-glia/SKILL.md
+          - "phase-app": skills/phase-app/SKILL.md
           - "phase-flowie": skills/phase-flowie/SKILL.md
           - "phase-hive": skills/phase-hive/SKILL.md
           - "phase-meeting": skills/phase-meeting/SKILL.md

@@ -38,6 +38,7 @@ title: /migrate
 | Flowie and hive tasks | `tasks/t-014-re-run-ica.md` with `id:` and `assignee:` | `tasks/active/re-run-ica.md` with `status:` and `owner:` (the [task format](tasks.md)), moved with `git mv` so its history follows; the slug stays as it was, and when a name has to change, the `blocked_by` entries that name the task follow it |
 | Flowie and hive `.gitignore` | — | `integrations.json` (flowie) and `sync.json` (hive) stay on your machine |
 | Your hive sync state | `sync.json` in the hive clone (untracked) | `.git/neuroflow-sync.json` in that clone: git can never track or publish it |
+| The claude.ai workbench (removed in 0.2.32), once | its clicks waiting on the page, the page itself, its records, `workbench*` keys in `user.yaml`, `~/.neuroflow/workbench/`, a team's `workbench_mirror` | each waiting click applied through `tasks.py` after your yes (a click whose card moved or changed since asks on its own); each page deleted only after you confirm; the records, keys and local state removed; `workbench_mirror` removed only after your yes (a hive's pushed with that yes). [`/app`](app.md) replaced the workbench |
 
 It only **reports** neuroflow blocks in `~/.claude/CLAUDE.md`, `.github/copilot-instructions.md` and `AGENTS.md`, and offers to remove each one after showing it to you. It also only reports an `integrations.json` or `sync.json` that git already tracks: untracking it, and cleaning the history if you want that, is your call (for a hive, the team's). The same goes for a task file that is not UTF-8 (convert it, then run `/migrate` again), a task that names more than one person as its owner (you choose who owns it; nobody is dropped), and a `blocked_by` entry that could now mean two tasks.
 
@@ -86,8 +87,8 @@ Next: /neuroflow:phase
 
 | Direction | Files |
 |---|---|
-| Reads | `.neuroflow/project_config.md`, `.neuroflow/reasoning/`, `.claude/CLAUDE.md`, `.gitattributes`, `.gitignore`, `~/.neuroflow/user.yaml`, `~/.neuroflow/flowie/tasks/` and `.gitignore`, `~/.neuroflow/hives/{org-repo}/tasks/` and `.gitignore`; `~/.claude/CLAUDE.md`, `.github/copilot-instructions.md`, `AGENTS.md` (report only) |
-| Writes | `.neuroflow/project_config.md`, `.neuroflow/reasoning/`, `.neuroflow/sessions/YYYY-MM-DD.md`, `.claude/CLAUDE.md`, `.gitattributes`, `.gitignore`, `~/.neuroflow/user.yaml` (only if you agree), `~/.neuroflow/flowie/tasks/` and `.gitignore` (committed and pushed), `~/.neuroflow/hives/{org-repo}/tasks/` and `.gitignore` (pushed only after your yes) |
+| Reads | `.neuroflow/project_config.md`, `.neuroflow/reasoning/`, `.claude/CLAUDE.md`, `.gitattributes`, `.gitignore`, `~/.neuroflow/user.yaml`, `~/.neuroflow/flowie/tasks/` and `.gitignore`, `~/.neuroflow/hives/{org-repo}/tasks/` and `.gitignore`; once, what the removed workbench left (`~/.neuroflow/flowie/workbench.json`, `~/.neuroflow/workbench/`, `workbench_mirror` in a hive's `hive.md`); `~/.claude/CLAUDE.md`, `.github/copilot-instructions.md`, `AGENTS.md` (report only) |
+| Writes | `.neuroflow/project_config.md`, `.neuroflow/reasoning/`, `.neuroflow/sessions/YYYY-MM-DD.md`, `.claude/CLAUDE.md`, `.gitattributes`, `.gitignore`, `~/.neuroflow/user.yaml` (only if you agree), `~/.neuroflow/flowie/tasks/` and `.gitignore` (committed and pushed), `~/.neuroflow/hives/{org-repo}/tasks/` and `.gitignore` (pushed only after your yes); once, the removed workbench's records and local state (deleted), `workbench_mirror` (removed only after your yes) |
 
 ---
 

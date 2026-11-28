@@ -10,6 +10,8 @@ title: /flowie
 
 Flowie is entirely optional. Nothing in neuroflow breaks if you do not use it.
 
+**Works without a project.** The flowie is yours, not a project's, so `/flowie` runs from any folder, its first setup included. Only `--link` (it connects a project) and the phase sync that `/phase` triggers need a project folder; `--link` says so and offers `/neuroflow` there.
+
 ---
 
 ## What Flowie stores
@@ -64,6 +66,7 @@ Then run `/flowie --init` to build your profile through a short interview.
 | `--tasks --archive` | Sweep `done/` → `archive/` for tasks not updated for `archive_after_days` |
 | `--projects` | List all registered projects with ASCII phase timelines |
 | `--projects --add` | Register a new project (name, description, GitHub repos) — yours here; a team's goes to its hive, with a pointer here |
+| `--wiki-consolidate` | Turn this project's sessions and decisions since the last consolidation into pages of your personal wiki, each claim with its source; you review the diff first, unless `wiki_consolidate: auto` is set in `~/.neuroflow/user.yaml` |
 
 If no mode flag is provided, `/flowie` shows the mode menu.
 

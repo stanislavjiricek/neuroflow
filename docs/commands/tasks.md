@@ -35,7 +35,8 @@ At flowie and hive level, the tasks of **this project** come first in each colum
 | `--done {slug}` | Complete a task |
 | `--archive` | Archive done tasks older than `archive_after_days` (default 90) |
 | `--project {id}` | One project across every board: your flowie, each hive, this repository and the project's other repositories (their boards fetched into a local cache in `~/.neuroflow/boards/` each time, never synced) |
-| `--apply-web` | Apply the changes you made on [your claude.ai workbench](../concepts/workbench.md) (see below) |
+| `--apply-web` | Removed with the claude.ai workbench in 0.2.32 (see below) |
+| `--agent {slug}` | Work on a project task assigned to Claude (`owner: agent`, `mode: session`) in this session (see below) |
 
 **Where a task goes.** On the narrowest board that everyone who must see it can read: only you — your flowie; the team — the hive (the default for a team project); the people working in this repository, about its code or files — the project board. `--add` proposes the board and says why; you can pick another.
 
@@ -43,19 +44,13 @@ Every board display is a rendered ASCII Kanban — never a flat list, except `--
 
 ---
 
-## Changes from your workbench (`--apply-web`)
+## `--apply-web` — removed
 
-A card you move or add on [your claude.ai workbench](../concepts/workbench.md) is a request; `--apply-web` is where it
-lands in git. It picks up the waiting requests (a project's only when you run it in that project), claims them — after
-a one-line preview and your yes — so a second machine cannot apply them too, and checks each against git: a task that
-changed or moved since your snapshot is
-a conflict and nothing is written. Accepted changes move the task files exactly as `--move` does — two moves of one card
-become one move, a card you added on the page gets its slug here — and every flowie or hive commit names the requests it
-holds, so nothing is applied twice. Your flowie is synced; a hive's push waits for your yes; a project's change stays in
-your working tree. The outcomes and the refreshed boards go back to the page in one upload, after a one-line preview and
-your yes.
-
-`--move` warns you when a workbench change waits for the same card, and the board marks such cards `↻`.
+`--apply-web` applied the moves you made on the claude.ai workbench, which neuroflow 0.2.32 removed:
+[`/neuroflow:app`](app.md) replaced it, and a move there goes straight through the same `tasks.py` as `--move`.
+`--apply-web` now only says so. Clicks still waiting on the old page are not lost: [`/neuroflow:migrate`](migrate.md)
+lists them once, applies them through `tasks.py` after your yes (a card that moved or changed since asks on its own), and
+offers to delete the page.
 
 ---
 
@@ -86,6 +81,22 @@ One markdown file per task at `tasks/{column}/{slug}.md` — the folder is the c
 Frontmatter: `title`, `status` (always the column), optional `owner`, `due`, `phase`, `tags`, `blocked_by`, then `created`, `updated`, and at flowie/hive level `project`. Tasks created from meeting action items carry a `source:` pointing at the meeting file (e.g. `project:meetings/2026-08-12-lab-meeting.md`). Owners are roster handles — never invented — and task files never contain machine-local paths.
 
 Older task files (`{id}-{slug}.md`, `assignee:` or `responsible:`) stay readable and are moved into the new layout the next time they are written, under the same slug when `/tasks` accepts it. If one names two people, you are asked who owns the task first, so nobody is dropped.
+
+---
+
+## Claude as the assignee
+
+A project task can be given to Claude: `owner: agent` (a reserved handle, always on the roster) plus an `agent:` block
+that says how the work runs. The block holds `mode` (`session`: in your live Claude Code session; `background`: a headless
+run started by [the app](app.md)), the allowed tools, and limits in glia's limit model (turns, minutes, cost). It also
+says which data the run may read, which your project's `ai_processing` must allow. You assign from the app (the board,
+the task drawer, or quick capture with `@agent`), and `tasks.py` checks every block.
+
+The agent works on its own branch `agent/{slug}`, in a separate worktree. It never touches your main branch, never
+pushes and never writes your flowie or a hive. When it is done, the task moves to `review` with a summary, the diff
+and the questions it could not answer. You accept it (merged into your branch), ask for changes (another run with
+your comments) or reject it. Tasks wait in a queue and run one at a time unless you allow more. `/tasks --agent {slug}`
+is how a session-mode task starts in Claude Code, when the app sends it there.
 
 ---
 

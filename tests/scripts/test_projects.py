@@ -70,6 +70,18 @@ class RegistryTests(unittest.TestCase):
         two = next(f for f in json.loads(out)["findings"] if f["kind"] == "two-cards")
         self.assertEqual(two["differ"], ["status"])
 
+    def test_a_pointer_task_whose_hive_task_is_gone_is_found(self) -> None:
+        self.registry(self.flowie, {"id": "Solo", "status": "active"})
+        self.write(self.hive / "tasks" / "active" / "rerun-ica.md", task("Re-run ICA", "Solo"))
+        ptr = "---\nref: hive:example-lab/hive#{slug}\ncreated: 2026-11-27\n---\n\nMy notes.\n"
+        self.write(self.flowie / "tasks" / "active" / "rerun-ica.md", ptr.format(slug="rerun-ica"))
+        self.write(self.flowie / "tasks" / "active" / "old.md", ptr.format(slug="old-name"))
+        self.write(self.flowie / "tasks" / "active" / "elsewhere.md", ptr.replace("example-lab/hive", "other-lab/hive").format(slug="x"))
+        code, out, _ = self.h("check", "--json")
+        found = [f for f in json.loads(out)["findings"] if f["kind"] == "dangling-ref"]
+        self.assertEqual([f["file"] for f in found], ["active/old.md"], "a hive not cloned here is no finding")
+        self.assertEqual(code, 1)
+
     def test_a_clean_registry_has_no_findings(self) -> None:
         self.registry(self.flowie, {"id": "Alpha", "ref": "hive:example-lab/hive"}, {"id": "Solo", "status": "active"})
         self.registry(self.hive, {"id": "Alpha", "description": "alpha", "status": "active"})
@@ -399,7 +411,7 @@ class PreMergeTests(RegistryTests):
 
 
 class BoardDetailsTests(unittest.TestCase):
-    """read_board(details=True): the fields the workbench snapshot carries (neuroflow-core → Workbench snapshot)."""
+    """read_board(details=True): every raw field of a task, its notes and its content hash."""
 
     def setUp(self) -> None:
         self.tasks = Path(tempfile.mkdtemp()) / "tasks"
@@ -434,6 +446,16 @@ class BoardDetailsTests(unittest.TestCase):
         self.assertNotEqual(pj.task_hash(text.replace("notes", "more notes")), base)
         # a status line in the notes is the notes' own text, not the move's
         self.assertNotEqual(pj.task_hash(text + "status: x\n"), base)
+
+    def test_the_agent_is_an_owner_and_its_block_no_top_level_key(self) -> None:
+        """owner: agent is the reserved roster handle (commands/tasks.md → The agent as an assignee)."""
+        self.write("active/plot-erps.md", "---\ntitle: \"Plot ERPs\"\nstatus: active\nowner: agent\ncreated: 2026-11-27\n"
+                                         "updated: 2026-11-28\nagent:\n  mode: background\n  tools: [\"Read\", \"Grep\"]\n"
+                                         "  limits: [{\"metric\": \"turns\", \"max\": 40, \"per\": \"run\"}]\n  data: none\n---\n\nPlot them.\n")
+        task = pj.read_board(self.tasks, details=True)[0]
+        self.assertEqual((task["owner"], task["column"], task["updated"], task["notes"]),
+                         ("agent", "active", "2026-11-28", "Plot them."))
+        self.assertFalse(task["legacy"] or task["conflicted"])
 
     def test_legacy_and_conflicted_files_are_marked(self) -> None:
         self.write("T-001-old-task.md", "---\ntitle: Old\nstatus: ready\nassignee: jana\n---\n")

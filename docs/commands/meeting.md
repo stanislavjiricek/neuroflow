@@ -4,6 +4,8 @@ First-class meeting management for neuroflow — schedule, prepare, invite, and 
 
 Distinct from [`/notes`](notes.md), which captures unstructured live input. `/meeting` is for planned meetings with agenda, attendees, calendar integration, and action-item-to-task conversion.
 
+**Works without a project.** Flowie and hive meetings are not a project's, so `/meeting` runs from any folder. Outside a project the level defaults to your flowie (or your hive, when you joined exactly one); project-level meetings need a project folder and say so.
+
 ---
 
 ## Modes
@@ -11,15 +13,31 @@ Distinct from [`/notes`](notes.md), which captures unstructured live input. `/me
 | Flag | What it does |
 |------|-------------|
 | `--new` | Schedule a new meeting (from template or custom) |
-| `--prepare <slug>` | Populate agenda with active tasks, follow-ups from earlier meetings of the same series, and project context |
-| `--notes <slug>` | Take live notes straight into the meeting file (`a:` action items, `d:` decisions) |
+| `--prepare <slug>` | Build the agenda at the meeting's level: **Updates** from the `meeting` column, **Tensions** to discuss, follow-ups from earlier meetings of the same series, deadlines and context |
+| `--tension "text"` | Note something to discuss at the next meeting |
+| `--notes <slug>` | Take live notes straight into the meeting file (`a:` action items, `d:` decisions, `t:` tensions); optionally import the summary and action items from a meeting-notes connector |
+| `--live <slug>` | Run the meeting live: notes, the agenda item by item (`next`), and action items written as tasks at once; one push question at the end |
 | `--view <slug>` | Display meeting file with linked task statuses inline |
-| `--list` | List meetings at the current level — next upcoming and not-yet-closed first |
+| `--list` | List meetings at the current level — next upcoming and not-yet-closed first, then the coming dates of every series |
+| `--cancel <series> <date> ["reason"]` | Cancel one date of a recurring series; `--restore` brings it back |
+| `--room <series> <date> <room>` | Another room for one date of a series |
+| `--move <series> <date> <HH:MM>` | Another time for one date of a series |
 | `--invite <slug>` | Send or re-send Google Calendar invites, after you confirm the recipient list |
-| `--close <slug>` | Finalize meeting and create tasks from action items (dry run first) |
-| `--init` | Create recurring meeting templates |
+| `--close <slug>` | Finalize the meeting: tasks from action items (dry run first), the reported tasks moved on, an outcome for every tension, decisions into the reasoning log |
+| `--init` | Create recurring meeting templates, and with a weekday and time a series whose dates come on their own |
 
 ---
+
+## The meeting loop
+
+```
+work finished → its task goes to `meeting` (neuroflow proposes it, with a one-line note)
+→ /meeting --prepare: Updates (that column) and Tensions (what to discuss)
+→ the meeting (--notes or --live)
+→ /meeting --close: reported tasks to done, action items to new tasks, tensions resolved, decisions logged
+```
+
+**Updates** are news in one line each, read quickly. **Tensions** are what someone needs to discuss: a blocker, a decision, something unclear. Note one at any time with `--tension "text"`, or mark a task `meeting_item: tension`; overdue and blocked tasks are offered as tensions too.
 
 ## Meeting levels
 
@@ -57,6 +75,28 @@ Define templates once in `config.json` — reuse on every `/meeting --new`:
 - An explicit email string
 - `"all-hive-members"` — resolved from `hive.md` members table
 - `"all-project-collaborators"` — resolved from `project_config.md`
+
+### A recurring meeting (a series)
+
+Give a template a `schedule` and its dates come on their own — in `/meeting --list` and in the app's Meetings view — without anyone creating a meeting first:
+
+```json
+"schedule": {"every": "week", "interval": 1, "weekday": "mon", "time": "10:00", "starts": "2026-11-30"}
+```
+
+`interval: 2` is every two weeks; `until: "YYYY-MM-DD"` ends the series. Times are local wall time.
+
+- **One date** can be cancelled with a reason (`--cancel weekly-lab 2026-12-07 "Lab retreat"`), get another room (`--room`) or another time (`--move`). Each date's change is a small file of its own (`meetings/series/{slug}/{date}.json`), so two people changing two dates never touch the same file.
+- **Opening a date** writes its meeting file once (`meetings/{date}-{slug}.md`) with the series' programme as its agenda, that date's room and time. `--prepare` then fills Updates and Tensions as for any meeting.
+- One script does all of this the same way every time (`meeting_series.py`), for `/meeting` and the app alike; it never pushes. A team (hive) series and its dates wait for a push you confirm.
+
+**Setting up a team's Monday meeting:**
+
+1. Open the app's **Meetings** view (`/neuroflow:app`, then `g m`) and choose **New series** (`n`) — or run `/neuroflow:meeting --init` at hive level.
+2. Name it, keep it at the team's hive, pick Monday, 10:00, every week, the room, and paste the programme (for example `### Updates`, `### Papers`, `### Tensions`).
+3. Push when the app asks (the Sync button): the series reaches everyone, and every Monday shows up on its own.
+4. A week off: open that date in the list and **Cancel this date** with a reason; another room for one week: **Room on this date**.
+5. On the day, open the date (it writes the meeting with the programme) and start the projector (`Shift+P`); what people add during the meeting shows up on it within seconds after their push.
 
 ---
 

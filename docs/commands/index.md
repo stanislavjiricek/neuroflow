@@ -80,6 +80,7 @@ flowchart LR
 | [`/hive`](hive.md) | Team layer — a shared GitHub org repository for research directions, explicit knowledge sharing and team-aware recommendations; never shares personal project data on its own |
 | [`/tasks`](tasks.md) | The 3-tier Kanban task board — view, add, move, complete and archive tasks at project, flowie (personal) or hive (team) level |
 | [`/meeting`](meeting.md) | Meetings — schedule, prepare agendas with project context, send calendar invites, take structured notes, and turn action items into tasks, at project, flowie or hive level |
+| [`/app`](app.md) | The neuroflow app — a local cockpit in your browser beside Claude Code for the project, its hive and your flowie; syncs with git, pushes to the team only what you confirm or what live sync covers |
 | [`/wiki`](wiki.md) | Project-level shared knowledge base — an LLM-maintained wiki at `.neuroflow/wiki/`, git-tracked and shared with collaborators (`/flowie --wiki-*` and `/hive --wiki-*` keep the personal and team wikis) |
 
 ---
@@ -91,6 +92,7 @@ flowchart LR
 | [`/ethics`](ethics.md) | Ethics and IRB workflow — protocol submissions and amendments, versioned consent forms, approval status and expiry; the hard gate before any human data collection |
 | [`/git`](git.md) | Context-aware git utility — smart push/pull, commit message generation, branch management, and PR creation with shorthand aliases |
 | [`/pipeline`](pipeline.md) | Define and run a multi-step research pipeline — one step per invocation from a saved plan; interactive by default, or `--executor` for brutal mode (no questions) |
+| [`/glia`](glia.md) | Optional background automation on one machine — runs approved recipes when new data settles or on a schedule, within limits; never commits or pushes |
 | [`/autoresearch`](autoresearch.md) | Open-ended improvement loop for any research artifact — one focused change per iteration, judged against the current best, kept or reverted, with a per-loop wiki as memory; stops at the caps you set or when you stop it |
 | [`/output`](output.md) | Export project memory or the whole project — pack as a zip archive or copy to a folder for sharing, archiving, or handoff |
 | [`/slideshow`](slideshow.md) | Build a presentation from selected areas of the project — pick phases, figures and key findings, get a structured slide deck ready to export |
@@ -98,6 +100,7 @@ flowchart LR
 | [`/interview`](interview.md) | Interview preparation from either side — generate tailored questions, run practice Q&A, evaluate readiness |
 | [`/phase`](phase.md) | Show the phase map and switch phase — a picker with the neuroflow mod |
 | [`/dashboard`](dashboard.md) | The project at a glance — phase map, deadlines, integrity state, task board, autoresearch loop |
+| [`/news`](news.md) | What's new in neuroflow — the changes you have not seen yet, one version's, or the whole changelog |
 | [`/doctor`](doctor.md) | Health check of the setup around a project — tools, backups, storage location, contracts, and whether the mod is live |
 | [`/sentinel`](sentinel.md) | Full audit of `.neuroflow/` — deterministic checks first (`nf_check.py`), then drift, broken references, preregistration vs progress |
 | [`/quiz`](quiz.md) | Neuroscience quiz — flashcards, pub quiz, or rapid-fire throw questions |

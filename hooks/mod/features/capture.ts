@@ -18,6 +18,7 @@ import type { NfIo } from '../lib/io'
 import { appendLine, sessionLine, sessionLogPath } from '../lib/memory'
 import type { NfOptions } from '../lib/options'
 import { join, toSlash } from '../lib/paths'
+import { TURN_ENDS } from '../lib/matchers'
 
 const scopeAtom = atom({ plugin: 'neuroflow', key: 'scope' } as const, null)
 const snapshotAtom = atom({ plugin: 'neuroflow', key: 'snapshot' } as const, null)
@@ -37,9 +38,9 @@ export const ideaLine = (ms: number, phase: string | null, text: string): string
 
 /** `{path}` or `{path}#Notes` from the capture flag; null when capture is off. */
 export const captureTarget = (flag: string | null): { path: string; section: string | null } | null => {
-  const line = (flag ?? '').split(/\r?\n/)[0].trim()
+  const line = ((flag ?? '').split(/\r?\n/)[0] ?? '').trim()
   if (line === '') return null
-  const [path, section] = line.split('#')
+  const [path = '', section] = line.split('#')
   return { path: path.trim(), section: section ? `## ${section.trim()}` : null }
 }
 
@@ -55,7 +56,7 @@ export const appendToSection = (doc: string, heading: string | null, entry: stri
   if (at < 0) return `${body}\n${heading}\n\n${entry}\n`
   let end = lines.findIndex((line, index) => index > at && /^##\s/.test(line))
   if (end < 0) end = lines.length - 1
-  while (end > at + 1 && lines[end - 1].trim() === '') end -= 1
+  while (end > at + 1 && (lines[end - 1] ?? '').trim() === '') end -= 1
   lines.splice(end, 0, entry)
   return lines.join('\n')
 }
@@ -91,7 +92,8 @@ export const parseScholarReport = (text: string): ScholarReport | null => {
   if (last === undefined) return null
   const match = /^\[REPORT\s+downloaded=(\d+)\s+files=(.*?)\s+stubs=(\d+)\]$/.exec(last.trim())
   if (match === null) return null
-  const files = match[2].trim() === 'none' ? [] : match[2].split(',').map(file => file.trim()).filter(Boolean)
+  const listed = match[2] ?? ''
+  const files = listed.trim() === 'none' ? [] : listed.split(',').map(file => file.trim()).filter(Boolean)
   return { downloaded: Number(match[1]), files, stubs: Number(match[3]) }
 }
 
@@ -115,7 +117,7 @@ export const staleWatchQueries = (watchMd: string, nowMs: number, days = 7): { c
   for (const line of watchMd.split(/\r?\n/)) {
     const cells = line.split('|').map(cell => cell.trim())
     if (cells.length < 6 || !/^\d{4}-\d{2}-\d{2}$/.test(cells[4] ?? '')) continue
-    const [y, m, d] = cells[4].split('-').map(Number)
+    const [y = 0, m = 1, d = 1] = (cells[4] ?? '').split('-').map(Number)
     const age = Math.floor((nowMs - new Date(y, m - 1, d).getTime()) / 86_400_000)
     if (age > days) {
       count += 1
@@ -268,19 +270,19 @@ export const registerCapture = (on: On, _opts: NfOptions): void => {
   on('command.run', { command: 'neuroflow:notes' }, async ($, e, next) => {
     const match = /^--idea\s+(.+)$/s.exec(e.args.trim())
     if (match === null) return next(e)
-    const text = match[1].trim().replace(/^["“](.*)["”]$/s, '$1')
+    const text = (match[1] ?? '').trim().replace(/^["“](.*)["”]$/s, '$1')
     return { text: await saveIdea($, text) }
   }).catch(($, e, next) => next(e))
 
   // M149 + M104: typed messages the person sends — `idea: …` goes to the inbox, and while a live capture
   // runs every message is written to the notes verbatim instead of reaching the model.
-  on('prompt.submit', { origin: { kind: ['composer', 'bridge'] } }, async ($, e, next) => {
+  on('prompt.submit', { origin: { kind: /^(composer|bridge)$/ } }, async ($, e, next) => {
     const scope = await read($, scopeAtom)
     if (!scope?.isActive || scope.root === null || (await read($, activeCommandAtom))?.lifecycle === 'quiet') return next(e)
     const idea = /^\s*idea:\s*(.+)$/is.exec(e.text)
     if (idea !== null) {
       try {
-        return { drop: await saveIdea($, idea[1]) }
+        return { drop: await saveIdea($, idea[1] ?? '') }
       } catch {
         return { drop: 'neuroflow: the idea could not be saved — nothing was sent to the model; try again or use /neuroflow:notes --idea' }
       }
@@ -305,12 +307,12 @@ export const registerCapture = (on: On, _opts: NfOptions): void => {
   // command that opens a prompt drops an answer a hook gives after next(), so the note rides on prompt.submit, which
   // follows command.run for the same run with the slash command as its text. Only commands a person typed or a
   // headless run gave (the context notes in context.ts take every origin).
-  on('prompt.submit', { origin: { kind: ['composer', 'bridge', 'sdk'] } }, async ($, e, next) => {
+  on('prompt.submit', { origin: { kind: /^(composer|bridge|sdk)$/ } }, async ($, e, next) => {
     const typed = /^\s*\/(?:neuroflow:)?([a-z0-9-]+)/i.exec(e.text) // with or without the plugin prefix, as context.ts
     if (typed === null) return next(e)
     const scope = await read($, scopeAtom)
     const command = await read($, activeCommandAtom)
-    if (!scope?.isActive || scope.root === null || command === null || command.name !== typed[1].toLowerCase()) return next(e)
+    if (!scope?.isActive || scope.root === null || command === null || command.name !== (typed[1] ?? '').toLowerCase()) return next(e)
     const { requires } = await keysOf($, command.name)
     const missing: string[] = []
     for (const path of requires) if (!(await ioOf($).exists(join(scope.root, path.replace(/\{[^}]+\}/g, ''))))) missing.push(path)
@@ -361,15 +363,14 @@ export const registerCapture = (on: On, _opts: NfOptions): void => {
   // --rebase` refuses to run over the files a check-in on the band left uncommitted. The prompt waits for the sync.
   // Not for a prompt typed over a running turn (that turn's end runs it) or a quiet command; a held (failed) sync is
   // only checked here, not retried. Every origin a command the person caused can come from.
-  const commandOrigins = ['composer', 'bridge', 'sdk', 'plugin', 'auto-continuation', 'scheduled-trigger', 'unclassified'] as const
-  on('prompt.submit', { origin: { kind: [...commandOrigins] } }, async ($, e, next) => {
+  on('prompt.submit', { origin: { kind: /^(composer|bridge|sdk|plugin|auto-continuation|scheduled-trigger|unclassified)$/ } }, async ($, e, next) => {
     await flushBeforeCommand($, e).catch(() => undefined)
     return next(e)
   }).catch(($, e, next) => next(e))
 
   // ... and when a main-loop turn ends — a hook dispatch that runs to its end, unlike a drawing's closure. A held
   // (failed) sync is not retried here either, only checked for a sync that ran elsewhere.
-  on('turn.complete', { reason: ['answer', 'aborted', 'error', 'refusal'] }, async ($, e, next) => {
+  on('turn.complete', { reason: TURN_ENDS }, async ($, e, next) => {
     const result = await next(e)
     if (e.agentId !== undefined) return result
     const scope = await read($, scopeAtom)

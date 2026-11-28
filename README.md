@@ -10,14 +10,21 @@
     <a href="https://stanislavjiricek.github.io/neuroflow/changelog/">Changelog</a> ·
     <a href="https://stanislavjiricek.github.io/neuroflow/installation/">Install</a>
   </p>
+  <p>
+    <a href="https://github.com/stanislavjiricek/neuroflow/actions/workflows/validate.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/stanislavjiricek/neuroflow/validate.yml?branch=main&label=CI" alt="CI on main: every check, on Linux, Windows and macOS, and the mod on Claude Code 2.1.292 and the latest"></a>
+    <a href="https://github.com/stanislavjiricek/neuroflow/actions/workflows/mod-canary.yml"><img src="https://img.shields.io/github/actions/workflow/status/stanislavjiricek/neuroflow/mod-canary.yml?label=newest%20Claude%20Code" alt="The mod on the newest Claude Code, checked weekly"></a>
+    <a href="https://github.com/stanislavjiricek/neuroflow/blob/main/.claude-plugin/plugin.json"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fstanislavjiricek%2Fneuroflow%2Fmain%2F.claude-plugin%2Fplugin.json&query=%24.version&label=version&color=3b4252" alt="Version"></a>
+    <a href="https://github.com/stanislavjiricek/neuroflow/actions/workflows/validate.yml"><img src="https://img.shields.io/badge/Claude%20Code-2.1.292%20to%20latest-3b4252" alt="Tested on Claude Code 2.1.292 to the latest"></a>
+    <a href="https://github.com/stanislavjiricek/neuroflow/actions/workflows/validate.yml"><img src="https://img.shields.io/badge/tested%20on-Linux%20%C2%B7%20Windows%20%C2%B7%20macOS-3b4252" alt="Tested on Linux, Windows and macOS"></a>
+  </p>
 </div>
 
 <a id="whats-new"></a>
-## What's new in 0.2.31
+## What's new in 0.2.32
 
-- **Checked over SSH** — the mod's views work from the keys alone over SSH (Claude Code 2.1.306, inside tmux at 80×24), as in a local terminal. A pane without the keys says how to give them back: run its command again, typed or with one chord per view; `d` on the band shows the dashboard, but the band keeps the keys ([Keyboard and SSH](https://stanislavjiricek.github.io/neuroflow/concepts/mods/#keyboard-and-ssh))
-- **The mod, from the keyboard, in a new look** (0.2.27, finished in 0.2.28–0.2.30) — one key map for every view, holding the keys over SSH without a mouse; anything that writes, consents or starts a turn asks first, and a pane takes the keys back after *Not now*
-- **Your workbench on claude.ai** (0.2.27) — [`/neuroflow:dashboard --web`](commands/dashboard.md) and [`/neuroflow:tasks --apply-web`](commands/tasks.md): a private page with your boards, project lists and wikis, with git as the only store ([the workbench](https://stanislavjiricek.github.io/neuroflow/concepts/workbench/))
+- **The neuroflow app (beta)** — [`/app`](commands/app.md) opens the whole lab on one fast local page beside Claude Code: project, boards, inbox, recurring meetings with live mode and a projector, the team lounge, the wiki and search, the paper and lab operations. It syncs over plain git with one Sync button, can run offline on your real data, and needs nothing installed. A beta: try it with your team
+- **Claude takes tasks** — give any task to Claude from the app, in any project on this computer or on a lab server over SSH: it goes to your open Claude Code session or runs in the background, and comes back for review, for the next meeting, with follow-up tasks or with a question; every object in the app has a Claude button
+- **glia and a memory that finds things** — [`/glia`](commands/glia.md) is an always-on agent you deploy on your machines to do the work you give it: tasks from the app, jobs on a schedule or on new data, inside limits you set; a recall index over all of neuroflow's memory, consolidation of old decisions into the wiki, and [`/news`](commands/news.md) with a What's new video after every update
 
 Every earlier release is in the [changelog](https://stanislavjiricek.github.io/neuroflow/changelog/).
 
@@ -50,6 +57,7 @@ Run `/neuroflow:<command>` in any project folder. Start with `/neuroflow:neurofl
 | [`/neuroflow`](commands/neuroflow.md) | Main entry point — if `.neuroflow/` exists, shows current phase and status; if not, interviews the user and creates the project memory structure |
 | [`/setup`](commands/setup.md) | Integration wizard — Google Workspace CLI, optional Miro (you add it with `claude mcp add`, so no token ever enters the chat) and an Anthropic-compatible LLM gateway; stores non-secret settings in `~/.neuroflow/integrations.json` (or a per-project override) |
 | [`/migrate`](commands/migrate.md) | After a plugin update, bring your project, your flowie and the team hive up to the current format — shows the plan, writes only after you agree, pushes to a hive only after your yes |
+| [`/news`](commands/news.md) | What's new in neuroflow — the changes you have not seen yet, one version's, or the whole changelog, read from the installed plugin; ends the what's-new notice after an update |
 
 ### Research pipeline
 
@@ -83,13 +91,15 @@ Run `/neuroflow:<command>` in any project folder. Start with `/neuroflow:neurofl
 
 | Command | What it does |
 |---|---|
-| [`/dashboard`](commands/dashboard.md) | The project at a glance — phase map, deadlines, integrity state, task board counts, the running autoresearch loop (a live pane with the neuroflow mod); `--web` publishes your private claude.ai workbench |
+| [`/app`](commands/app.md) | The neuroflow app — a local cockpit in your browser beside Claude Code: boards, meetings, wiki, search, glia and sync for the project, its hive and your flowie; starts in under a second, runs on 127.0.0.1 only, pushes to the team only what you confirm (or what live sync covers) |
+| [`/dashboard`](commands/dashboard.md) | The project at a glance — phase map, deadlines, integrity state, task board counts, the running autoresearch loop (a live pane with the neuroflow mod) |
 | [`/doctor`](commands/doctor.md) | Health check of the setup around a project — tools, backups, storage location, contracts, and whether the neuroflow mod is live |
 | [`/git`](commands/git.md) | Context-aware git utility — smart push/pull, commit messages, branches, PRs with shorthand aliases whose scope is final; never commits local-only files (sessions, reviews, credentials) |
 | [`/pipeline`](commands/pipeline.md) | Define and run a multi-step research pipeline — one step per invocation from a saved plan; interactive by default, or `--executor` for no questions |
+| [`/glia`](commands/glia.md) | Always-on agents you deploy on your machines, each with its own repository with its instructions, schedule, inbox, results and heartbeat; you send them tasks through git. The same per-machine service runs a project's approved rules (a script, or a capped Claude Code run) when new data settles or on a schedule; limits on runs, turns, tokens, cost, minutes and files; never pushes a project |
 | [`/interview`](commands/interview.md) | Interview preparation from either side — tailored questions, practice Q&A, readiness evaluation; candidate notes stay private |
 | [`/phase`](commands/phase.md) | Show the phase map and switch phase (a picker you drive with the arrow keys or a click when the neuroflow mod is on) |
-| [`/tasks`](commands/tasks.md) | Single entry point for the 3-tier Kanban task board (project / flowie / hive) — view, add, move, complete, archive; `--apply-web` applies the moves made on your claude.ai workbench |
+| [`/tasks`](commands/tasks.md) | Single entry point for the 3-tier Kanban task board (project / flowie / hive) — view, add, move, complete, archive |
 | [`/sentinel`](commands/sentinel.md) | Full audit of `.neuroflow/` — deterministic checks (`nf_check.py`) first, then drift, broken references, preregistration vs progress |
 | [`/slideshow`](commands/slideshow.md) | Build a presentation from selected areas of the project — pick phases, figures, and key findings, then get a structured slide deck ready to export |
 | [`/poster`](commands/poster.md) | Generate a LaTeX conference poster from project memory — compiled and rendered between critic rounds |
@@ -145,6 +155,8 @@ Claude loads a skill on its own when it is relevant, or when you name it.
 | [`neuroflow:phase-brain-run`](skills/phase-brain-run/SKILL.md) | Phase guidance for /brain-run — long runs, HPC job templates, run registry, output sanity checks |
 | [`neuroflow:phase-search`](skills/phase-search/SKILL.md) | Phase guidance for /search — tag-based scoping, flow.md-first indexing strategy, compact summary format |
 | [`neuroflow:phase-pipeline`](skills/phase-pipeline/SKILL.md) | Phase guidance for /pipeline — one step per invocation, interactive vs executor mode, pipeline plan format, resume logic |
+| [`neuroflow:phase-app`](skills/phase-app/SKILL.md) | Guidance for /app — the scripts, starting and stopping, the security model, contexts, the API, the sync engine (live sync, confirmed pushes), the conflict tiers and what the app never does |
+| [`neuroflow:phase-glia`](skills/phase-glia/SKILL.md) | Phase guidance for /glia — a glia's repository and runtime with example glia.md and schedule.json, the rule format, settle modes and schedules, the limits model, rule states, safety rules and example rules |
 | [`neuroflow:phase-flowie`](skills/phase-flowie/SKILL.md) | Phase guidance for /flowie — profile read and apply rules, write rules for `~/.neuroflow/flowie/`, one git pattern for sync |
 | [`neuroflow:phase-meeting`](skills/phase-meeting/SKILL.md) | Phase guidance for /meeting — meeting file format, recurring templates, attendee resolution, calendar integration, and `meeting_close.py` |
 | [`neuroflow:wiki-protocol`](skills/wiki-protocol/SKILL.md) | Knowledge base protocol — LLM-maintained wiki at three levels (personal/flowie, project, team/hive); ingest/query/lint/add workflows, branch-safe sync |
