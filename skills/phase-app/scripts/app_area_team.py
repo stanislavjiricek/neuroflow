@@ -120,6 +120,17 @@ def hive_level(app, ctx: Context, key) -> Level:
     return lv
 
 
+def hive_scope(app, ctx: Context, query: dict) -> Level | None:
+    """The hive a read names in `?level=hive:{key}` (a Team view's hive tab), or None for the whole context."""
+    key = first(query, "level")
+    return hive_level(app, ctx, key) if key else None
+
+
+def in_hive(app, root: Path, hive: Level) -> bool:
+    """Whether a project folder belongs to the hive: its card lives there, or its hive_repo names it."""
+    return hive.key in app.data.project_hive_keys(root, cache=5.0)
+
+
 def sync_key(app, lv: Level) -> str:
     return app.sync_key(lv)
 
@@ -296,13 +307,24 @@ def post_message(app, ctx: Context, query: dict, body: dict, room: str) -> dict:
 
 # ── git log: the feed and the pulse ─────────────────────────────────────────────────────────────
 
-def sources(app, ctx: Context) -> list[dict]:
-    """The repositories the feed reads: the context's hives and project, and (not on a shared screen) the person's
-    other projects on this machine. Never the flowie, never a folder path in what is returned."""
-    out, seen = [], set()
+def scope_levels(app, ctx: Context, hive: Level | None) -> list[Level]:
+    """The context's hives and project; with a hive, that hive and the project only when it belongs to the hive."""
+    out = []
     for lv in app.data.levels(ctx).values():
         if lv.kind == "flowie":
             continue
+        if hive is not None and lv.key != hive.key and not (lv.kind == "project" and in_hive(app, lv.repo, hive)):
+            continue
+        out.append(lv)
+    return out
+
+
+def sources(app, ctx: Context, hive: Level | None = None) -> list[dict]:
+    """The repositories the feed reads: the context's hives and project, and (not on a shared screen) the person's
+    other projects on this machine. With a hive, only that hive and the projects that belong to it. Never the
+    flowie, never a folder path in what is returned."""
+    out, seen = [], set()
+    for lv in scope_levels(app, ctx, hive):
         out.append({"name": lv.name, "level": lv.key, "kind": lv.kind, "repo": lv.repo})
         seen.add(str(lv.repo.resolve()) if lv.repo.exists() else str(lv.repo))
     if not ctx.screen:
@@ -314,7 +336,7 @@ def sources(app, ctx: Context) -> list[dict]:
             if not (path / ".neuroflow" / "project_config.md").is_file():
                 continue
             resolved = str(path.resolve())
-            if resolved in seen:
+            if resolved in seen or (hive is not None and not in_hive(app, path, hive)):
                 continue
             seen.add(resolved)
             name = str(app.data.project_config(path).get("project_name") or path.name)
@@ -354,11 +376,12 @@ def git_log(app, repo: Path, since: date, limit: int) -> list[dict]:
     return out
 
 
-def activity(app, ctx: Context, days: int, limit: int = 400) -> tuple[list[dict], list[dict]]:
+def activity(app, ctx: Context, days: int, limit: int = 400,
+             hive: Level | None = None) -> tuple[list[dict], list[dict]]:
     """Every commit of the sources in the last `days` days, newest first: (commits, the sources read)."""
     since = today(app) - timedelta(days=days - 1)
     commits, read = [], []
-    for src in sources(app, ctx):
+    for src in sources(app, ctx, hive):
         rows = git_log(app, src["repo"], since, limit)
         read.append({"name": src["name"], "level": src["level"], "kind": src["kind"]})
         for row in rows:
@@ -375,10 +398,12 @@ def stamp(iso: str) -> float:
 
 
 def feed(app, ctx: Context, query: dict, body: dict) -> dict:
-    """GET /api/team/feed?days=: what happened in the hives and the person's projects, newest first (git log, read
-    only). Chat and the app's own bookkeeping commits are left out."""
+    """GET /api/team/feed?days=&level=: what happened in the hives and the person's projects, newest first (git log,
+    read only); with `level=hive:{key}` only that hive and its projects. Chat and the app's own bookkeeping commits
+    are left out."""
     days = int_param(first(query, "days"), 14, 1, 90, "days")
-    commits, read = activity(app, ctx, days)
+    hive = hive_scope(app, ctx, query)
+    commits, read = activity(app, ctx, days, hive=hive)
     entries = []
     for c in commits:
         kind = kind_of(c["subject"], c["live"])
@@ -388,14 +413,15 @@ def feed(app, ctx: Context, query: dict, body: dict) -> dict:
                         "kind": kind, "source": c["source"]})
         if len(entries) >= FEED_LIMIT:
             break
-    return {"days": days, "entries": entries, "sources": read}
+    return {"days": days, "level": hive.key if hive else None, "entries": entries, "sources": read}
 
 
 def pulse(app, ctx: Context, query: dict, body: dict) -> dict:
-    """GET /api/team/pulse?days=: the whole team's activity per day (commits of every source, chat included), as a
-    count and a level 0-4. Never per person."""
+    """GET /api/team/pulse?days=&level=: the whole team's activity per day (commits of every source, chat included;
+    with `level=hive:{key}` that hive's and its projects'), as a count and a level 0-4. Never per person."""
     days = int_param(first(query, "days"), 28, 7, 84, "days")
-    commits, _ = activity(app, ctx, days, limit=2000)
+    hive = hive_scope(app, ctx, query)
+    commits, _ = activity(app, ctx, days, limit=2000, hive=hive)
     end = today(app)
     counts = {(end - timedelta(days=i)).isoformat(): 0 for i in range(days)}
     for c in commits:
@@ -407,7 +433,8 @@ def pulse(app, ctx: Context, query: dict, body: dict) -> dict:
     for day in sorted(counts):
         n = counts[day]
         rows.append({"date": day, "count": n, "level": 0 if n == 0 else min(4, 1 + (3 * n) // max(top, 1))})
-    return {"from": rows[0]["date"], "to": rows[-1]["date"], "days": rows, "total": sum(counts.values())}
+    return {"from": rows[0]["date"], "to": rows[-1]["date"], "level": hive.key if hive else None, "days": rows,
+            "total": sum(counts.values())}
 
 
 # ── health updates and named milestones ─────────────────────────────────────────────────────────
@@ -525,13 +552,15 @@ def post_milestone(app, ctx: Context, query: dict, body: dict) -> dict:
 # ── the weekly review ───────────────────────────────────────────────────────────────────────────
 
 def review(app, ctx: Context, query: dict, body: dict) -> dict:
-    """GET /api/team/review?days=7: the week of the context's hives and project — tasks finished, milestones reached,
-    health updates, meetings held — and what comes in the next seven days. Team totals only."""
+    """GET /api/team/review?days=7&level=: the week of the context's hives and project (with `level=hive:{key}`, that
+    hive and the project when it belongs to it) — tasks finished, milestones reached, health updates, meetings held —
+    and what comes in the next seven days. Team totals only."""
     days = int_param(first(query, "days"), 7, 1, 31, "days")
+    hive = hive_scope(app, ctx, query)
     end = today(app)
     start = end - timedelta(days=days - 1)
     soon = end + timedelta(days=7)
-    levels = [lv for lv in app.data.levels(ctx).values() if lv.kind in ("hive", "project")]
+    levels = [lv for lv in scope_levels(app, ctx, hive) if lv.kind in ("hive", "project")]
 
     def within(value, lo: date, hi: date) -> bool:
         try:
@@ -569,25 +598,27 @@ def review(app, ctx: Context, query: dict, body: dict) -> dict:
                 for u in project["updates"]:
                     if within(u["at"], start, end):
                         updates.append({**u, "project": project["project"], "source": lv.name})
-    commits, _ = activity(app, ctx, days, limit=2000)
+    commits, _ = activity(app, ctx, days, limit=2000, hive=hive)
     active_days = {c["at"][:10] for c in commits}
     upcoming.sort(key=lambda u: u["date"])
     due.sort(key=lambda d: d["due"])
-    return {"from": start.isoformat(), "to": end.isoformat(), "done": done, "milestones": milestones,
+    return {"from": start.isoformat(), "to": end.isoformat(), "level": hive.key if hive else None, "done": done, "milestones": milestones,
             "health": sorted(updates, key=lambda u: u["at"], reverse=True), "meetings": meetings,
             "next": upcoming, "due": due, "activity": {"commits": len(commits), "active_days": len(active_days)}}
 
 
 # ── saved views ─────────────────────────────────────────────────────────────────────────────────
 
-def view_levels(app, ctx: Context) -> list[Level]:
-    return [lv for lv in app.data.levels(ctx).values() if lv.kind in ("flowie", "hive")]
+def view_levels(app, ctx: Context, hive: Level | None = None) -> list[Level]:
+    return [lv for lv in app.data.levels(ctx).values()
+            if lv.kind == "flowie" or lv.kind == "hive" and (hive is None or lv.key == hive.key)]
 
 
 def views(app, ctx: Context, query: dict, body: dict) -> dict:
-    """GET /api/views: the saved views of the flowie (not on a shared screen) and the context's hives."""
+    """GET /api/views?level=: the saved views of the flowie (not on a shared screen) and the context's hives; with
+    `level=hive:{key}` the flowie's and that hive's. Each view says where it is saved (`level`)."""
     out = []
-    for lv in view_levels(app, ctx):
+    for lv in view_levels(app, ctx, hive_scope(app, ctx, query)):
         folder = lv.root / "app" / "views"
         for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
             if not VIEW_SLUG_RE.match(path.stem):

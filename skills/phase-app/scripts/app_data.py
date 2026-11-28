@@ -372,6 +372,24 @@ class AppData:
         level, card, _ = pj.find_card(levels, card_id)
         return card_id, level, card
 
+    def project_hive_keys(self, root: Path, cache: float = 0.0) -> set[str]:
+        """The hives a project folder belongs to, as level keys `hive:{folder}`: the hive holding its card, and the
+        hive its project_config.md names in `hive_repo`. One rule for levels() and the Team area's hive scope, which
+        asks for many projects at once and keeps each answer `cache` seconds."""
+        def compute() -> set[str]:
+            wanted: set[str] = set()
+            _, card_level, _ = self.card_of(root)
+            if card_level is not None and getattr(card_level, "kind", "") == "hive":
+                wanted.add(f"hive:{card_level.name}")
+            hive_repo = str(self.project_config(root).get("hive_repo") or "").strip()
+            if hive_repo:
+                pj = script("projects")
+                named = pj.hive_for_ref(pj.hive_levels(self.home), f"hive:{hive_repo}")
+                if named is not None:
+                    wanted.add(f"hive:{named.name}")
+            return wanted
+        return set(self.ttl(f"project-hives|{root}", cache, compute) if cache > 0 else compute())
+
     def levels(self, ctx: Context) -> dict[str, Level]:
         out: dict[str, Level] = {}
         hives = self.hive_levels()
@@ -384,16 +402,7 @@ class AppData:
         if ctx.root is None:
             out.update({lv.key: lv for lv in hives})
             return out
-        wanted: set[str] = set()
-        _, card_level, _ = self.card_of(ctx.root)
-        if card_level is not None and getattr(card_level, "kind", "") == "hive":
-            wanted.add(f"hive:{card_level.name}")
-        hive_repo = str(self.project_config(ctx.root).get("hive_repo") or "").strip()
-        if hive_repo:
-            pj = script("projects")
-            named = pj.hive_for_ref(pj.hive_levels(self.home), f"hive:{hive_repo}")
-            if named is not None:
-                wanted.add(f"hive:{named.name}")
+        wanted = self.project_hive_keys(ctx.root)
         for lv in hives:
             if lv.key in wanted:
                 out[lv.key] = lv

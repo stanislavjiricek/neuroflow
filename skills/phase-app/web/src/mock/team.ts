@@ -112,6 +112,16 @@ function hiveOf(api: MockApi, level: unknown): string | MockResponse {
   return level
 }
 
+/** The hive a read's optional `?level=` names (a Team view's hive tab); null for the whole context. */
+function scopeOf(api: MockApi, q: URLSearchParams): string | null | MockResponse {
+  const level = q.get('level')
+  return level ? hiveOf(api, level) : null
+}
+
+/** Whether a source, a task or a project of the fixtures is in the scope: every one of them belongs to Example Lab,
+ * so another hive (one a test adds) has nothing yet but itself. */
+const inScope = (scope: string | null) => scope === null || scope === HIVE
+
 /** A hive write without the live-sync consent: the file joins the repository's pending list. */
 function pending(api: MockApi, level: string, file: string): { sync: 'pending' | 'private'; needs_push: boolean; committed: null } {
   if (level === 'flowie') return { sync: 'private', needs_push: false, committed: null }
@@ -194,34 +204,47 @@ export function teamRoute(api: MockApi, method: string, path: string, q: URLSear
     case 'GET /api/team/feed': {
       const days = Number(q.get('days') ?? 14)
       if (!Number.isInteger(days) || days < 1 || days > 90) return err(400, 'days must be between 1 and 90')
-      const feed: Feed = {
-        days, entries: s.feed.filter(e => !screen || e.source.level !== null),
-        sources: [{ name: 'oddball-eeg', level: 'project', kind: 'project' }, { name: 'Example Lab', level: HIVE, kind: 'hive' },
-          ...(screen ? [] : [{ name: 'memory-fmri', level: null, kind: 'project' as const }])],
-      }
+      const scope = scopeOf(api, q)
+      if (scope !== null && typeof scope !== 'string') return scope
+      const feed: Feed = inScope(scope)
+        ? {
+            days, level: scope, entries: s.feed.filter(e => !screen || e.source.level !== null),
+            sources: [{ name: 'oddball-eeg', level: 'project', kind: 'project' }, { name: 'Example Lab', level: HIVE, kind: 'hive' },
+              ...(screen ? [] : [{ name: 'memory-fmri', level: null, kind: 'project' as const }])],
+          }
+        : { days, level: scope, entries: [], sources: [{ name: api.fixtures.context.hives.find(h => h.key === scope)?.name ?? scope!, level: scope, kind: 'hive' }] }
       return ok(feed)
     }
     case 'GET /api/team/pulse': {
       const days = Number(q.get('days') ?? 28)
       if (!Number.isInteger(days) || days < 7 || days > 84) return err(400, 'days must be between 7 and 84')
+      const scope = scopeOf(api, q)
+      if (scope !== null && typeof scope !== 'string') return scope
       const counts = Array.from({ length: days }, (_, i) => {
         const back = days - 1 - i
         const weekday = new Date(`${isoDay(api.today, -back)}T12:00:00Z`).getUTCDay()
+        if (!inScope(scope)) return 0
         return weekday === 0 || weekday === 6 ? (back % 5 === 0 ? 1 : 0) : 3 + ((back * 7) % 9)
       })
       const top = Math.max(...counts, 1)
       const pulse: Pulse = {
-        from: isoDay(api.today, -(days - 1)), to: api.today, total: counts.reduce((a, b) => a + b, 0),
+        from: isoDay(api.today, -(days - 1)), to: api.today, level: scope, total: counts.reduce((a, b) => a + b, 0),
         days: counts.map((count, i) => ({ date: isoDay(api.today, -(days - 1 - i)), count, level: (count === 0 ? 0 : Math.min(4, 1 + Math.floor((3 * count) / top))) as Pulse['days'][number]['level'] })),
       }
       return ok(pulse)
     }
     case 'GET /api/team/review': {
+      const scope = scopeOf(api, q)
+      if (scope !== null && typeof scope !== 'string') return scope
+      if (!inScope(scope)) {
+        const empty: Review = { from: isoDay(api.today, -6), to: api.today, level: scope, done: [], milestones: [], health: [], meetings: [], next: [], due: [], activity: { commits: 0, active_days: 0 } }
+        return ok(empty)
+      }
       const reached = Object.entries(s.health).flatMap(([project, h]) => h.milestones
         .filter(m => m.state === 'reached' && (m.reached_at ?? '') >= isoDay(api.today, -6))
         .map(m => ({ ...m, project, source: 'Example Lab' })))
       const review: Review = {
-        from: isoDay(api.today, -6), to: api.today,
+        from: isoDay(api.today, -6), to: api.today, level: scope,
         done: [
           { title: 'Book the EEG room for January', slug: 'room-booking', level: HIVE, source: 'Example Lab' },
           { title: 'Validate BIDS for all 24 participants', slug: 'bids-validate', level: 'project', source: 'oddball-eeg' },
@@ -243,12 +266,12 @@ export function teamRoute(api: MockApi, method: string, path: string, q: URLSear
     case 'GET /api/team/health': {
       const level = hiveOf(api, q.get('level'))
       if (typeof level !== 'string') return level
-      const projects = Object.entries(s.health).map(([project, h]) => {
+      const projects = Object.entries(s.health).filter(() => inScope(level)).map(([project, h]) => {
         const updates = [...h.updates].sort((a, b) => b.at.localeCompare(a.at))
         const milestones = [...h.milestones].sort((a, b) => Number(a.state === 'reached') - Number(b.state === 'reached') || (a.due ?? '9999').localeCompare(b.due ?? '9999'))
         return { project, latest: updates[0] ?? null, updates: updates.slice(0, 20), milestones }
       }).sort((a, b) => (b.latest?.at ?? '').localeCompare(a.latest?.at ?? ''))
-      return ok({ level, name: 'Example Lab', projects })
+      return ok({ level, name: api.fixtures.context.hives.find(h => h.key === level)?.name ?? level, projects })
     }
     case 'POST /api/team/health': {
       if (screen) return err(403, 'not on a shared screen')
@@ -295,8 +318,11 @@ export function teamRoute(api: MockApi, method: string, path: string, q: URLSear
         + 'Then /neuroflow:app shows the team’s board, lounge and meetings.'
       return ok({ level, name: hive.name, repo: hive.repo, text })
     }
-    case 'GET /api/views':
-      return ok({ views: s.views.filter(v => !(screen && v.level === 'flowie')) })
+    case 'GET /api/views': {
+      const scope = scopeOf(api, q)
+      if (scope !== null && typeof scope !== 'string') return scope
+      return ok({ views: s.views.filter(v => !(screen && v.level === 'flowie') && (scope === null || v.level === 'flowie' || v.level === scope)) })
+    }
     case 'POST /api/views': {
       if (screen) return err(403, 'not on a shared screen')
       const level = data['level']
