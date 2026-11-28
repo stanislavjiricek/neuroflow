@@ -153,6 +153,23 @@ class EngineTest(unittest.TestCase):
         team3.engines["ana"].append(KEY, "app/lounge/general/2026-11/ana.jsonl", {"text": "hi"}, "chat")
         self.assertIsNone(team3.engines["ana"].flush(KEY)["pushed"], "a commit nobody confirmed sits below: the chat waits")
 
+    def test_a_commit_with_a_staged_rename_source_keeps_every_new_file(self) -> None:
+        # tasks.py moves a task with git mv: the old path is gone from the disk and the index. A commit naming it and a
+        # brand-new task file must commit both, not stop at "did not match any files".
+        team = Team(self.base, ["ana"])
+        engine, clone = team.engines["ana"], team.clones["ana"]
+        (clone / "tasks" / "active").mkdir(parents=True, exist_ok=True)
+        fx.git(clone, "mv", "tasks/inbox/ana-1.md", "tasks/active/ana-1.md")
+        fx.write(clone / "tasks" / "inbox" / "new-task.md", "---\ntitle: New\nowner: ana\n---\n")
+        paths = ["tasks/inbox/ana-1.md", "tasks/active/ana-1.md", "tasks/inbox/new-task.md", "tasks/inbox/never-there.md"]
+        sha = engine.commit(engine.repo(KEY), paths, "tasks: a move and a new task", "task")
+        self.assertTrue(sha)
+        changed = fx.git(clone, "show", "--name-status", "--format=", "HEAD").split("\n")
+        self.assertIn("A\ttasks/inbox/new-task.md", changed)
+        self.assertTrue(any(line.startswith("R") and "tasks/active/ana-1.md" in line for line in changed)
+                        or "A\ttasks/active/ana-1.md" in changed)
+        self.assertEqual(fx.git(clone, "status", "--porcelain", "--", "tasks").strip(), "", "nothing left behind")
+
     def test_append_only_to_your_own_file(self) -> None:
         team = Team(self.base, ["ana"])
         engine = team.engines["ana"]

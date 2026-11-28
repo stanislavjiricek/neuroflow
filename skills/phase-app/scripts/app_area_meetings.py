@@ -443,13 +443,6 @@ def record(app, lv: app_data.Level, paths: list[str], message: str, category: st
     if key not in app.engine.repos:
         return {"sync": "local", "needs_push": False}
     prefix = ".neuroflow/" if lv.kind == "project" else ""
-    if lv.kind != "project":
-        # Stage the files that exist one by one: the engine's `git add -A -- paths` stops at a path tasks.py already
-        # staged as a rename's source, and would leave a new task file out of the commit.
-        repo = app.engine.repos[key]
-        for rel in paths:
-            if (lv.repo / rel).exists():
-                app.engine.run(repo, "add", "--", rel)
     result = app.engine.record(key, [prefix + p for p in paths], message, category, own)
     return {"sync": result.get("sync"), "needs_push": bool(result.get("needs_push"))}
 

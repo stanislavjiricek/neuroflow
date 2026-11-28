@@ -389,9 +389,22 @@ class SyncEngine:
         """Commit exactly these paths (a removed path counts); a live commit carries the trailer."""
         if not paths:
             return None
-        self.run(repo, "add", "-A", "--", *paths)
+        # A path that is gone from the disk and the index (a rename's source tasks.py staged with git mv) would make
+        # `git add` and `git commit` stop at "did not match any files" and leave the rest out: stage what exists, drop
+        # what is gone, and commit only the paths git knows (in the index or in HEAD).
+        present = [p for p in paths if (repo.path / p).exists()]
+        gone = [p for p in paths if p not in present]
+        if present:
+            self.run(repo, "add", "-A", "--", *present)
+        if gone:
+            self.run(repo, "rm", "-q", "--cached", "--ignore-unmatch", "--", *gone)
+        known = set(self.run(repo, "ls-files", "-z", "--", *paths).stdout.split("\0"))
+        known |= set(self.run(repo, "ls-tree", "-r", "-z", "--name-only", "HEAD", "--", *paths).stdout.split("\0"))
+        targets = [p for p in paths if p in known]
+        if not targets:
+            return None
         text = message + (f"\n\n{TRAILER}: {category}" if category else "")
-        done = self.run(repo, "commit", "-q", "-m", text, "--", *paths)
+        done = self.run(repo, "commit", "-q", "-m", text, "--", *targets)
         if done.returncode != 0:
             return None
         return self.run(repo, "rev-parse", "HEAD").stdout.strip() or None
