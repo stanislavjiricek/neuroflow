@@ -192,6 +192,11 @@ class ServerTest(unittest.TestCase):
         status, found = self.get("/api/search?q=filtering&scope=project")
         if recall.fts5_available():
             self.assertEqual(status, 200)
+            # each search indexes for at most 0.25 s, so on a slow machine the file may need a few searches to arrive
+            for _ in range(40):
+                if any("filtering" in h["path"] for h in found["hits"]):
+                    break
+                status, found = self.get("/api/search?q=filtering&scope=project")
             self.assertTrue(any("filtering" in h["path"] for h in found["hits"]))
         else:
             self.assertEqual(status, 503)
