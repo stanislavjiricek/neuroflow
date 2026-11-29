@@ -1,16 +1,6 @@
 /* The Team area: the lounge, the Team view, notifications. Theme tokens only (tokens.css); every state has a
    glyph and a word. */
 
-/* ── the header's notification control ── */
-.ap-bell {
-  display: inline-flex; align-items: center; gap: var(--ap-2); height: 34px; padding: 0 var(--ap-3);
-  border: 1px solid var(--ap-rule); border-radius: var(--ap-r-pill); background: transparent; color: var(--ap-quiet);
-  font: 400 var(--ap-t-small) / 1 var(--ap-sans); text-decoration: none; white-space: nowrap; cursor: pointer;
-}
-.ap-bell:hover { color: var(--ap-ink); border-color: var(--ap-rule-strong); }
-.ap-bell.is-on { border-color: transparent; font-family: var(--ap-mono); }
-.ap-bell.is-blocked { color: var(--ap-warn); }
-
 /* ── lists that several panels share ── */
 .ap-list { display: flex; flex-direction: column; gap: var(--ap-2); font-size: var(--ap-t-data); }
 .ap-list li { display: flex; align-items: baseline; gap: var(--ap-2); }
@@ -163,8 +153,6 @@
 }
 
 @media (max-width: 760px) {
-  .ap-bell { padding: 0 var(--ap-2); border-color: transparent; }
-  .ap-bell__word { display: none; }
   .ap-lounge__grid { grid-template-columns: minmax(0, 1fr); gap: var(--ap-5); }
   .ap-rooms { flex-direction: row; flex-wrap: wrap; gap: var(--ap-1); }
   .ap-room { border-left: 0; border-bottom: 2px solid transparent; padding: var(--ap-2); }

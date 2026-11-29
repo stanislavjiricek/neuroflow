@@ -2,7 +2,7 @@
 // every key at once: while the answer for the new text is on its way, the last answer's hits that still
 // match stay on screen, marked; the index itself answers in tens of milliseconds.
 
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { levelName } from '../../api/normalize'
 import { href, navigate, route } from '../../router'
 import { Kbd } from '../../shell/Link'
@@ -34,7 +34,9 @@ export function Search(_: { peek?: boolean }) {
   const trimmed = text.trim()
   const q = trimmed ? kapi.search(trimmed, scopes.includes(scope) ? scope : scopes[0]!) : null
 
-  useEffect(() => {
+  // focused as the view is drawn, not after the next frame: an Esc pressed at once then always finds it focused,
+  // and a later focus never takes keys meant for the app (g and a letter)
+  useLayoutEffect(() => {
     input.current?.focus()
   }, [])
   useEffect(() => {

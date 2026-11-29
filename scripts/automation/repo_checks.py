@@ -39,8 +39,8 @@ Ids are stable: never renumber or reuse one - retire it instead.
   V17  In short: from 0.2.32 on, the docs/changelog.md entry for plugin.json's version opens with an
        `**In short:** ...` line (an optional `**Try:** ...` line may follow) - /news and the what's-new
        notice show it; parsed by skills/neuroflow-core/scripts/news.py
-  V18  What's new video: from 0.2.32 on, the release has its chapters file, poster and player, and a
-       chapter covers every bullet of its changelog entry (scripts/automation/release_video.py)
+  V18  What's new video: a release (0.2.32 on) that has a video has its chapters file, poster and player, and a
+       chapter covers every bullet of its changelog entry; a release without one passes (release_video.py)
   V19  mod tests only in the mod: `claude plugin test .` runs every *.test.ts / *.test.tsx in the plugin
        as a mod test, so one anywhere but hooks/mod/ (the /app's Vitest files, say) breaks it - name
        those *.spec.ts(x)

@@ -197,7 +197,12 @@ switches to a month calendar with the agenda ring of the meeting you pick.
   push you confirm.
 - **Close** (`Shift+C`) shows the dry run of `meeting_close.py` first: the tasks it would write, the reported tasks to
   mark done, the decisions to log. After you close, one push dialog lists everything the meeting wrote to the hive.
-- **Projector** (`Shift+P`): one item in large type for the room. Whoever presents moves everyone who follows (`f`).
+- **Projector** (`Shift+P`): one presentation of the whole meeting for the room, clicked through round by round.
+  Every agenda round is a slide with everything under it (bullets, bold lines, text, tables); Updates show one slide
+  per person with their name, Tensions one per tension, and what does not fit goes on the next slide. A round's time
+  comes from its heading (`### Check-in (5 min)`), and numbered rounds (`### 4. Updates`) work. **Claude** (`i`) takes
+  an action item, a decision or a tension during the meeting (`a:`, `d:`, `t:`), or a question about the slide.
+  Whoever presents moves everyone who follows (`f`).
   The privacy curtain (`p`) hides your own items, and on a shared screen (`/app --screen`) they are never sent at all.
 - **Presence** is off until you switch it on; it shows who is online now, never when or for how long.
 

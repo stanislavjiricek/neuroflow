@@ -84,12 +84,16 @@ function Composer({ level, room, people, handle, onSent }: { level: string; room
   const complete = (name: string) => {
     if (!partial) return
     const next = completeMention(text, partial.start, caret, name)
+    // the field and its caret change now, not on the next frame: a key typed before a deferred caret moved it would
+    // land where the caret was put back to, in the middle of the text
+    const el = field.current
+    if (el) {
+      el.value = next.text
+      el.focus()
+      el.setSelectionRange(next.caret, next.caret)
+    }
     setText(next.text)
     setCaret(next.caret)
-    requestAnimationFrame(() => {
-      field.current?.focus()
-      field.current?.setSelectionRange(next.caret, next.caret)
-    })
   }
 
   const send = () => {

@@ -152,6 +152,21 @@ button.ap-mrow__link:hover .ap-mrow__title { text-decoration: underline; }
 .ap-projector__curtain.is-closed { color: var(--ap-ink); }
 .ap-projector__keys { margin-left: auto; display: inline-flex; align-items: center; gap: var(--ap-1); flex-wrap: wrap; }
 .ap-projector__leave { color: var(--ap-body); }
+.ap-projector__text.is-item { font-size: clamp(26px, 3.6vw, 54px); max-width: 30ch; }
+.ap-projector__claude { flex: 0 0 auto; }
+/* a slide's content: everything the round holds, in large type */
+.ap-slide { display: flex; flex-direction: column; gap: var(--ap-2); font-size: clamp(18px, 2.1vw, 32px); line-height: 1.35; color: var(--ap-body); max-width: 46ch; }
+.ap-slide__bullet { display: flex; gap: .6em; }
+.ap-slide__bullet > span:first-child { color: var(--ap-quieter); flex: 0 0 auto; }
+.ap-slide__bullet.is-done { color: var(--ap-quiet); }
+.ap-slide__bold, .ap-slide__sub { font-weight: 600; color: var(--ap-ink); margin-top: var(--ap-2); }
+.ap-slide__para { color: var(--ap-body); }
+.ap-slide__ref { font-size: .6em; color: var(--ap-quiet); }
+.ap-slide__table { border-collapse: collapse; font-size: .85em; }
+.ap-slide__table th, .ap-slide__table td { text-align: left; padding: .25em .9em .25em 0; border-bottom: 1px solid var(--ap-rule); vertical-align: top; }
+.ap-slide__table th { font-weight: 600; color: var(--ap-ink); }
+.ap-projector__prompt { display: flex; flex-direction: column; gap: var(--ap-3); min-width: min(560px, 80vw); }
+.ap-projector__prompt-buttons { display: flex; justify-content: flex-end; gap: var(--ap-2); }
 
 @media (max-width: 900px) {
   .ap-cal { grid-template-columns: 1fr; }

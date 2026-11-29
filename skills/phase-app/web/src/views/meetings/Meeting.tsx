@@ -415,7 +415,11 @@ export function useMeeting() {
 
 /** The stops shown, the current one (own or followed) and a step that shares it while presenting. */
 export function useStops(detail: MeetingDetail | undefined, live: LiveState | undefined, curtain: boolean) {
-  const stops = (detail?.stops ?? []).filter(s => !(curtain && s.private))
+  return useSteps(detail, live, (detail?.stops ?? []).filter(s => !(curtain && s.private)))
+}
+
+/** The same over any list with ids (the projector walks its slides): own position, follow-me, sharing. */
+export function useSteps<T extends { id: string }>(detail: MeetingDetail | undefined, live: LiveState | undefined, stops: T[]) {
   const key = detail ? `${detail.level}|${detail.file}` : ''
   const own = ownStop.value[key] ?? null
   const followed = followedStop(live, following.value, own, stops)

@@ -150,6 +150,39 @@ export interface Stop {
   problem?: string | null
 }
 
+/** One piece of an agenda round as the meeting file writes it (GET /api/meetings/detail → rounds). */
+export interface Block {
+  type: 'heading' | 'bold' | 'bullet' | 'text' | 'table'
+  text: string
+  line: number
+  private: boolean
+  /** bullets: 0 at the margin, 1 one level in, … */
+  depth?: number
+  /** a checkbox bullet */
+  done?: boolean
+  owner?: string | null
+  ref?: string
+  task_level?: string
+  column?: string | null
+  /** tables: the rows, the header first (the separator row left out) */
+  rows?: string[][]
+}
+
+/** One agenda round: a `###` heading under ## Agenda, with everything under it. */
+export interface Round {
+  /** r{line} */
+  id: string
+  line: number
+  /** the round's name, its number, colon and time taken off */
+  heading: string
+  kind: 'update' | 'tension' | 'round'
+  /** the minutes its heading states (`### Check-in (5 min)`) */
+  minutes: number | null
+  blocks: Block[]
+  /** Updates only: one block per person, named from members.md */
+  people: { handle: string | null; name: string; blocks: Block[] }[]
+}
+
 export interface MeetingDetail {
   /** a meeting of a series on one of its dates: the room and the time are that date's to change */
   series: string | null
@@ -173,6 +206,8 @@ export interface MeetingDetail {
   private: boolean
   stops: Stop[]
   agenda: { heading: string; lines: { text: string; private: boolean }[] }[]
+  /** every agenda round in order, with all its content: the projector's slides (older servers send none) */
+  rounds?: Round[]
   items: Stop[]
   notes: string[]
   decisions: string[]
