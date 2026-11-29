@@ -14,6 +14,7 @@ Every neuroflow release, newest first. The README on GitHub shows only the newes
 - **The projector shows the whole agenda** — every agenda round is a slide (or several, when it does not fit) with all of its content: bullets, bold lines, text and tables; Updates show one slide per person with the name from the team's `members.md`, Tensions one per tension, and the open action items come last; numbered rounds (`### 4. Updates`) work everywhere, the close included
 - **Round times from the template** — a round's heading may state its time (`### Check-in (5 min)`), and the agenda ring shows the real rounds with those minutes
 - **Claude in the projector** — the Claude button (`i`) takes `a:` an action item, `d:` a decision or `t:` a tension during the meeting, the same writes as `/meeting --live`, or a question to Claude about the slide on screen
+- **Steadier on every system** — the header's notification button keeps its look before the Team views load (it lost its contrast in dark mode on macOS), a mention completed with Tab in the lounge never sends the caret back mid-text, search has the focus as it opens, and the command centre never shows a run that just ended as interrupted
 - **The What's new video is offered, not required** — a release gets one when it is worth it; repo check V18 checks a video only when the release has one
 
 ## 0.2.33
