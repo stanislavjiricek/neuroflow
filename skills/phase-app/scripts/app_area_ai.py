@@ -52,6 +52,7 @@ no such thread), nothing changed; 2 usage or runtime error. Standard library onl
 from __future__ import annotations
 
 import argparse
+import contextlib
 import dataclasses
 import hashlib
 import json
@@ -1279,6 +1280,15 @@ def live_keys(app) -> set[str]:
     return keys
 
 
+def queue_and_live(app) -> tuple[dict, set[str]]:
+    """The queue and the keys running now, read as one moment: under the runner's lock and the queue lock, in the
+    order pump() takes them. Read apart, a run that ends between the two reads looked like one the app left behind."""
+    runner = _agents.get(id(app))
+    held = runner.lock if runner is not None and runner.app is app else contextlib.nullcontext()
+    with held, _queue_lock:
+        return load_queue(app.home), live_keys(app)
+
+
 def shown_state(item: dict, live: set[str]) -> dict:
     """A run the last server left behind reads as waiting (read only: a GET writes nothing)."""
     if item.get("state") == "running" and item.get("mode") == "background" and item.get("key") not in live:
@@ -1295,13 +1305,13 @@ def budget_view(app, queue: dict) -> dict:
 def get_agent(app, ctx, query, body) -> dict:
     """The queue: this window's project, `?project=` one registered project, `?all=1` every project on this machine."""
     private(ctx)
-    queue = load_queue(app.home)
+    queue, live = queue_and_live(app)
     every = (query.get("all") or ["0"])[0] in ("1", "true")
     root = None if every else (target_root(app, ctx, query_project(query)) if query_project(query) else ctx.root)
     base = {"parallel": queue["parallel"], "all": every, **budget_view(app, queue)}
     if root is None and not every:
         return {"project": False, **base, "items": []}
-    live, known, names = live_keys(app), registered(app.home), {}
+    known, names = registered(app.home), {}
     rid = root_id(root) if root is not None else None
     items = []
     for item in queue["items"]:
@@ -1844,8 +1854,8 @@ def get_centre(app, ctx, query, body) -> dict:
     id and name, its last run's turns and cost, its limits and a running run's last steps; the day's spending against
     the budget, how many run at a time, and the live sessions. Never a folder."""
     private(ctx)
-    queue = load_queue(app.home)
-    live, known, names = live_keys(app), registered(app.home), {}
+    queue, live = queue_and_live(app)
+    known, names = registered(app.home), {}
     runs = read_jsonl(ai_dir(app.home) / "runs.jsonl")
     today = local_day(app.clock())
     items = []
