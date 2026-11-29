@@ -109,8 +109,16 @@ class ReleaseVideoTests(unittest.TestCase):
         problems = " ".join(rv.check(self.root))
         self.assertIn("whats-new-0.2.32.jpg is missing", problems)
         self.assertIn("has no player", problems)
+        self.changelog(rv.markup(self.root, "0.2.32"))
         (self.video / "whats-new-0.2.32.json").unlink()
         self.assertIn("whats-new-0.2.32.json is missing", " ".join(rv.check(self.root)))
+
+    def test_a_release_without_a_video_passes(self) -> None:
+        # a video is offered, not required: no chapters file, no poster and no player is a release without one
+        (self.video / "whats-new-0.2.32.json").unlink()
+        (self.video / "whats-new-0.2.32.jpg").unlink()
+        self.changelog("(no player)")
+        self.assertEqual(rv.check(self.root), [])
 
     def test_releases_before_the_rule_need_no_video(self) -> None:
         self.version("0.2.31")

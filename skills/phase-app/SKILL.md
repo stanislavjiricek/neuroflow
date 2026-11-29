@@ -331,8 +331,14 @@ top like the current phase, the last day's runs counter-clockwise and the next d
   live-sync consent the events leave on their own; without it they wait in the pending list like any other hive change.
 - **The close is one push.** Tasks written during the meeting, the meeting file and the moves wait together; the push
   dialog lists exactly those files and pushes only on the person's yes (EGRESS-CONFIRM).
-- **Projector and curtain.** The projector shows one item in large type; follow-me moves everyone who opted in (`f`)
-  with the presenter's `goto` events. The privacy curtain (`p`) hides the person's own items (a flowie task named in a
+- **Projector and curtain.** The projector is one presentation of the whole meeting for the team: every agenda round
+  (`GET /api/meetings/detail` → `rounds`: each top heading under `## Agenda`, numbered or not, with everything under
+  it — bullets, bold lines, text, tables) is a slide, Updates a title slide and then one slide per person (a `**@handle**`
+  or `**Name**` line opens a person's updates; the name comes from the hive's `members.md`), Tensions one slide per
+  tension, what does not fit continues on the next slide, and the open action items come last. The agenda ring shows the
+  rounds with the minutes their headings state (`### Check-in (5 min)`); rounds without share the rest. Its Claude
+  button (`i`) takes `a:`, `d:` and `t:` lines as live events (the same writes as `/meeting --live`) or asks Claude about
+  the slide. Follow-me moves everyone who opted in (`f`) with the presenter's `goto` events (a stop or a slide id). The privacy curtain (`p`) hides the person's own items (a flowie task named in a
   team meeting) and starts closed; on a shared screen (`--screen`) the server never sends them.
 - **Presence** is opt-in (`app_presence: on`), one commit replaced each time, never history or statistics. The tab
   title counts down a meeting that starts within ten minutes.

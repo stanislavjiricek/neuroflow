@@ -12,7 +12,7 @@ import type { Card } from '../api/types'
 import type { WireRepo } from '../api/wire'
 import { parseAction } from '../views/meetings/model'
 import type {
-  CloseResult, LiveEvent, LiveLine, LiveState, MeetingDetail, MeetingRow, MeetingState, Occurrence, Presence, Schedule, Series, Stop, Weekday,
+  Block, CloseResult, LiveEvent, LiveLine, LiveState, MeetingDetail, MeetingRow, MeetingState, Occurrence, Presence, Round, Schedule, Series, Stop, Weekday,
 } from '../views/meetings/types'
 import { isoDay, type Fixtures } from './fixtures'
 
@@ -103,6 +103,7 @@ const KINDS = ['join', 'leave', 'note', 'action', 'decision', 'tension', 'goto',
 const TEXT_KINDS = ['note', 'action', 'decision', 'tension'] as const
 const FILE_RE = /^[A-Za-z0-9][\w.-]{0,150}\.md$/
 const STOP_RE = /^[uta]\d{1,5}$/
+const SLIDE_RE = /^(?:r\d{1,5}(?:-[a-z0-9][a-z0-9-]{0,60})?|actions(?:-\d{1,3})?)$/
 const EVENT_RE = /^[A-Za-z0-9-]{1,39}:\d{1,6}$/
 const REF_RE = /^(project|flowie|hive):[a-z0-9][a-z0-9-]{0,80}$/
 const HANDLE_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/
@@ -403,6 +404,59 @@ export class MeetingsMock {
     return stop
   }
 
+  /** The agenda as rounds, as app_area_meetings.rounds_of reads the file: Project status, Updates by person (names
+   * from the roster), Tensions, then the programme's other sections; a `|` line is a table row. */
+  private rounds(f: MeetingFile, n: ReturnType<MeetingsMock['numbered']>): Round[] {
+    const NAMES: Record<string, string> = { jana: 'Jana Example', alex: 'Alex Example' }
+    const priv = (ref?: string) => !!ref?.startsWith('flowie:') && !f.level.startsWith('flowie')
+    const bullet = (l: Line & { line: number }): Block => {
+      const owner = /\s[—-]\s*@([A-Za-z0-9][\w.-]*)\s*/.exec(l.text)
+      const b: Block = { type: 'bullet', text: l.text, line: l.line, private: priv(l.ref), depth: 0, owner: owner ? owner[1]! : null }
+      if (l.ref) Object.assign(b, { ref: l.ref, task_level: l.ref.split(':')[0], column: this.column(l.ref) })
+      return b
+    }
+    const out: Round[] = []
+    let line = 9000
+    if (n.status.length) out.push({ id: `r${n.status[0]!.line - 1}`, line: n.status[0]!.line - 1, heading: 'Project status', kind: 'round', minutes: null,
+      blocks: n.status.map(s => ({ type: 'bullet', text: s.text, line: s.line, private: false, depth: 0 })), people: [] })
+    if (n.updates.length) {
+      const blocks = n.updates.map(bullet)
+      const people: Round['people'] = []
+      for (const b of blocks) {
+        const handle = b.owner ?? null
+        let p = people.find(x => x.handle === handle)
+        if (!p) people.push(p = { handle, name: handle ? NAMES[handle] ?? `@${handle}` : '', blocks: [] })
+        p.blocks.push(b)
+      }
+      out.push({ id: `r${n.updates[0]!.line - 1}`, line: n.updates[0]!.line - 1, heading: 'Updates', kind: 'update', minutes: null, blocks, people })
+    }
+    if (n.updates.length || n.tensions.length) {
+      const at = n.tensions[0] ? n.tensions[0].line - 1 : (n.updates.at(-1)?.line ?? 0) + 2
+      out.push({ id: `r${at}`, line: at, heading: 'Tensions', kind: 'tension', minutes: null, blocks: n.tensions.map(bullet), people: [] })
+    }
+    for (const b of f.blocks ?? []) {
+      const head = /^\s*(?:\d{1,2}\s*[.)]\s*)?(.*?)(?:\s*\((\d{1,3})\s*min\))?\s*:?\s*$/.exec(b.heading)!
+      const at = line++
+      const blocks: Block[] = []
+      let table: Block | null = null
+      for (const text of b.lines) {
+        const l = line++
+        if (text.trim().startsWith('|')) {
+          const cells = text.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim())
+          if (cells.every(c => !c || /^:?-{2,}:?$/.test(c))) continue
+          if (!table) blocks.push(table = { type: 'table', text: '', line: l, private: false, rows: [] })
+          table.rows!.push(cells)
+          continue
+        }
+        table = null
+        const bold = /^\*\*(.+?)\*\*\s*$/.exec(text.trim())
+        blocks.push(bold ? { type: 'bold', text: bold[1]!, line: l, private: false } : { type: 'bullet', text, line: l, private: false, depth: 0 })
+      }
+      out.push({ id: `r${at}`, line: at, heading: head[1]!, kind: 'round', minutes: head[2] ? Number(head[2]) : null, blocks, people: [] })
+    }
+    return out
+  }
+
   // ── GET /api/meetings/detail ──
   detail(levelKey: string | null, file: string | null, screen: boolean): Response {
     const lv = this.level(levelKey, screen)
@@ -419,6 +473,7 @@ export class MeetingsMock {
         due: p.due, task_level: level, column: p.column ?? 'inbox', problem: null, private: level === 'flowie' && lv.kind !== 'flowie',
       }
     })
+    let rounds = this.rounds(f, n)
     let agenda = f.facts.length ? [{ heading: 'Project status', lines: f.facts.map(text => ({ text, private: false })) }] : []
     agenda = [...agenda, ...(f.blocks ?? []).map(b => ({ heading: b.heading, lines: b.lines.map(text => ({ text, private: false })) }))]
     const s = this.state.series.find(x => x.level === lv.key && x.slug === f.template)
@@ -429,6 +484,7 @@ export class MeetingsMock {
       stops = stops.filter(s => !s.private)
       items = items.filter(i => !i.private)
       agenda = agenda.map(b => ({ ...b, lines: b.lines.filter(x => !x.private) }))
+      rounds = rounds.map(r => ({ ...r, blocks: r.blocks.filter(b => !b.private), people: r.people.map(p => ({ ...p, blocks: p.blocks.filter(b => !b.private) })).filter(p => p.blocks.length || p.handle) }))
       linked = linked.filter(r => !r.startsWith('flowie:'))
     }
     const tensions = lv.key === HIVE ? [{ line: 3, text: `Average or mastoid reference for the ERP? — @jana ${isoDay(this.host.today, -1)}` }] : []
@@ -438,7 +494,7 @@ export class MeetingsMock {
       level: lv.key, level_kind: lv.kind, level_name: lv.name, file: f.file, title: f.title, date: f.date,
       start: f.date ? f.date.slice(0, 16) : null, minutes: f.duration, location: f.location, attendees: f.attendees, tags: f.tags,
       closed: f.closed, template: f.template, live: !!this.state.live[`${f.level}|${f.file}`], private: lv.kind === 'flowie',
-      stops: [...stops, ...items.filter(i => !i.done)], agenda, items, notes: f.notes, decisions: f.decisions,
+      stops: [...stops, ...items.filter(i => !i.done)], agenda, rounds, items, notes: f.notes, decisions: f.decisions,
       open_tensions: f.closed ? [] : tensions, linked_tasks: linked, can_live: lv.kind === 'hive', screen,
     }
     return ok(detail)
@@ -537,7 +593,7 @@ export class MeetingsMock {
       }
       row.text = text.trim()
     } else if (kind === 'goto') {
-      if (typeof data['item'] !== 'string' || !STOP_RE.test(data['item'])) return err(400, 'item must be an agenda stop id (u12, t14, a20)')
+      if (typeof data['item'] !== 'string' || !(STOP_RE.test(data['item']) || SLIDE_RE.test(data['item']))) return err(400, 'item must be an agenda stop id (u12, t14, a20) or a projector slide (r12, r12-ana)')
       row.item = data['item']
     } else if (kind === 'present') row.on = data['on'] !== false
     const handle = as ?? this.me()

@@ -128,6 +128,7 @@ A template with a `schedule` is a **series**: its dates come on their own, in `-
 }
 ```
 
+- **Rounds:** each top heading of `agenda_template` is a round of the meeting. A heading may carry its number and its time — `### 1. Check-in (5 min)`, `### 4. Updates - 10 min` — and is still that round (`meeting_close.round_parts` reads both; Updates and Tensions keep working numbered). In Updates, each person may write their lines under a bold line with their handle or name (`**@ana**`); the app's projector shows one slide per person with the name from `members.md`.
 - `interval` is 1 (every week) or 2 (every two weeks; up to 4). `starts` is the first possible date: the first date is the first `weekday` on or after it. `until` is optional. Times are local wall time without a zone, like meeting files.
 - The template's other keys (`location`, `duration`, `agenda_template`, `default_tags`, `default_attendees`, `report_from`) stay as they are; they are every date's defaults.
 - **One date's changes** are one small file per date, `meetings/series/{slug}/{YYYY-MM-DD}.json`: `{"cancelled": true, "reason": "Lab retreat"}`, `{"location": "Room 2.14"}`, `{"time": "11:30"}` (every key optional). Two people changing two dates never edit the same file, and a date's file goes away when nothing is left in it.

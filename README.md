@@ -20,11 +20,10 @@
 </div>
 
 <a id="whats-new"></a>
-## What's new in 0.2.33
+## What's new in 0.2.34
 
-- **Your hives inside a project** — [`/app`](commands/app.md) opened in a project shows that project's hives (`hive_repo` may list several), and *Show all my hives* brings in every hive you joined, in the same window
-- **Live sync is your choice** — your own hive changes leave on their own once you list the hive in `app_live`; no team setting needed
-- **Claude acts on the task you asked about** — the Claude button on a flowie or hive task changes that task on its own board and leaves nothing behind; the Team view's hive tabs now switch the whole page
+- **The meeting projector shows the whole meeting** — in [`/app`](commands/app.md), every agenda round is a slide with everything under it, each person's updates on their own slide with their name, and round times from the template on the agenda ring
+- **Claude in the projector** — add an action item, a decision or a tension during the meeting (`a:`, `d:`, `t:`), or ask Claude about the slide, without leaving it
 
 Every earlier release is in the [changelog](https://stanislavjiricek.github.io/neuroflow/changelog/).
 

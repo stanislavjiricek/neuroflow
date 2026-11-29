@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""release_video.py: every release's "What's new" video covers 100% of its changelog entry.
+"""release_video.py: a release's "What's new" video covers 100% of its changelog entry.
 
-Each release from 0.2.32 on has an English video, made like the intro video and published the same way: the mp4 is
+A video is optional: the maintainer offers one for each release and makes it on a yes. A release from 0.2.32 on that
+has one (its chapters file, its poster or its player in the changelog) is checked whole; one with none of them
+passes. Each video is in English, made like the intro video and published the same way: the mp4 is
 the asset `whats-new-X.Y.Z.mp4` of the GitHub Release `whats-new-X.Y.Z` (never a file in git), the poster
 `docs/assets/video/whats-new-X.Y.Z.jpg` is committed, and `docs/assets/video/whats-new-X.Y.Z.json` maps every
 bullet of the changelog entry to the moment the video covers it:
@@ -18,7 +20,7 @@ Usage:
     python scripts/automation/release_video.py check [--version X.Y.Z] [--json]   # what repo check V18 runs
     python scripts/automation/release_video.py markup --version X.Y.Z             # the <figure> for the changelog
 
-Exit codes: 0 = covered (or no video due for that version); 1 = findings; 2 = usage or runtime error.
+Exit codes: 0 = covered (or no video for that version); 1 = findings; 2 = usage or runtime error.
 """
 
 from __future__ import annotations
@@ -74,7 +76,8 @@ def plugin_version(root: Path) -> str | None:
 
 
 def check(root: Path, version: str | None = None) -> list[str]:
-    """Why the version's video does not cover its changelog entry; [] when it does or none is due."""
+    """Why the version's video does not cover its changelog entry; [] when it does, or when the release has no video
+    (no chapters file, no poster and no player: a video is offered, not required)."""
     news = _news()
     version = version or plugin_version(root)
     if not version or news.compare(version, VIDEO_FROM) < 0:
@@ -89,6 +92,9 @@ def check(root: Path, version: str | None = None) -> list[str]:
     n = names(version)
     problems: list[str] = []
     chapters_path = root / VIDEO_DIR / n["json"]
+    player = f'id="{n["stem"]}"' in entry["body"] or f'{n["mp4"]}' in entry["body"]
+    if not (chapters_path.is_file() or (root / VIDEO_DIR / n["poster"]).is_file() or player):
+        return []  # this release has no video
     if not (root / VIDEO_DIR / n["poster"]).is_file():
         problems.append(f"{(VIDEO_DIR / n['poster']).as_posix()} is missing - render the poster from the video and commit it")
     if f'id="{n["stem"]}"' not in entry["body"] or f'{n["mp4"]}' not in entry["body"]:
@@ -97,8 +103,8 @@ def check(root: Path, version: str | None = None) -> list[str]:
     try:
         data = json.loads(chapters_path.read_text(encoding="utf-8"))
     except OSError:
-        return problems + [f"{(VIDEO_DIR / n['json']).as_posix()} is missing - every release has a What's new video whose "
-                           "chapters cover each changelog bullet"]
+        return problems + [f"{(VIDEO_DIR / n['json']).as_posix()} is missing - a release with a What's new video has the "
+                           "chapters file that maps each changelog bullet to it"]
     except ValueError as exc:
         return problems + [f"{(VIDEO_DIR / n['json']).as_posix()} is not valid JSON ({exc})"]
     chapters = data.get("chapters") if isinstance(data, dict) else None

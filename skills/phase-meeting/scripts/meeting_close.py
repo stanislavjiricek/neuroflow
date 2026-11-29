@@ -410,11 +410,33 @@ def parse_item(item: Item, columns_of) -> None:
         item.action, item.message = "error", "empty action item"
 
 
+# A round heading as a template may write it: a number before it (`4. Updates`, `4) Updates`), a colon after it, and
+# its time at the end (`Check-in (5 min)`, `Check-in - 5 min`, `Check-in [5 min]`).
+ROUND_NUMBER_RE = re.compile(r"^\s*\d{1,2}\s*[.)]\s*")
+ROUND_TIME_RE = re.compile(r"\s*(?:[-–—·|]\s*|[(\[]\s*)?(\d{1,3})\s*(?:min|mins|minutes|m)\.?\s*[)\]]?\s*$", re.I)
+
+
+def round_parts(heading: str) -> tuple[str, int | None]:
+    """A heading's round name as written (number, colon and time taken off) and its minutes, if it states them."""
+    text = ROUND_NUMBER_RE.sub("", heading.strip())
+    minutes = None
+    m = ROUND_TIME_RE.search(text)
+    if m and m.start() > 0:
+        minutes = int(m.group(1))
+        text = text[:m.start()]
+    return text.strip().rstrip(":").strip(), minutes
+
+
+def round_name(heading: str) -> str:
+    """The name a heading is compared by: `### 4. Updates (10 min)` is the Updates round."""
+    return round_parts(heading)[0].lower()
+
+
 def find_section(lines: list[str], heading: str) -> tuple[int, int] | None:
-    want = heading.strip().rstrip(":").lower()
+    want = round_name(heading)
     for idx, line in enumerate(lines):
         m = HEADING_RE.match(line)
-        if m and m.group(2).strip().rstrip(":").lower() == want:
+        if m and round_name(m.group(2)) == want:
             depth = len(m.group(1))
             for end in range(idx + 1, len(lines)):
                 h = HEADING_RE.match(lines[end])

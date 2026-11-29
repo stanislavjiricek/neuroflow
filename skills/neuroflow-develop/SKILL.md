@@ -282,13 +282,13 @@ Every ring has a text equivalent (`aria-label` or a word beside it), and every s
    - `.claude-plugin/marketplace.json` → `plugins[].version` field
    - `.neuroflow/project_config.md` → `plugin_version` (the plugin's own project memory; the `Plugin version:` line in the legacy dialect). This is the one writer besides the scaffold and `/neuroflow:migrate` (neuroflow-core → the config contract): when a memory format changed in the release, run `/neuroflow:migrate` on the repo first
    - `mkdocs.yml` → `extra.version` field
-8. **Make the What's new video** (every release from 0.2.32 on), after the release's features are final and before the merge.
+8. **Offer a What's new video** for every release; make it only when the maintainer says yes (a video is offered, not required). When made, make it after the release's features are final and before the merge.
    - **What:** an English video that covers 100% of the changelog entry, in the style and pipeline of the intro video (the video project kept outside this repo: scenes in the ring style, synthetic narration, synthesized music, a web encode under 20 MB).
    - **The chapters file:** `docs/assets/video/whats-new-X.Y.Z.json`, with `version`, `duration` (`m:ss`), `size_mb`, and `chapters` (`at`, `title`, and `covers`: the start of the bullet the chapter covers).
    - **The poster:** `docs/assets/video/whats-new-X.Y.Z.jpg`.
    - **The player:** paste the output of `python scripts/automation/release_video.py markup --version X.Y.Z` under the entry's In short and Try lines.
    - **The upload:** `gh release create whats-new-X.Y.Z whats-new-X.Y.Z.mp4` (never commit the mp4).
-   - `release_video.py check` (repo check V18) fails while a bullet has no chapter.
+   - `release_video.py check` (repo check V18) fails while a bullet has no chapter; a release without a video (no chapters file, poster or player) passes.
 9. Run `python scripts/automation/validate_pr.py --base origin/main` and `python -m unittest discover -s tests -p "test_*.py"` — CI runs both on the PR (`validate.yml`). Run sentinel-dev for the checks that need judgement.
 10. Commit and push to GitHub:
 

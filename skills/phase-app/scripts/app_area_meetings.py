@@ -13,7 +13,9 @@ Routes (app_areas.py loads them; the server's own /api/meetings and /api/meeting
                                            date's meeting file from the template (once)
     POST /api/meetings/series              a series added or updated in meetings/config.json (meeting_series.py define)
     GET  /api/meetings/detail?level=&file= one meeting: its agenda as stops (Updates and Tensions, the `[level:slug]`
-                                           lines with each task's column now; the action items), notes, decisions
+                                           lines with each task's column now; the action items), notes, decisions,
+                                           and `rounds`: every agenda round in order with all its content as blocks
+                                           (the projector's slides), Updates also by person (names from members.md)
     GET  /api/meetings/live?level=&file=   a live hive meeting: everyone's events merged, who is in it now, the
                                            presenter and the position the others may follow
     POST /api/meetings/live                one event, appended to the person's own app/live/{meeting}/{handle}.jsonl
@@ -58,6 +60,8 @@ KINDS = ("join", "leave", "note", "action", "decision", "tension", "goto", "pres
 TEXT_KINDS = ("note", "action", "decision", "tension")
 HANDLE_RE = re.compile(r"^[A-Za-z0-9-]{1,39}$")
 STOP_RE = re.compile(r"^[uta]\d{1,5}$")
+# a projector slide (Projector.tsx slides.ts): a round r{line}, its later parts, a person or tension in it, the actions
+SLIDE_RE = re.compile(r"^(?:r\d{1,5}(?:-[a-z0-9][a-z0-9-]{0,60})?|actions(?:-\d{1,3})?)$")
 REF_RE = re.compile(r"^(project|flowie|hive):[a-z0-9][a-z0-9-]{0,80}$")
 EVENT_ID_RE = re.compile(r"^[A-Za-z0-9-]{1,39}:\d{1,6}$")
 TEXT_MAX = 1000
@@ -347,6 +351,158 @@ def bullet_text(line: str) -> str | None:
     return match.group(1) if match and match.group(1) else None
 
 
+# ── the agenda as rounds (the projector's slides) ─────────────────────────────────────────────
+
+BOLD_LINE_RE = re.compile(r"^\s*(?:\*\*|__)(.+?)(?:\*\*|__)\s*:?\s*$")
+HANDLE_IN_RE = re.compile(r"@([A-Za-z0-9][\w.-]*)")
+OWNER_TAIL_RE = re.compile(r"\s[—-]\s*@([A-Za-z0-9][\w.-]*)\s*$")
+BLOCK_BULLET_RE = re.compile(r"^(\s*)(?:[-*+]|\d+[.)])\s+(?:\[([ xX])\]\s*)?(.*?)\s*$")
+SKIP_SECTIONS = {"notes", "decisions", "action items"}
+
+
+def roster(root: Path | None) -> dict[str, str]:
+    """handle -> name from a hive's members.md (its `handle` or `github` column, and its `name` column)."""
+    out: dict[str, str] = {}
+    if root is None:
+        return out
+    columns = None
+    for line in (app_data.read_text(root / "members.md") or "").splitlines():
+        if not line.strip().startswith("|"):
+            continue
+        cells = [c.strip().strip("`") for c in line.strip().strip("|").split("|")]
+        if columns is None:
+            lowered = [c.lower() for c in cells]
+            handle = next((lowered.index(k) for k in ("handle", "github") if k in lowered), None)
+            columns = (handle, lowered.index("name") if "name" in lowered else None)
+            continue
+        handle, name = columns
+        if handle is None or handle >= len(cells) or set(cells[handle]) <= {"-", ":", ""}:
+            continue
+        key = cells[handle].lstrip("@")
+        if re.match(r"^[A-Za-z0-9][\w.-]*$", key):
+            out[key.lower()] = cells[name] if name is not None and name < len(cells) and cells[name] else key
+    return out
+
+
+def blocks_of(rows: list[tuple[int, str]], lv: app_data.Level, columns: dict, mc) -> list[dict]:
+    """A round's lines as blocks, in order: headings, bold lines, bullets (with depth), plain text and tables."""
+    blocks: list[dict] = []
+    table: dict | None = None
+    for number, line in rows:
+        stripped = line.strip()
+        if stripped.startswith("|"):
+            cells = [c.strip() for c in stripped.strip("|").split("|")]
+            if all(re.match(r"^:?-{2,}:?$", c) for c in cells if c):
+                continue  # the separator row
+            if table is None:
+                table = {"type": "table", "line": number, "text": "", "rows": [], "private": False}
+                blocks.append(table)
+            table["rows"].append(cells)
+            continue
+        table = None
+        if not stripped:
+            continue
+        heading = mc.HEADING_RE.match(line)
+        bold = BOLD_LINE_RE.match(line)
+        bullet = BLOCK_BULLET_RE.match(line)
+        if heading:
+            block = {"type": "heading", "text": heading.group(2)}
+        elif bold:
+            block = {"type": "bold", "text": bold.group(1).strip()}
+        elif bullet and bullet.group(3):
+            block = {"type": "bullet", "text": bullet.group(3),
+                     "depth": min(len(bullet.group(1).replace("\t", "  ")) // 2, 4)}
+            if bullet.group(2) is not None:
+                block["done"] = bullet.group(2) != " "
+            match = mc.REPORTED_RE.match(line)
+            if match:
+                entry = columns.get(number) or {}
+                block.update({"ref": f"{match.group(1)}:{match.group(2)}", "task_level": match.group(1),
+                              "text": match.group(3), "column": entry.get("column")})
+            owner = OWNER_TAIL_RE.search(block["text"])
+            block["owner"] = owner.group(1) if owner else None
+        else:
+            block = {"type": "text", "text": stripped}
+        block["line"] = number
+        block["private"] = private(block.get("task_level"), lv) or (
+            bool(re.match(r"^\[flowie:", block["text"])) and lv.kind != "flowie")
+        blocks.append(block)
+    return blocks
+
+
+def people_of(blocks: list[dict], names: dict[str, str]) -> list[dict]:
+    """The Updates round by person: a bold line or a sub-heading naming someone (`**@ana**`, `**Ana Example**`,
+    `#### @ana`) opens that person's block; a bullet ending in `— @handle` before any such line is that person's;
+    the rest, before any name, is one block with no person."""
+    by_name = {v.lower(): k for k, v in names.items()}
+    people: list[dict] = []
+    current: dict | None = None
+
+    def person(handle: str | None, label: str) -> dict:
+        for p in people:
+            if (handle and p["handle"] == handle) or (not handle and not p["handle"] and p["name"] == label):
+                return p
+        found = {"handle": handle, "name": names.get((handle or "").lower()) or label, "blocks": []}
+        people.append(found)
+        return found
+
+    for block in blocks:
+        if block["type"] in ("bold", "heading"):
+            label = block["text"].strip()
+            m = HANDLE_IN_RE.search(label)
+            handle = m.group(1) if m else by_name.get(label.lower())
+            current = person(handle, label.lstrip("@") if handle else label)
+            continue
+        if current is None:
+            owner = block.get("owner")
+            target = person(owner, f"@{owner}") if owner else person(None, "")
+            target["blocks"].append(block)
+            continue
+        current["blocks"].append(block)
+    return people
+
+
+def rounds_of(lines: list[str], lv: app_data.Level, columns: dict, names: dict[str, str], mc) -> list[dict]:
+    """Every agenda round in order: the top headings under `## Agenda` (or, in a file without one, each `##`
+    section but Notes, Decisions and Action Items), each with all its content as blocks, its kind (update, tension
+    or round) and the minutes its heading states (`### Check-in (5 min)`). A numbered or prefixed heading
+    (`### 4. Updates`, `### Updates:`) is still that round."""
+    agenda = mc.find_section(lines, "Agenda")
+    start, end = agenda if agenda else (0, len(lines))
+    depth = None
+    for i in range(start, end):
+        h = mc.HEADING_RE.match(lines[i])
+        if h and (agenda or len(h.group(1)) >= 2):
+            depth = len(h.group(1)) if depth is None else min(depth, len(h.group(1)))
+    rounds: list[dict] = []
+    if depth is None:
+        return rounds
+    current = None
+    for i in range(start, end):
+        line = lines[i]
+        h = mc.HEADING_RE.match(line)
+        if h and len(h.group(1)) < depth:
+            current = None
+            continue
+        if h and len(h.group(1)) == depth:
+            name, minutes = mc.round_parts(h.group(2))
+            key = name.lower()
+            if not agenda and key in SKIP_SECTIONS:
+                current = None
+                continue
+            kind = "update" if key == "updates" else "tension" if key == "tensions" else "round"
+            current = {"id": f"r{i + 1}", "line": i + 1, "heading": name or h.group(2), "kind": kind,
+                       "minutes": minutes, "rows": []}
+            rounds.append(current)
+            continue
+        if current is not None:
+            current["rows"].append((i + 1, line))
+    for r in rounds:
+        r["blocks"] = blocks_of(r.pop("rows"), lv, columns, mc)
+        r["people"] = people_of(r["blocks"], names) if r["kind"] == "update" else []
+    return rounds
+
+
 def detail(app, ctx, query, body) -> dict:
     key = q(query, "level")
     lv = level_of(app, ctx, key)
@@ -405,7 +561,7 @@ def detail(app, ctx, query, body) -> dict:
         heading = mc.HEADING_RE.match(line)
         if heading:
             current = {"heading": heading.group(2), "lines": []}
-            if heading.group(2).strip().rstrip(":").lower() not in ("updates", "tensions"):
+            if mc.round_name(heading.group(2)) not in ("updates", "tensions"):
                 agenda.append(current)
             continue
         text = bullet_text(line)
@@ -424,7 +580,14 @@ def detail(app, ctx, query, body) -> dict:
 
     fm = frontmatter(app_data.read_text(path) or "")
     linked = fm.get("linked_tasks") if isinstance(fm.get("linked_tasks"), list) else []
+    hive_root = lv.root if lv.kind == "hive" else roots.get("hive")
+    rounds = rounds_of(lines, lv, columns, roster(hive_root), mc)
     if ctx.screen:  # a shared screen: nothing private, ever
+        for r in rounds:
+            r["blocks"] = [b for b in r["blocks"] if not b["private"]]
+            for person in r["people"]:
+                person["blocks"] = [b for b in person["blocks"] if not b["private"]]
+            r["people"] = [p for p in r["people"] if p["blocks"] or p["handle"]]
         stops = [s for s in stops if not s["private"]]
         items = [i for i in items if not i["private"]]
         for block in agenda:
@@ -452,7 +615,7 @@ def detail(app, ctx, query, body) -> dict:
         "attendees": base.get("attendees") or [], "tags": base.get("tags") or [], "closed": base.get("closed"),
         "template": base.get("template"), "live": base.get("live"), "private": lv.kind == "flowie",
         "stops": stops + [i for i in items if not i["done"]],
-        "agenda": agenda, "items": items, "notes": notes, "decisions": decisions,
+        "agenda": agenda, "rounds": rounds, "items": items, "notes": notes, "decisions": decisions,
         "open_tensions": [] if ctx.screen and lv.kind == "flowie" else open_tensions,
         "linked_tasks": [str(ref) for ref in linked], "can_live": lv.kind == "hive", "screen": ctx.screen,
     }
@@ -592,8 +755,8 @@ def live_append(app, ctx, query, body) -> dict:
         row["text"] = one_line(body.get("text"), "text")
     elif kind == "goto":
         item = body.get("item")
-        if not isinstance(item, str) or not STOP_RE.match(item):
-            raise DataError(400, "item must be an agenda stop id (u12, t14, a20)")
+        if not isinstance(item, str) or not (STOP_RE.match(item) or SLIDE_RE.match(item)):
+            raise DataError(400, "item must be an agenda stop id (u12, t14, a20) or a projector slide (r12, r12-ana)")
         row["item"] = item
     elif kind == "present":
         row["on"] = body.get("on") is not False
