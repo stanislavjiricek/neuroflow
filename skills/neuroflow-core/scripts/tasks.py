@@ -768,8 +768,11 @@ def commit_change(level: str, root: Path, result: Change, message: str, paths: l
 
 
 def add(level: str, root: Path, fields: dict, today: str, column: str | None = None, notes: str = "",
-        commit: bool = True) -> Change:
-    """A new task file in `column` (default: the board's first column, `inbox`), its slug from the title."""
+        commit: bool = True, source: str | None = None) -> Change:
+    """A new task file in `column` (default: the board's first column, `inbox`), its slug from the title; `source`
+    names where it came from (`hive:meetings/{file}` for a task out of a meeting), as meeting_close.py writes it."""
+    if source is not None and not re.match(r"^(project|flowie|hive):[\w./-]{1,200}$", source):
+        raise Finding(f"source {source!r} is level:path")
     tasks_dir = root / "tasks"
     columns = columns_of(tasks_dir)
     column = (column or columns[0]).strip().lower()
@@ -790,6 +793,8 @@ def add(level: str, root: Path, fields: dict, today: str, column: str | None = N
     lines += [f"{key}: {values[key]}" for key in ("owner", "due", "phase", "tags", "blocked_by") if values.get(key)]
     lines += [f"created: {today}", f"updated: {today}"]
     lines += [f"{key}: {values[key]}" for key in ("project", "meeting_item", "meeting_note") if values.get(key)]
+    if source:
+        lines.append(f"source: {source}")
     if agent is not None:
         lines += agent_lines(agent)
     lines.append("---")

@@ -141,9 +141,12 @@ test('the projector shows a line added during the meeting as soon as the meeting
   await expect(projector.locator('.ap-projector__kind')).toHaveText('1. Project status · slide 1 of 8')
   await request.post('/__mock/emit', { data: { type: 'meeting', level: HIVE, changed: [`meetings/${LAB}`], removed: [] } })
   await expect(projector.locator('.ap-projector__kind')).toHaveText('1. Project status · slide 1 of 9')
-  await keys(app, 'j', 'j', 'j', 'j', 'j', 'j', 'j')
-  await expect(projector.locator('.ap-projector__kind')).toHaveText('3. Tensions · tension · slide 8 of 9')
+  // the agenda's own Tensions lines first, then this meeting's tensions of tensions.md
+  await keys(app, 'j', 'j', 'j', 'j', 'j', 'j')
+  await expect(projector.locator('.ap-projector__kind')).toHaveText('3. Tensions · tension · slide 7 of 9')
   await expect(projector.locator('.ap-projector__text')).toHaveText('Who books the room for January? — @alex')
+  await keys(app, 'j')
+  await expect(projector.locator('.ap-projector__text')).toHaveText('Average or mastoid reference for the ERP?')
   expect(await app.evaluate(() => (window as unknown as { untouched?: boolean }).untouched)).toBe(true)
 })
 

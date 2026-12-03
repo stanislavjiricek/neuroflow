@@ -130,12 +130,18 @@ class MeetingsAreaTest(unittest.TestCase):
         self.assertEqual((update["kind"], update["column"], update["owner"], update["private"]), ("update", "active", "ana", False))
         mine = next(s for s in data["stops"] if s.get("slug") == "write-intro")
         self.assertTrue(mine["private"], "a flowie task in a team meeting is the person's own")
-        plain = next(s for s in data["stops"] if s["text"].startswith("Average"))
-        self.assertEqual((plain["kind"], plain["owner"]), ("tension", "ana"))
+        plain = [s for s in data["stops"] if s["text"].startswith("Average")]
+        self.assertEqual(len(plain), 1, "the agenda's copy of a tensions.md entry is that entry: one tension, not two")
+        self.assertEqual((plain[0]["kind"], plain[0]["by"], plain[0]["entry"]), ("tension", "ana", True))
         item = data["items"][0]
         self.assertEqual((item["title"], item["owner"], item["due"], item["task_level"]), ("Book the EEG room", "ben", "2026-12-05", "hive"))
         self.assertIn(item["id"], stops)
-        self.assertEqual(data["open_tensions"][0]["text"], "Average or mastoid reference? — @ana 2026-11-27")
+        self.assertNotIn("open_tensions", data, "no second list of tensions")
+        self.assertEqual(data["parked"], [])
+        self.assertEqual(data["people"], [{"handle": "ana", "name": "ana"}, {"handle": "ben", "name": "ben"}])
+        tension_round = next(r for r in data["rounds"] if r["kind"] == "tension")
+        self.assertEqual([b["text"] for b in tension_round["blocks"]],
+                         ["Who owns the pipeline? — @ben", "Average or mastoid reference?"])
         self.assertEqual(data["agenda"][0]["heading"], "Project status")
         self.assertTrue(data["can_live"])
 
@@ -229,25 +235,60 @@ class MeetingsAreaTest(unittest.TestCase):
         self.live(kind="join")
         status, said = self.live(kind="tension", text="Nobody owns the cap inventory")
         self.assertEqual(status, 200, said)
-        line = self.get(f"/api/meetings/live?level={HIVE}&file={LAB}")[1]["tensions"][0]
-        self.assertEqual((line["task"], line["tasks"]), (None, []))
+        tid = said["tension"]["id"]
+        tensions = (self.world["hive"] / "meetings" / "tensions.md").read_text(encoding="utf-8")
+        today = self.app.data.today().isoformat()
+        self.assertIn(f"- [ ] Nobody owns the cap inventory — @ana {today} [project:oddball-eeg]", tensions)
+        self.assertIn("[meeting:2026-11-28-lab]", tensions, "a live tension is for this meeting (#287)")
+        state = self.get(f"/api/meetings/live?level={HIVE}&file={LAB}")[1]
+        self.assertEqual(state["tensions"], [], "no live tension list beside tensions.md (#286)")
+        stops = self.get(f"/api/meetings/detail?level={HIVE}&file={LAB}")[1]["stops"]
+        self.assertIn(tid, [s["id"] for s in stops if s["kind"] == "tension"])
         refs = []
         for title, owner in (("Count the caps", "ben"), ("Order caps when under ten", "ana")):
             status, made = self.post("/api/meetings/task", {
-                "level": HIVE, "file": LAB, "item": line["id"], "task_level": HIVE, "title": title, "owner": owner,
+                "level": HIVE, "file": LAB, "item": tid, "task_level": "project", "title": title, "owner": owner,
                 "meeting_note": "from the tension: Nobody owns the cap inventory"})
             self.assertEqual(status, 200, made)
             refs.append(made["ref"])
+        self.assertEqual(refs, ["hive:count-the-caps", "hive:order-caps-when-under-ten"],
+                         "a hive meeting's tasks go to the hive whatever board was asked for (#289)")
+        self.assertFalse((self.world["project"] / ".neuroflow" / "tasks" / "inbox" / "count-the-caps.md").exists())
         text = (self.world["hive"] / "tasks" / "inbox" / "count-the-caps.md").read_text(encoding="utf-8")
         self.assertIn('meeting_note: "from the tension: Nobody owns the cap inventory"', text)
         self.assertNotIn("meeting_item:", text, "an outcome of a tension is not another tension")
+        self.live(kind="decision", text="Ben keeps the list", of=tid)
         state = self.get(f"/api/meetings/live?level={HIVE}&file={LAB}")[1]
-        self.assertEqual(state["tensions"][0]["tasks"], refs, "the tension line lists every task made from it")
+        self.assertEqual(state["outcomes"][tid]["tasks"], refs, "every task made from the tension, under it (#288)")
+        self.assertEqual([d["text"] for d in state["outcomes"][tid]["decisions"]], ["Ben keeps the list"])
+        self.assertEqual({r: (i["owner"], i["column"]) for r, i in state["task_info"].items()},
+                         {refs[0]: ("ben", "inbox"), refs[1]: ("ana", "inbox")})
         self.app.engine.flush(HIVE, force=True)
-        status, done = self.post("/api/meetings/close", {"level": HIVE, "file": LAB, "write": True})
+        status, dry = self.post("/api/meetings/close", {"level": HIVE, "file": LAB})
+        listed = {t["id"]: t for t in dry["tensions"]}
+        self.assertEqual(listed[tid]["tasks"], refs)
+        self.assertEqual(self.post("/api/meetings/close", {"level": HIVE, "file": LAB, "write": True,
+                                                           "tensions": [{"id": tid, "outcome": "maybe"}]})[0], 400)
+        mastoid = next(t["id"] for t in dry["tensions"] if t["text"].startswith("Average"))
+        self.assertEqual(self.post("/api/meetings/close", {"level": HIVE, "file": LAB, "write": True,
+                                                           "tensions": [{"id": mastoid, "outcome": "decision"}]})[0],
+                         400, "a decision needs its words")
+        status, done = self.post("/api/meetings/close", {
+            "level": HIVE, "file": LAB, "write": True,
+            "tensions": [{"id": tid, "outcome": "tasks"}, {"id": mastoid, "outcome": "open"}]})
         self.assertEqual(status, 200, done)
         text = (self.world["hive"] / "meetings" / LAB).read_text(encoding="utf-8")
-        self.assertIn(f"- Nobody owns the cap inventory — @ana ({refs[0]}, {refs[1]})", text)
+        self.assertIn(f"- Nobody owns the cap inventory — @ana → tasks: {refs[0]}, {refs[1]}", text)
+        self.assertIn(refs[1], text.split("---")[1], "the tasks made live are linked to the meeting")
+        tensions = (self.world["hive"] / "meetings" / "tensions.md").read_text(encoding="utf-8")
+        self.assertIn(f"- [x] Nobody owns the cap inventory — @ana {today} [project:oddball-eeg] [meeting:2026-11-28-lab]"
+                      f" → tasks: {refs[0]}, {refs[1]} (2026-11-28)", tensions)
+        self.assertIn("- [ ] Average or mastoid reference? — @ana 2026-11-27", tensions,
+                      "left open: it goes on to the next meeting")
+        self.assertIn("meetings/tensions.md", {r["level"]: r for r in self.get("/api/sync")[1]["repos"]}[HIVE]["pending"])
+        journal = self.get(f"/api/meetings/detail?level={HIVE}&file=2026-12-12-journal.md")[1]
+        self.assertEqual([s["text"] for s in journal["stops"] if s["kind"] == "tension"],
+                         ["Average or mastoid reference?"], "the open tension is the next meeting's now")
 
     # ── close ──
 
@@ -255,13 +296,17 @@ class MeetingsAreaTest(unittest.TestCase):
         self.live(kind="join")
         self.live(kind="note", text="Ben books the room")
         self.live(kind="decision", text="Use the average reference")
-        self.live(kind="action", text="Write the methods -> @ana [hive]")
+        status, action = self.live(kind="action", text="Write the methods -> @ana")
+        self.assertEqual(action["task"]["ref"], "hive:write-the-methods", "an action with an owner is a task at once (#285)")
+        self.live(kind="action", text="Somebody tidies the lab")
         self.app.engine.flush(HIVE, force=True)
         status, dry = self.post("/api/meetings/close", {"level": HIVE, "file": LAB})
         self.assertEqual(status, 200, dry)
         self.assertFalse(dry["written"])
-        self.assertEqual(dry["merge"], {"notes": 1, "decisions": 1, "actions": 1, "tensions": 0})
-        self.assertEqual(sorted(i["title"] for i in dry["plan"]["items"]), ["Book the EEG room", "Write the methods"])
+        self.assertEqual(dry["merge"], {"notes": 1, "decisions": 1, "actions": 2, "tensions": 0})
+        self.assertEqual(sorted((i["title"], i["level"], i["column"]) for i in dry["plan"]["items"]),
+                         [("Book the EEG room", "hive", "inbox"), ("Somebody tidies the lab", "hive", "inbox")],
+                         "the action that is a task already is not planned twice")
         self.assertEqual({r["slug"] for r in dry["plan"]["reported"]}, {"rerun-ica", "write-intro", "shared-pipeline"})
         self.assertNotIn("Use the average", (self.world["hive"] / "meetings" / LAB).read_text(encoding="utf-8"),
                          "a dry run writes nothing")
@@ -305,7 +350,8 @@ class MeetingsAreaTest(unittest.TestCase):
         self.assertEqual(status, 200, done)
         self.assertTrue(done["written"])
         self.assertEqual(done["push"], [])
-        self.assertTrue((self.world["project"] / ".neuroflow" / "tasks" / "inbox" / "re-run-ica.md").is_file())
+        self.assertTrue((self.world["project"] / ".neuroflow" / "tasks" / "ready" / "re-run-ica.md").is_file(),
+                        "an item with an owner was triaged at the meeting: ready (#282)")
         self.assertNotIn(str(self.world["project"]), json.dumps(done), "no folder path in the answer")
 
     # ── presence ──

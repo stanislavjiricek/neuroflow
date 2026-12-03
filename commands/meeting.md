@@ -65,7 +65,7 @@ If no flag given: default to `--list` if any meeting files exist, otherwise `--n
 | `--prepare <slug>` | Prepare agenda with project context |
 | `--notes <slug>` | Take live notes into the meeting file (same capture format as `/notes`) |
 | `--live <slug>` | Run the meeting live: notes, the agenda item by item, action items written as tasks at once, one push at the end |
-| `--tension "text"` | Note something to discuss at the next meeting (`meetings/tensions.md` at the level) |
+| `--tension "text"` | Note something to discuss: at the next meeting, a named meeting or series, or parked (`meetings/tensions.md`, the level's one list, through `scripts/meeting_tensions.py`) |
 | `--view <slug>` | Show meeting file with task status inline |
 | `--list` | List meetings at current level — next upcoming and not-yet-closed first, then the coming dates of every series |
 | `--cancel <series> <date> ["reason"]` | Cancel one date of a recurring series (`scripts/meeting_series.py`); `--restore <series> <date>` undoes it |
@@ -75,7 +75,7 @@ If no flag given: default to `--list` if any meeting files exist, otherwise `--n
 | `--close <slug>` | Finalize the meeting: action items become tasks (`scripts/meeting_close.py`, dry run first), reported tasks move on, tensions get an outcome, decisions go to the reasoning log |
 | `--init` | Set up recurring meeting templates; one with a weekday, time and every 1 or 2 weeks is a series whose dates come on their own |
 
-Parse `--level project|flowie|hive` (default: `project` inside a project; outside one, Step 0).
+Parse `--level project|flowie|hive` (default: `project` inside a project; outside one, Step 0). `--new` takes the level from the attendees unless `--level` names one, and always says which level it chose and why (`neuroflow:phase-meeting` → Meeting levels).
 
 ---
 

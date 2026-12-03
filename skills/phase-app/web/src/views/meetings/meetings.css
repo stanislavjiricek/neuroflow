@@ -100,6 +100,24 @@
 .ap-livestream li.is-tension .ap-livestream__kind { color: var(--ap-warn); }
 .ap-livestream__text { color: var(--ap-ink); overflow-wrap: anywhere; }
 .ap-livestream__by { color: var(--ap-quiet); }
+.ap-livestream__acts { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: var(--ap-1) var(--ap-2); }
+.ap-livestream__acts:empty { display: none; }
+.ap-livestream__acts .ap-chip, .ap-livestream__acts .ap-btn { white-space: nowrap; }
+/* `@` in a live line: the roster to pick the owner from (the lounge's chips, without team.css) */
+.ap-live__people-offer { display: flex; flex-wrap: wrap; gap: var(--ap-2); margin-top: var(--ap-2); }
+.ap-live__people-offer .ap-chip { margin-left: 0; height: 26px; font-size: var(--ap-t-small); }
+.ap-live__people-offer .ap-chip.is-on { color: var(--ap-ink); border-color: var(--ap-ink); }
+
+/* what a tension came to, under it (#288): its decisions, its tasks as their boards have them, actions without one */
+.ap-outcomes { display: flex; flex-direction: column; gap: 2px; margin-top: var(--ap-1); padding-left: calc(1em + 72px + var(--ap-4)); }
+.ap-outcome { display: flex; flex-wrap: wrap; gap: var(--ap-1) var(--ap-2); align-items: baseline; padding-left: var(--ap-3); border-left: 1px solid var(--ap-rule-strong); font-size: var(--ap-t-small); color: var(--ap-quiet); }
+.ap-outcome__kind { font: 400 var(--ap-t-micro) / 1 var(--ap-mono); letter-spacing: var(--ap-track-label); text-transform: uppercase; color: var(--ap-quieter); min-width: 64px; }
+.ap-outcome.is-decision .ap-outcome__kind { color: var(--ap-good); }
+.ap-outcome__text { color: var(--ap-ink); overflow-wrap: anywhere; }
+
+/* tensions to bring: the parked ones and a new one */
+.ap-mtensions__add { display: flex; flex-wrap: wrap; gap: var(--ap-2) var(--ap-3); align-items: flex-end; margin-top: var(--ap-3); }
+.ap-mtensions__add .ap-field { flex: 1 1 260px; }
 
 /* ── dialogs ────────────────────────────────────────────────────────────────────────────── */
 .ap-mtask, .ap-mclose { width: min(640px, calc(100vw - 32px)); }
@@ -109,6 +127,12 @@
 .ap-mclose__items li.is-error .ap-glyph { color: var(--ap-warn); }
 .ap-mclose__what { font: 400 var(--ap-t-micro) / 1 var(--ap-mono); letter-spacing: var(--ap-track-label); text-transform: uppercase; color: var(--ap-quieter); min-width: 96px; }
 .ap-mclose__pick { margin-left: auto; }
+.ap-mclose__tensions li { display: flex; flex-wrap: wrap; gap: var(--ap-1) var(--ap-3); align-items: center; padding: var(--ap-2) 0; border-bottom: 1px solid var(--ap-rule); font-size: var(--ap-t-data); }
+.ap-mclose__ttext { color: var(--ap-ink); flex: 1 1 240px; overflow-wrap: anywhere; }
+.ap-mclose__decision { flex: 1 1 100%; }
+.ap-mclose__tension .ap-outcomes { flex: 1 1 100%; padding-left: 0; margin-top: 0; }
+.ap-mclose__tension .ap-outcome { padding: 0 0 0 var(--ap-3); border-bottom: 0; }
+.ap-mtask__board span:last-child { font-size: var(--ap-t-data); color: var(--ap-ink); padding: var(--ap-1) 0; }
 .ap-mclose__decisions li { font-size: var(--ap-t-data); padding: 2px 0 2px var(--ap-3); border-left: 1px solid var(--ap-rule-strong); }
 
 /* ── recurring series ───────────────────────────────────────────────────────────────────── */
@@ -188,6 +212,7 @@ button.ap-mrow__link:hover .ap-mrow__title { text-decoration: underline; }
   .ap-cal__time { display: none; }
   .ap-cal__meeting { padding: 2px; }
   .ap-stop__meta { padding-left: var(--ap-3); }
+  .ap-outcomes { padding-left: var(--ap-3); }
   .ap-livestream li { grid-template-columns: 44px minmax(0, 1fr) auto; }
   .ap-livestream__kind, .ap-livestream__by { display: none; }
   .ap-live__form { flex-direction: column; align-items: stretch; }

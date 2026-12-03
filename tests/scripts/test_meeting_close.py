@@ -110,7 +110,7 @@ class MeetingCloseTest(MeetingCase):
         grant = items["review-grant-draft"]
         self.assertEqual(
             (grant["level"], grant["column"], grant["owner"], grant["due"]),
-            ("flowie", "inbox", "jana", "2026-10-20"),
+            ("flowie", "ready", "jana", "2026-10-20"),
         )
         self.assertEqual(items["update-ethics-form"]["column"], "inbox")
         self.assertEqual(items["ciste-prepsat-preprocessing"]["column"], "review")
@@ -133,7 +133,7 @@ class MeetingCloseTest(MeetingCase):
         self.assertIn("source: project:meetings/2026-04-20-weekly-lab.md", text)
         self.assertNotIn("project:", text.split("source:")[0])
         flowie_task = (
-            self.flowie / "tasks" / "inbox" / "review-grant-draft.md"
+            self.flowie / "tasks" / "ready" / "review-grant-draft.md"
         ).read_text(encoding="utf-8")
         # No card lists this folder: the flowie task names no project (never the config's project_name).
         self.assertNotIn("project:", flowie_task.split("source:")[0])
@@ -406,6 +406,63 @@ class ReportedAndLiveTest(MeetingCase):
         self.assertFalse((self.nf / "tasks" / "inbox").exists())
 
 
+HIVE_MEETING = """---
+title: Lab
+date: 2026-12-03T10:00:00
+level: hive
+---
+
+## Action Items
+
+"""
+FLOWIE_MEETING = """---
+title: 1:1
+level: flowie
+---
+
+## Action Items
+
+- [ ] Read the draft → @jana
+- [ ] Think about it
+"""
+
+
+class MeetingLevelTest(MeetingCase):
+    """#282, #289: an item goes to the meeting's own level; with an owner into ready, except a hive meeting's, which
+    all go to the hive inbox."""
+
+    def hive_meeting(self, body: str) -> tuple[Path, Path]:
+        hive = self.home / ".neuroflow" / "hives" / "example-lab-hive"
+        (hive / "meetings").mkdir(parents=True)
+        (hive / "projects").mkdir()
+        (hive / "projects" / "projects.json").write_text(json.dumps([{"id": "oddball"}]), encoding="utf-8")
+        path = hive / "meetings" / "2026-12-03-lab.md"
+        path.write_text(HIVE_MEETING + body, encoding="utf-8")
+        return hive, path
+
+    def test_a_flowie_meeting_keeps_its_items_in_the_flowie(self) -> None:
+        (self.flowie / "meetings").mkdir()
+        path = self.flowie / "meetings" / "2026-12-03-one-to-one.md"
+        path.write_text(FLOWIE_MEETING, encoding="utf-8")
+        code, plan = run(str(path), "--flowie-root", str(self.flowie), "--home", str(self.home))
+        self.assertEqual([(i["level"], i["column"]) for i in plan["items"]], [("flowie", "ready"), ("flowie", "inbox")])
+
+    def test_a_hive_meetings_items_all_go_to_the_hive_inbox(self) -> None:
+        hive, path = self.hive_meeting("- [ ] Check the coffee supply → @vlasta due:2026-12-05\n- [ ] Nobody yet\n")
+        code, plan = run(str(path), "--home", str(self.home), "--project", "oddball", "--write")
+        self.assertEqual(code, 0, plan)
+        self.assertEqual([(i["level"], i["column"]) for i in plan["items"]], [("hive", "inbox"), ("hive", "inbox")])
+        self.assertIn("owner: vlasta", (hive / "tasks" / "inbox" / "check-the-coffee-supply.md").read_text(encoding="utf-8"))
+        self.assertFalse((self.nf / "tasks").exists(), "nothing from a hive meeting on a project board")
+
+    def test_another_level_or_column_in_a_hive_meeting_is_a_finding(self) -> None:
+        _, path = self.hive_meeting("- [ ] Mine only [project]\n- [ ] Straight on [hive/ready]\n- [ ] Fine [hive]\n")
+        code, plan = run(str(path), "--home", str(self.home), "--project", "oddball")
+        self.assertEqual(code, 1)
+        self.assertEqual([i["action"] for i in plan["items"]], ["error", "error", "create"])
+        self.assertIn("hive inbox", plan["items"][0]["message"])
+
+
 class ProjectCardTest(MeetingCase):
     """#266: a flowie or hive task names the project card's id, never the repository's name."""
 
@@ -420,7 +477,7 @@ class ProjectCardTest(MeetingCase):
         (root / "projects" / "projects.json").write_text(json.dumps(entries), encoding="utf-8")
 
     def flowie_task(self) -> str:
-        return (self.flowie / "tasks" / "inbox" / "review-grant-draft.md").read_text(encoding="utf-8")
+        return (self.flowie / "tasks" / "ready" / "review-grant-draft.md").read_text(encoding="utf-8")
 
     def test_the_card_listing_this_origin_names_the_project(self) -> None:
         # The issue's case: one card, two repositories; this clone is repo-a, its config says project_name repo-a.

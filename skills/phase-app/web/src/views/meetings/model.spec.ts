@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  agendaItems, byLevel, countdownText, curtained, followedStop, meetingsOn, monthGrid, parseAction, parseShorthand,
+  agendaItems, byLevel, countdownText, curtained, followedStop, meetingsOn, monthGrid, normalizeAction, parseAction, parseShorthand,
   rowKey, scheduleText, secondsUntil, shiftMonth, startOf, step, titleCountdown, withPrefix,
 } from './model'
 
@@ -65,6 +65,19 @@ describe('the live shorthands', () => {
     expect(parseAction('Book the EEG room → @alex due:2026-12-04 [hive]')).toEqual({ title: 'Book the EEG room', owner: 'alex', due: '2026-12-04', level: 'hive', column: null })
     expect(parseAction('Write it -> @jana [flowie/ready]')).toEqual({ title: 'Write it', owner: 'jana', due: null, level: 'flowie', column: 'ready' })
     expect(parseAction('Plain item [active]')).toEqual({ title: 'Plain item', owner: null, due: null, level: null, column: 'active' })
+  })
+
+  it('gives a trailing @owner its arrow, so the action is a task at once (#285)', () => {
+    expect(normalizeAction('Check the coffee supply @vlasta')).toBe('Check the coffee supply → @vlasta')
+    expect(normalizeAction('Check it @vlasta due:2026-12-05')).toBe('Check it → @vlasta due:2026-12-05')
+    expect(normalizeAction('Check it due:2026-12-05 @vlasta')).toBe('Check it due:2026-12-05 → @vlasta')
+    expect(normalizeAction('Check it @vlasta [hive]')).toBe('Check it → @vlasta [hive]')
+    expect(normalizeAction('Check it → @vlasta')).toBe('Check it → @vlasta')
+    expect(normalizeAction('Check it -> @vlasta')).toBe('Check it -> @vlasta')
+    expect(normalizeAction('Ask @vlasta about the caps')).toBe('Ask @vlasta about the caps')
+    expect(normalizeAction('Write to a@example.org')).toBe('Write to a@example.org')
+    expect(normalizeAction('@vlasta')).toBe('@vlasta')
+    expect(parseAction(normalizeAction('Order caps @alex due:2026-12-04')).owner).toBe('alex')
   })
 })
 

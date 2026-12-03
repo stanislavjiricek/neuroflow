@@ -115,7 +115,9 @@ export const parseMeeting = (text: string, slug: string, level: NfMeeting['level
   if (date === null || match === null) return null
   const [, y, mo, d, h, mi] = match
   const startMs = new Date(Number(y), Number(mo) - 1, Number(d), Number(h ?? 9), Number(mi ?? 0)).getTime()
-  const closed = (asString(fm.closed) ?? '').trim() !== ''
+  // A date of a series cancelled after its file was written (`cancelled:`) is not held either (phase-meeting → --cancel).
+  const cancelled = (asString(fm.cancelled) ?? '').trim()
+  const closed = (asString(fm.closed) ?? '').trim() !== '' || (cancelled !== '' && cancelled !== 'false')
   return {
     level,
     template: asString(fm.template),

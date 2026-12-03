@@ -170,7 +170,7 @@ Connect the current neuroflow project to a Hive repo for the first time.
 - Show team identity from `hive.md` and members from `members.md`
 
 **If creating a new hive repo:**
-- Scaffold full structure (all folders and files from the structure above, including `.gitignore` with `sync.json` and a `.gitattributes` with the merge rules `tasks/**/*.md merge=neuroflow-task` and `app/**/*.jsonl merge=union` — neuroflow-core → **Merge safety**)
+- Scaffold full structure (all folders and files from the structure above, including `.gitignore` with `sync.json` and a `.gitattributes` with the merge rules `tasks/**/*.md merge=neuroflow-task`, `app/**/*.jsonl merge=union` and `meetings/tensions.md merge=union` — neuroflow-core → **Merge safety**)
 - Ask: *"Team name and description?"*
 - Ask: *"Active research directions? (one per line)"* → write to `## Active research directions` in `hive.md`
 - Ask: *"Add team members? (name, email, GitHub handle, role — one per line, Enter to skip)"* → write to `members.md` exactly as given (no email the person did not type)

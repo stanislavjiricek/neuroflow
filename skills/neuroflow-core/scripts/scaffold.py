@@ -42,6 +42,7 @@ GITATTRIBUTES_LINES = [
     ".neuroflow/fails/*.md merge=union",
     ".neuroflow/preregistration/deviations.md merge=union",
     ".neuroflow/data-analyze/multiverse.md merge=union",
+    ".neuroflow/meetings/tensions.md merge=union",
     ".neuroflow/tasks/**/*.md merge=neuroflow-task",
 ]
 GITATTRIBUTES_HEADER = "# neuroflow: merge rules for project memory (neuroflow-core, Merge safety)"
@@ -49,6 +50,7 @@ GITATTRIBUTES_HEADER = "# neuroflow: merge rules for project memory (neuroflow-c
 LEVEL_GITATTRIBUTES_LINES = [
     "tasks/**/*.md merge=neuroflow-task",
     "app/**/*.jsonl merge=union",
+    "meetings/tensions.md merge=union",
 ]
 
 # Contract C5: local-tier paths are never committed.

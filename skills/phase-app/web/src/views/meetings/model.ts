@@ -165,6 +165,17 @@ export function parseAction(text: string): ParsedAction {
   return { title: rest.replace(/[\s\-–—:;,]+$/, '').trim(), owner, due, level, column }
 }
 
+/**
+ * An action typed as `title @owner` means `title → @owner` (#285): people leave the arrow out. A trailing
+ * `@handle` (before an optional `due:` and `[level/column]`) gets the arrow; a mention inside the title stays.
+ */
+export function normalizeAction(text: string): string {
+  const said = text.trim()
+  const m = /^(.*?\S)\s+@([A-Za-z0-9][\w.-]*)((?:\s+due:\s*\d{4}-\d{2}-\d{2})?(?:\s*\[[^\]]*\])?)$/i.exec(said)
+  if (!m || /(?:→|->)$/.test(m[1]!)) return said
+  return `${m[1]} → @${m[2]}${m[3]}`
+}
+
 // ── the agenda ring ───────────────────────────────────────────────────────────────────────────
 /**
  * The ring's arcs: updates are read fast (two minutes each), tensions and action items share what

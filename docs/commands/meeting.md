@@ -14,7 +14,7 @@ Distinct from [`/notes`](notes.md), which captures unstructured live input. `/me
 |------|-------------|
 | `--new` | Schedule a new meeting (from template or custom) |
 | `--prepare <slug>` | Build the agenda at the meeting's level: **Updates** from the `meeting` column, **Tensions** to discuss, follow-ups from earlier meetings of the same series, deadlines and context |
-| `--tension "text"` | Note something to discuss at the next meeting |
+| `--tension "text"` | Note something to discuss: at the next meeting, a meeting or series you name, or parked for later |
 | `--notes <slug>` | Take live notes straight into the meeting file (`a:` action items, `d:` decisions, `t:` tensions); optionally import the summary and action items from a meeting-notes connector |
 | `--live <slug>` | Run the meeting live: notes, the agenda item by item (`next`), and action items written as tasks at once; one push question at the end |
 | `--view <slug>` | Display meeting file with linked task statuses inline |
@@ -39,6 +39,19 @@ work finished → its task goes to `meeting` (neuroflow proposes it, with a one-
 
 **Updates** are news in one line each, read quickly. **Tensions** are what someone needs to discuss: a blocker, a decision, something unclear. Note one at any time with `--tension "text"`, or mark a task `meeting_item: tension`; overdue and blocked tasks are offered as tensions too.
 
+### Tensions: one list per level
+
+Every tension of a level is one line of its `meetings/tensions.md`, whoever added it and however: `--tension`, a `t:` line during the meeting, or the app. The meeting, `--prepare`, `--close` and the app all read that one list, so a tension added during the meeting shows at once, and nothing is listed twice.
+
+```markdown
+- [ ] Average or mastoid reference for the ERP? — @jana 2026-11-27 [meeting:2026-12-03-lab]
+```
+
+- **Each tension is for one meeting:** the one you name (`[meeting:…]`), a series' next date (`[series:…]`), or, with neither, the level's next meeting. It shows in that meeting only.
+- **Parked** (`[draft]`): waits for no meeting until someone brings it to one (in the app: **Bring here**).
+- **At the close** every tension gets its outcome: a decision, tasks, information only, or *stays open*, which carries it to the next meeting. A meeting closed without an outcome for a tension passes it on the same way.
+- Two people adding a tension at once never conflict: the file merges line by line (`merge=union`).
+
 ## Meeting levels
 
 Use `--level` to specify where the meeting lives:
@@ -48,6 +61,8 @@ Use `--level` to specify where the meeting lives:
 | `project` (default) | `.neuroflow/meetings/` | All project collaborators |
 | `flowie` | `~/.neuroflow/flowie/meetings/` | You only |
 | `hive` | `{hive-repo}/meetings/` | Whole team |
+
+**Who attends decides the level.** `--new` picks it from the attendees: someone in a hive's `members.md` means that hive (people from several hives: it asks which), a linked hive task means its hive, and your flowie is for meetings with nobody else. It always says the level it chose and why before writing the file.
 
 ---
 
@@ -118,7 +133,12 @@ Email addresses come only from the roster (the hive's `members.md`, `collaborato
 - [ ] Update ethics form
 ```
 
-Owner (`→ @handle`), `due:` and `[level/column]` are optional; the default is `[project/inbox]`. The conversion is done by a small script (`meeting_close.py`) so it is the same every time: it first shows a dry-run plan, writes only after you confirm, records the new tasks in the meeting's `linked_tasks`, stamps `closed:`, and never creates a task twice. It never sends invites or emails and never pushes.
+Owner (`→ @handle`), `due:` and `[level/column]` are optional. Without an annotation a task goes to the meeting's own level:
+
+- **a team (hive) meeting:** its hive inbox, always: the owner sees it there and moves it on. An annotation naming another board is an error;
+- **a project or flowie meeting:** `ready` when it has an owner (the meeting decided who does it), else `inbox`.
+
+During `--live` (and in the app's live meeting) an action with an owner becomes its task at once; without one, the app asks who. The conversion is done by a small script (`meeting_close.py`) so it is the same every time: it first shows a dry-run plan, writes only after you confirm, records the new tasks in the meeting's `linked_tasks`, stamps `closed:`, and never creates a task twice. It never sends invites or emails and never pushes.
 
 ---
 

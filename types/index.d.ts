@@ -48,7 +48,7 @@ export type NfMeeting = {
   template?: string | null
   /**
    * For the next meeting within a day: the items waiting to be reported — the tasks in the `meeting` column of the
-   * levels `--prepare` reads (phase-meeting → --prepare) and the open entries of tensions.md at the meeting's level.
+   * levels `--prepare` reads (phase-meeting → --prepare) and its open tensions in the level's tensions.md.
    */
   toReport?: number
   slug: string
@@ -62,12 +62,15 @@ export type NfMeeting = {
   openActions: number
 }
 
-/** A running meeting's file as the nf-meeting pane draws it (phase-meeting → --live), read from that file alone. */
+/** A running meeting's file as the nf-meeting pane draws it (phase-meeting → --live), with its level's tensions.md. */
 export type NfLiveMeetingView = {
   title: string
   /** The agenda's `### Updates` lines. */
   updates: string[]
-  /** The agenda's `### Tensions` lines, then the `t:` notes taken during the meeting (`isNew`). */
+  /**
+   * The agenda's `### Tensions` lines, then the meeting's open tensions in the level's tensions.md, then `t:` notes the
+   * list does not hold; `isNew`: raised on the meeting's day.
+   */
   tensions: { text: string; isNew: boolean }[]
   /** `linked_tasks` entries (`{level}:{slug}`): the tasks the meeting wrote so far, one per `a:` item. */
   newTasks: string[]
@@ -87,7 +90,7 @@ export type NfLiveMeeting = {
   file: string
   /** When --live started (ms): the pane's start time and elapsed time. */
   startedAt: number
-  /** The file's mtime when it was last read (ms): a change is read again. */
+  /** The file's mtime plus its level's tensions.md's when they were last read (ms): a change is read again. */
   mtime: number
   /** The minute last drawn, so the elapsed time is redrawn once a minute. */
   minute: number

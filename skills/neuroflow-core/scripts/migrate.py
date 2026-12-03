@@ -23,7 +23,8 @@ Your flowie (--flowie) and team hives (--hive NAME, --hives), instead of the pro
   - a task's project: that names a repository (repo-a, org/repo-a) instead of a project card ->
     the id of the one card whose repos list it (#266: an older /meeting --close wrote the name)
   - .gitignore: integrations.json (flowie) or sync.json (hive) added when it is missing
-  - .gitattributes: the merge rules (tasks/**/*.md merge=neuroflow-task, app/**/*.jsonl merge=union) when missing
+  - .gitattributes: the merge rules (tasks/**/*.md merge=neuroflow-task, app/**/*.jsonl merge=union,
+    meetings/tensions.md merge=union) when missing
   - a hive member's own untracked sync.json -> .git/neuroflow-sync.json in that clone (machine-local,
     never staged): the hive repository can then never track or publish it
   Only reports (never edits): integrations.json or sync.json tracked by git; a task file that is

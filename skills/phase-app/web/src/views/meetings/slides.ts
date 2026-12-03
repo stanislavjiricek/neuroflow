@@ -93,8 +93,9 @@ export function slidesOf(detail: Pick<MeetingDetail, 'rounds' | 'stops' | 'items
       out.push(...pages({ ...base, kind: 'round', title: r.heading }, r.id, lead, budget))
       for (const item of items) {
         const first = item[0]!
-        out.push(...pages({ ...base, kind: 'tension', title: first.text, owner: first.owner ?? null, ref: first.ref, column: first.column },
-          `${r.id}-t${first.line}`, item.slice(1), budget))
+        // a tension of tensions.md has no line in the file: its id (t-…) keys its slide; who raised it is its person
+        out.push(...pages({ ...base, kind: 'tension', title: first.text, owner: first.owner ?? first.by ?? null, ref: first.ref, column: first.column },
+          first.key ? `${r.id}-${first.key}` : `${r.id}-t${first.line}`, item.slice(1), budget))
       }
       continue
     }

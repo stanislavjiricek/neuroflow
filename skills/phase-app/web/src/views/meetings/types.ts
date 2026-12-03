@@ -129,7 +129,7 @@ export type StopKind = 'update' | 'tension' | 'action'
 
 /** One point of the agenda: an update, a tension or an open action item. */
 export interface Stop {
-  /** u{line}, t{line} or a{line}: stable while the file does not change */
+  /** u{line}, t{line} or a{line}: stable while the file does not change; t-{8 hex}: a tension of tensions.md */
   id: string
   kind: StopKind
   line: number
@@ -143,6 +143,10 @@ export interface Stop {
   /** the task's column now; null when it was renamed or removed */
   column?: string | null
   note?: string | null
+  /** a tension of meetings/tensions.md (#286): who raised it, and when */
+  entry?: boolean
+  by?: string | null
+  date?: string | null
   // action items
   done?: boolean
   title?: string
@@ -166,6 +170,10 @@ export interface Block {
   column?: string | null
   /** tables: the rows, the header first (the separator row left out) */
   rows?: string[][]
+  /** a tension of tensions.md: its id (the slide's key), and who raised it */
+  key?: string
+  tension?: string
+  by?: string | null
 }
 
 /** One agenda round: a `###` heading under ## Agenda, with everything under it. */
@@ -211,10 +219,39 @@ export interface MeetingDetail {
   items: Stop[]
   notes: string[]
   decisions: string[]
-  open_tensions: { line: number; text: string }[]
+  /** the level's parked tensions: at no meeting until someone brings one */
+  parked: ParkedTension[]
+  /** the roster (members.md): the owners a task can get */
+  people: Person[]
   linked_tasks: string[]
   can_live: boolean
   screen: boolean
+}
+
+export interface ParkedTension { id: string; text: string; by: string | null; date: string | null }
+export interface Person { handle: string; name: string }
+
+// ── POST /api/meetings/tension ──────────────────────────────────────────────────────────────
+export interface Tension {
+  id: string
+  line: number
+  text: string
+  by: string | null
+  date: string | null
+  done: boolean
+  draft: boolean
+  project: string | null
+  meeting: string | null
+  series: string | null
+  outcome: string | null
+}
+
+export interface TensionResult {
+  level: string
+  action: 'add' | 'park' | 'bring'
+  tension: Tension
+  sync: 'local' | 'private' | 'live' | 'pending' | 'none'
+  needs_push: boolean
 }
 
 // ── GET /api/meetings/live ────────────────────────────────────────────────────────────────────
@@ -242,6 +279,24 @@ export interface LiveLine {
   task?: string | null
   /** tensions: every task the group made from it */
   tasks?: string[]
+  /** decisions and actions: the tension (or agenda item) it was said about */
+  of?: string
+}
+
+/** What a tension came to: the tasks made from it, the decisions and actions said about it (#288). */
+export interface TensionOutcome {
+  tasks: string[]
+  decisions: LiveLine[]
+  actions: LiveLine[]
+}
+
+/** A task a meeting names, as its board has it now. */
+export interface TaskInfo {
+  level: string
+  title?: string
+  owner?: string | null
+  column?: string
+  missing: boolean
 }
 
 export interface Consent {
@@ -268,13 +323,23 @@ export interface LiveState {
   notes: LiveLine[]
   actions: LiveLine[]
   decisions: LiveLine[]
+  /** an older app's live `t:` lines; tensions are in meetings/tensions.md now */
   tensions: LiveLine[]
   tasks: Record<string, string>
+  /** item id → every task made from it */
+  made: Record<string, string[]>
+  outcomes: Record<string, TensionOutcome>
+  task_info: Record<string, TaskInfo>
 }
 
 export interface LiveResult {
-  event: LiveEvent
-  sync: 'live' | 'pending' | 'private' | 'local'
+  /** absent for a tension: that is a line of tensions.md (`tension`) */
+  event?: LiveEvent
+  tension?: Tension
+  /** an action with an owner: its task, made at once in the hive inbox */
+  task?: TaskResult
+  task_error?: string
+  sync: 'live' | 'pending' | 'private' | 'local' | 'none'
   needs_push: boolean
 }
 
@@ -340,6 +405,19 @@ export interface ClosePlan {
   errors: number
 }
 
+export type TensionOutcomeKind = 'decision' | 'tasks' | 'info' | 'open'
+
+/** A tension the close gives its outcome. */
+export interface CloseTension {
+  id: string
+  text: string
+  by: string | null
+  /** an older app's live `t:` line */
+  legacy: boolean
+  tasks: string[]
+  decisions: string[]
+}
+
 export interface CloseResult {
   level: string
   file: string
@@ -352,6 +430,8 @@ export interface CloseResult {
   moves: { ref: string; level?: string; to?: string; moved: boolean; sync?: string; needs_push?: boolean; note?: string }[]
   logged: number
   plan: ClosePlan
+  tensions: CloseTension[]
+  task_info: Record<string, TaskInfo>
 }
 
 // ── GET /api/presence ─────────────────────────────────────────────────────────────────────────

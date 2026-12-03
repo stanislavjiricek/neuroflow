@@ -37,6 +37,8 @@ const KIND = { round: 'Round', person: 'Update', tension: 'Tension', action: 'Ac
 /** A presenter on the meeting page shares a stop (`u12`, `t15`, `a30`): here, the slide that holds that line. */
 export function slideForItem(slides: Slide[], item: string | undefined): string | undefined {
   if (!item || slides.some(s => s.id === item)) return item
+  // a tension of tensions.md (t-…) has no line: its slide carries its id
+  if (/^t-[0-9a-f]{8}$/.test(item)) return slides.find(s => s.id.endsWith(`-${item}`) && s.part === 1)?.id ?? item
   const m = /^[uta](\d+)$/.exec(item)
   if (!m) return item
   const line = Number(m[1])

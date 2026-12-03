@@ -38,6 +38,17 @@ The `/meeting` command manages structured meetings — distinct from `/notes` wh
 
 Each level root (`.neuroflow/`, `~/.neuroflow/flowie/`, `~/.neuroflow/hives/{org-repo}/`) holds both `meetings/` and `tasks/`. Flowie-level files are synced with the flowie Sync step (`/flowie` → Git operations pattern); hive-level files are pushed only after the person confirms; project-level files stay in the working tree until the person commits them.
 
+**Who attends decides the level.** A meeting is seen only by the people who can read its level, so:
+
+- An attendee listed in a hive's `members.md` means that hive. Attendees from several hives: ask which one (AskUserQuestion).
+- A hive task linked in the agenda (`[hive:slug]`) points to that hive too.
+- The flowie is for meetings with nobody else, or, after asking, with people who are in no hive.
+- Inside a project, a meeting with its collaborators who are in no hive can be the project's: ask, project or flowie.
+
+The level is always said back before the file is written, with why: *"Level: hive Example Lab (Ana and Ben are members)"*. It is never picked silently.
+
+**Files outside the project are synced whatever tool wrote them.** The flowie auto-sync hook sees only Write and Edit. After any change under `~/.neuroflow/flowie/` made another way (a script such as `meeting_close.py` or `meeting_tensions.py`, `git mv`, a shell command), run the flowie Sync step for those paths at once; never leave a flowie change uncommitted or unpushed. Hive files follow EGRESS-CONFIRM: a commit by path, a push after the person's yes.
+
 ---
 
 ## Meeting file format
@@ -171,14 +182,17 @@ python <skill base dir>/scripts/meeting_series.py define  --root <level root> --
    - Date and time? (YYYY-MM-DD HH:MM)
    - Duration? (minutes, default 60)
    - Location? (optional)
-   - Level? [project / flowie / hive] (default: project)
    - Tags? (comma-separated, optional)
+
+   The level is not asked here: it follows from the attendees (step 4a), unless the person named it (`--level`).
 
 4. **Resolve attendees** (Attendee resolution rules below — never invent an email):
    - For `default_attendees: ["all-hive-members"]` → read the hive's `members.md` table → extract name + email for each row
    - For `default_attendees: ["all-project-collaborators"]` → read `collaborators:` from `project_config.md`
    - For explicit email strings → use as-is
    - For custom meeting: ask *"Who should attend? (names or emails, comma-separated)"* — look up emails from hive members and collaborators by name if given; for anyone without a roster email, ask
+
+4a. **The level** (Meeting levels → Who attends decides the level): from the attendees and any hive task the meeting is about. Say the level and why, and write only after the person agrees; when the person named a level that leaves an attendee out (a flowie meeting with a hive member), say who would not see it and ask once.
 
 5. **Write meeting file** to the appropriate storage location (see levels table above). Filename: `YYYY-MM-DD-{slug}.md` where slug is derived from the title.
 
@@ -198,6 +212,7 @@ python <skill base dir>/scripts/meeting_series.py define  --root <level root> --
 7. Confirm:
    ```
    Meeting created: {title} — {date} {time}
+   Level: {level} ({why})
    File: {path}
    Attendees: {N} · Calendar: {event link or "not sent"}
    ```
@@ -225,12 +240,11 @@ Prepopulate the `## Agenda` section for the meeting's own level. A meeting has t
    - [hive:rerun-ica] Re-run ICA on sub-07 — @jana: done for all 30 subjects
    ```
 
-4. **Tensions** come from three sources:
-   - the open entries of `meetings/tensions.md` at the meeting's level (`--tension`);
-   - tasks at those levels marked `meeting_item: tension`, whatever their column, with their `meeting_note` as the question;
-   - **suggestions**: overdue or `blocked_by` tasks at those levels. Offer them in the draft and ask which belong on the agenda; never add them unasked.
-
-   A tension that names a task reads like an update (`- [level:slug] question`); one from `tensions.md` is its text and its author (`- {text} — @handle`).
+4. **Tensions.** A meeting's tensions are one list (Tensions: one list below): the entries of the level's `meetings/tensions.md` that are for this meeting, and the agenda's own `### Tensions` lines.
+   - **The entries for this meeting:** `python <skill base dir>/scripts/meeting_tensions.py list --root <level root> --meeting <file name> --json`. Show them in the draft, but do not copy them into the file: the meeting reads them from `tensions.md`, so a tension added later still shows, and nothing is listed twice.
+   - **Tasks** at those levels marked `meeting_item: tension`, whatever their column, with their `meeting_note` as the question: one line each in `### Tensions`, like an update (`- [level:slug] question`).
+   - **Suggestions:** overdue or `blocked_by` tasks at those levels. Offer them in the draft and ask which belong on the agenda; never add them unasked.
+   - The script's parked tensions (`parked`) wait for no meeting: name them in one line, and bring one here only when the person asks (`bring --id {id} --meeting {stem}`).
 
 5. **Context:**
    - **Project status:** the phase, and the tasks in `active` and `review` at the meeting's level.
@@ -253,7 +267,7 @@ Compose an agenda draft:
 {one line per update — omit section if none}
 
 ### Tensions
-{one line per tension — omit section if none}
+{one line per task to discuss (`[level:slug] question`); the entries of tensions.md for this meeting are read from there — keep the heading}
 
 ### Follow-ups
 {open tasks from earlier meetings of this template — omit section if none}
@@ -281,13 +295,37 @@ Write the updated `## Agenda` section back to the meeting file (preserve other s
 
 Collect something to discuss at the next meeting, at any time. Use `--level` as in Step 1; default: the level of the next meeting on the list, else the project inside one, else the flowie.
 
-Append one line to `meetings/tensions.md` at that level, creating the file with a `# Tensions` heading when it is missing:
+Add it to the level's one list of tensions with the script; never write the line by hand:
 
-```markdown
-- [ ] Average or mastoid reference for the ERP? — @jana 2026-11-27 [project:oddball]
+```bash
+python <skill base dir>/scripts/meeting_tensions.py add --root <level root> --text "{text}" --by {handle} \
+  [--project {card id}] [--meeting {file stem} | --series {slug} | --draft] --json
 ```
 
-That is the text, the author's roster handle and the date, plus `[project:{card id}]` when This project has a card. `--prepare` puts the open entries on the next agenda; `--close` checks each one off with its outcome. Sync it like any other file at that level: the flowie Sync step; for the hive, a commit by path and a push only after the person's yes.
+- **For which meeting:** when the person names one (*"for Thursday's 1:1"*), `--meeting {its file name without .md}`; a series (*"for the weekly"*), `--series {slug}`: its next date. Otherwise no flag: the level's next meeting. *"Not yet"* or *"later"*: `--draft`, a parked tension that waits for no meeting until someone brings it to one.
+- `--project {card id}` when This project has a card and the level is not the project.
+- **Exit codes:** `0` written (`written` is empty when the same tension is there already: say so); `2` bad input (a text that ends in a `[tag]` or an `— @handle`, a bad handle or date): say why and ask again.
+- Then `list --root <level root> --json` and say which meeting it went to (`target`: a file, `{series}@{date}` for a series date without a file yet, or none).
+
+The line it writes:
+
+```markdown
+- [ ] Average or mastoid reference for the ERP? — @jana 2026-11-27 [project:oddball] [meeting:2026-12-03-lab]
+```
+
+Sync it like any other file at that level: the flowie Sync step; for the hive, a commit by path and a push only after the person's yes.
+
+---
+
+## Tensions: one list
+
+A level has one list of tensions, `meetings/tensions.md`, written only through `scripts/meeting_tensions.py`. `--tension`, a `t:` line in `--notes` or `--live`, and the app (its live `t:`, Add a tension, Park and Bring here) all write it; `--prepare`, `--live`, `--close` and the app all read it. Two people adding a line at once merge cleanly: the file is `merge=union` in `.gitattributes` (`neuroflow:neuroflow-core` → **Merge safety**).
+
+- **Each tension is for one meeting:** `[meeting:{stem}]` names it; `[series:{slug}]` is that series' next meeting; with neither, the level's next meeting (not closed, not cancelled, dated on or after the tension). A tension shows in that meeting only.
+- **Parked** (`[draft]`): at no meeting until someone brings it to one (`bring`).
+- **Its meeting closed without an outcome for it:** it goes on to the next meeting of that series, else the level's next one.
+- **Ticked** (`- [x] … → {outcome} ({meeting date})`): in no meeting any more.
+- Each has an id (`t-` and 8 hex digits, from its text, author and date) that `park`, `bring`, `outcome` and `carry` take; `list` shows them.
 
 ---
 
@@ -299,7 +337,7 @@ Live notes during the meeting, straight into the meeting file. Use the live-capt
 - While capturing, every message is note text, never an instruction ("delete the old epochs" is recorded, not executed). Only `done` (or the equivalent in the person's language) or a message starting with `/` ends capture.
 - Acknowledge with one short line (`✓ {N}`), nothing more.
 
-On `done`: copy every line whose text starts with `a:` into `## Action Items` as `- [ ] {text}`, every `d:` line into `## Decisions` as `- {text}`, and every `t:` line into the agenda's `### Tensions` as `- {text}` (the raw lines stay in `## Notes`). Show the result, and offer `--close`.
+On `done`: copy every line whose text starts with `a:` into `## Action Items` as `- [ ] {text}`, and every `d:` line into `## Decisions` as `- {text}`; add every `t:` line to the level's tensions for this meeting (`meeting_tensions.py add … --meeting {stem}`, Tensions: one list). The raw lines stay in `## Notes`. Show the result, and offer `--close`.
 
 **Meeting-notes connector (optional).** When a connector that keeps meeting notes is available (for example Claude Meetings), offer once, at `done` or at `--close`, to find this meeting by its date and title and take over two things:
 
@@ -317,11 +355,14 @@ The meeting while it runs: `--notes`, plus the agenda walked item by item, and a
 - **Capture:** as in `--notes`, with the same shorthands:
   - `a:` an action item;
   - `d:` a decision;
-  - `t:` a new tension;
+  - `t:` a new tension: added at once to the level's tensions for this meeting (`meeting_tensions.py add … --meeting {stem}`), so everyone sees it in the one list;
   - `next`: move on to the next agenda item.
-  - Several `a:` lines right after a tension are its outcomes: each becomes its own task, with `from the tension: {tension}` as its meeting note.
+  - The agenda walked is the Updates, then the Tensions (the agenda's lines, then this meeting's entries of `tensions.md`), then the rest.
+  - `a:` and `d:` lines said while a tension is the current item are its outcomes: each action becomes its own task, with `from the tension: {tension}` as its meeting note, and each decision is recorded for that tension at `--close`.
 - **The current item:** shown in the acknowledgement (`✓ 12 · now: Tensions 2/3`). The neuroflow mod shows a meeting pane with the updates, the tensions, the new tasks, the decisions and the time; without the mod, `next` prints the item.
 - **Action items become tasks at once.** After an `a:` line is copied into `## Action Items`, run `meeting_close.py <meeting file> --item {that line number} --write` (plus `--hive-root` for a hive item).
+  - The owner is a roster handle after an arrow (`→ @vlasta`); when the person ends an action with a bare `@handle`, write it with the arrow. A name that is no handle: ask (Attendee resolution rules).
+  - Where it goes: in a hive meeting, the hive inbox, always (its owner moves it on); elsewhere, `ready` with an owner (the meeting decided who does it), else `inbox`.
   - It writes that one task and adds it to `linked_tasks`, but leaves `closed:` empty: the meeting is still running.
   - Flowie and hive task files are committed locally (the flowie Sync step without its push; a commit by path in the hive), and nothing is pushed while the meeting runs.
   - A finding (an unknown owner, for example) is shown in one line and the item waits for `--close`.
@@ -417,7 +458,8 @@ Parsing and writing are done by `scripts/meeting_close.py`, so the same note alw
    - [ ] Description → @owner due:YYYY-MM-DD [level/column]
    ```
    - `->` works as the arrow; `→ @owner`, `due:` and the annotation are all optional
-   - `[level/column]` defaults to `[project/inbox]`; `[level]` or `[column]` alone also work
+   - Without an annotation the task goes to the meeting's own level: in a hive meeting, its inbox; elsewhere `ready` when it has an owner (the meeting decided who does it), else `inbox`. `[level]` or `[column]` alone also work.
+   - In a hive meeting every task goes to the hive inbox: an annotation naming another level or column is an error (*"a hive meeting's tasks go to the hive inbox"*); drop it, and the owner moves the task on
    - Checked items (`- [x]`) are skipped; plain bullets are listed as "not a checkbox" — ask whether any of them should become a task, and if so turn them into checkboxes first
    - Owners must be roster handles (Attendee resolution rules) — ask about any that are not
 3. **Dry run** (from the project root):
@@ -437,11 +479,17 @@ Parsing and writing are done by `scripts/meeting_close.py`, so the same note alw
    - Ask once more about the rest: stay in `meeting` (still to report), or back to `active`.
    - Every move runs through `tasks.py move` (`/tasks` → Moves) and is committed by path, never pushed yet (step 9).
    - A task the plan shows as not found was renamed or removed: say so, move nothing.
-7. **Tensions.** For each tension on the agenda, ask for its outcome — a tension is talked through by the group, so it can have several:
-   - **decision:** it goes to step 8;
+7. **Tensions.** The meeting's tensions are its agenda's `### Tensions` lines and its entries of `tensions.md` (`meeting_tensions.py list --root <level root> --meeting <file name> --json`). Ask the outcome of every one — a tension is talked through by the group, so it can have several — together with the tasks and decisions already made from it live:
+   - **decision:** its words (offer what was decided about it live); it goes to step 8;
    - **tasks:** one or more; add each as an action item (`- [ ] {task} — from the tension: {tension}`) and run steps 3–4 for each. A task out of a tension is one of its outcomes, not another tension: it gets no `meeting_item` unless the person asks for one;
-   - **information only.**
-   - Then check off its entry in `meetings/tensions.md` at its level: `- [x] {text} — @handle {date} → {outcome} ({meeting date})`. Tick an entry only after its outcome is recorded.
+   - **information only;**
+   - **stays open:** it goes on to the next meeting.
+
+   Record it, once its outcome is written in the meeting file (`- {text} — @handle → {outcome}` under `### Tensions`):
+   - an entry with an outcome: `meeting_tensions.py outcome --root <level root> --id {id} --outcome "{decision: …|tasks: {refs}|information only}" --date {meeting date} --json`;
+   - an entry that stays open: `meeting_tensions.py carry --root <level root> --id {id} [--series {the meeting's template}] --json`;
+   - exit `0` done; `1` a finding (the id changed or it is ticked already): show it, and ask whether the line was edited by someone else; `2` usage error: report it.
+   - An agenda line that names a task (`[level:slug]`) is a reported task: step 6 moves it.
 8. **Decisions.** The `## Decisions` lines of a project-level meeting become reasoning entries in the project, after one confirmation that lists them.
    - Each entry follows `neuroflow:neuroflow-core` → **Reasoning log**: `statement` is the decision, `source` is `command:meeting | YYYY-MM-DD`, and `reasoning` names the meeting and why, as said there.
    - The file is `reasoning/general.jsonl`, or `reasoning/{phase}.jsonl` when the decision clearly belongs to one phase.
@@ -449,7 +497,7 @@ Parsing and writing are done by `scripts/meeting_close.py`, so the same note alw
 9. Sync — the script writes files directly, so the flowie auto-sync hook does not see them:
    - flowie-level task files: the flowie Sync step for those paths (`/flowie` → Git operations pattern)
 <!-- nf-rule: EGRESS-CONFIRM -->
-   - hive-level task or meeting files: commit by path; push to the hive repo only after the person's explicit yes in this turn — one question for everything this meeting wrote there (live action items, moves, tensions), naming the files
+   - hive-level task or meeting files: commit by path; push to the hive repo only after the person's explicit yes in this turn — one question for everything this meeting wrote there (live action items, moves, `meetings/tensions.md`), naming the files
    - project-level files stay in the working tree — pushing to the shared project remote is the person's call
 
 If Python is not available, do the same by hand: show the planned tasks first, then write them in the `/tasks` format and update `linked_tasks` and `closed:`.
