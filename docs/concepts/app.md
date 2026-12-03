@@ -34,8 +34,8 @@ project, the glia view comes first. On a shared screen (`--screen`), nothing pri
 
 Everything is reachable from the keyboard: `Ctrl K` searches and runs anything, `?` lists every key, `g` and a
 letter opens a view, `c` captures a task, `a` asks Claude about what is on the screen. Any object you can see, a
-card, a wiki page, a figure or a decision, has its own *Claude* button (or `a` while it has the focus) to ask about
-it or to give Claude a task about it.
+card, a wiki page, a figure or a decision, has its own *Claude* button (or `a` while it has the focus): one request
+about it, and Claude answers or, when you ask for it, changes the task, makes a new one or takes the work on.
 
 ## How it stays in sync
 

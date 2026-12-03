@@ -1,8 +1,8 @@
 // Claude on any object: every object the app draws (a card, an inbox item, an agenda stop, a wiki page, a
 // figure, a glia run, a decision, a roster row, a notification, a finding) carries `data-ask`, the JSON
 // `{kind, id, level?, project?, title}`. The `a` key on a focused object and the hover "Claude" button read
-// it; the ask sends it as `context.object`, and "Give a task" as the task's note. The checks are the
-// server's (app_area_ai.py → ask_object): a known kind, bounded one-line strings, never a file path.
+// it; the Claude panel's request sends it as `context.object`. The checks are the server's
+// (app_area_ai.py → ask_object): a known kind, bounded one-line strings, never a file path.
 
 export const ASK_KINDS = ['task', 'stop', 'page', 'figure', 'run', 'decision', 'person', 'item', 'finding'] as const
 export type AskKind = (typeof ASK_KINDS)[number]
@@ -98,13 +98,14 @@ export function objectText(o: AskObject): string {
   return `About the ${KIND_WORD[o.kind]} “${o.title}” (${o.kind} ${o.id}${where ? `, ${where}` : ''}), asked from the neuroflow app.`
 }
 
-/** A task on the flowie or a hive board: Claude changes it there (a board run, POST /api/ai/give), never as a new
+/** A task on the flowie or a hive board: a request may change it there (POST /api/ai/request), never as a new
  *  project task. The server checks the same (app_area_ai.py → board_object). */
 export function boardObject(o: AskObject | undefined): boolean {
   return !!o && o.kind === 'task' && /^(flowie|hive:[A-Za-z0-9][A-Za-z0-9._-]{0,99})$/.test(o.level ?? '') && /^[a-z0-9][a-z0-9-]{0,80}$/.test(o.id)
 }
 
-/** A task object of the project board goes to Claude as itself (its slug); anything else becomes a new task. */
+/** A task object of the project board: work for Claude hands over that task itself (its slug), and a glia gets it
+ *  as it stands. */
 export function givesSlug(o: AskObject): boolean {
   return o.kind === 'task' && (!o.level || o.level === 'project')
 }

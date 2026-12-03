@@ -122,7 +122,7 @@ Home shows every glia listed in `glias:` of `~/.neuroflow/user.yaml` (`[{name, r
 alive or last seen, its machine, what it does now, its inbox and the results that need the person, with *Send a
 task*; with none, it names `/neuroflow:glia --new`. The command centre (`/ai`) shows each glia's running task, inbox
 and results as *glia {name} on {machine}*: a question or a blocked task gets *Reply*, a result ready for review names
-its branch `glia/{id}` in that project on that machine. *Give to Claude* and the Claude panel's *Give a task* offer
+its branch `glia/{id}` in that project on that machine. *Give to Claude* and the Claude panel offer
 *Send to glia {name}*; the glia view lists the glias before the project's rules; Settings shows `glias` read only.
 The app talks to a glia only through git: a viewer clone in `~/.neuroflow/glias/{name}/`, fetched every 30 s while a
 window is open, and a task is one `inbox/{id}.md` committed and pushed without a dialog (the glia's repository is the

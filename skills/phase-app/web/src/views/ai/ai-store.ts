@@ -1,27 +1,27 @@
-// The AI area's state and writes: the ask panel, the assign dialog, the streams of running jobs, and
-// every POST of /api/ai/*. A question goes to a background `claude -p` run (its answer streams in) or
-// to the live Claude Code session through the bridge (the person starts it there). Nothing here pushes:
-// an agent's work stays on its branch until the person accepts it.
+// The AI area's state and writes: the Claude panel, the assign dialog, the streams of running jobs, and
+// every POST of /api/ai/*. A request goes to a background `claude -p` run that answers (streamed in) and does what
+// the request asks through the app's own writes, or to the live Claude Code session through the bridge (the person
+// starts it there). Nothing here pushes: an agent's work stays on its branch until the person accepts it.
 
 import { signal } from '@preact/signals'
 import { apiUrl, describeError, postJson } from '../../api/client'
-import { aiApi, type AgentItem, type AssignResult, type GiveBody, type GiveResult, type JobStart, type SessionAsk } from '../../api/ai'
+import { aiApi, type AgentItem, type AssignResult, type GiveResult, type JobStart, type SessionAsk } from '../../api/ai'
 import { MACHINES } from '../../api/machines'
 import { api, boardUrl } from '../../store/data'
 import { invalidate, query } from '../../store/query'
 import { toast } from '../../store/toasts'
 import type { Board } from '../../api/types'
-import { blockFrom, giveWords, routeText, type AssignForm } from './ai-model'
+import { blockFrom, routeText, type AssignForm } from './ai-model'
 import type { AskObject } from './ask-object'
 
-// ── the ask panel ─────────────────────────────────────────────────────────────────────────────
+// ── the Claude panel ──────────────────────────────────────────────────────────────────────────
 export interface AskState {
-  /** the thread the panel shows; null for a new question */
+  /** the thread the panel shows; null for a new request */
   thread: string | null
   context: Record<string, string>
-  /** the one object the question is about (Claude on any object), sent as `context.object` */
+  /** the one object the request is about (Claude on any object), sent as `context.object` */
   object?: AskObject
-  /** a question to put in the field (a suggestion), never sent on its own */
+  /** a request to put in the field (a suggestion), never sent on its own */
   draft?: string
 }
 
@@ -70,21 +70,26 @@ export function watchJob(job: string, stream = `/api/jobs/${job}/stream`, onEnd?
   }
 }
 
-// ── asking ────────────────────────────────────────────────────────────────────────────────────
+// ── requests ──────────────────────────────────────────────────────────────────────────────────
 function threadsChanged(thread?: string | null): void {
   aiApi.threads().invalidate()
   if (thread) aiApi.thread(thread).invalidate()
 }
 
-/** A background run: the answer streams into the panel and is kept in the thread. */
-export async function askBackground(prompt: string, context: Record<string, unknown>, thread: string | null): Promise<JobStart | null> {
+/** The panel's one request (POST /api/ai/request): a background run answers (streamed into the panel) and, when the
+ *  request asks for it, the app changes the task it is about, makes a task or hands work to Claude in the project;
+ *  the thread keeps the answer and what was done. */
+export async function sendRequest(prompt: string, context: Record<string, unknown>, thread: string | null): Promise<JobStart | null> {
   try {
-    const result = await postJson<JobStart>('/api/claude/ask', { prompt, context, ...(thread ? { thread } : {}) })
+    const result = await postJson<JobStart>('/api/ai/request', { prompt, context, ...(thread ? { thread } : {}) })
     threadsChanged(result.thread)
-    watchJob(result.job, result.stream, () => threadsChanged(result.thread))
+    watchJob(result.job, result.stream, () => {
+      threadsChanged(result.thread)
+      agentChanged()
+    })
     return result
   } catch (error) {
-    toast(`Could not ask Claude: ${describeError(error)}`, { kind: 'error' })
+    toast(`Could not send it to Claude: ${describeError(error)}`, { kind: 'error' })
     return null
   }
 }
@@ -234,7 +239,7 @@ async function agentAction(action: 'accept' | 'changes' | 'reject' | 'cancel' | 
 
 export const accept = (item: AgentItem) => agentAction('accept', item)
 
-/** "Mark done" or "Archive" on a flowie or hive task in the ask panel: the board's own move, no Claude run. */
+/** "Mark done" or "Archive" on a flowie or hive task in the Claude panel: the board's own move, no Claude run. */
 export async function moveObject(level: string, slug: string, to: 'done' | 'archive', title: string): Promise<boolean> {
   try {
     await postJson('/api/tasks/move', { level, slug, to })
@@ -249,37 +254,6 @@ export async function moveObject(level: string, slug: string, to: 'done' | 'arch
   }
 }
 export const askChanges = (item: AgentItem, comments: string) => agentAction('changes', item, { comments })
-/** "Give a task" about an object: POST /api/ai/give routes it to the live session or the background queue; the toast
- *  says where. */
-export async function giveObject(body: GiveBody): Promise<GiveResult | null> {
-  try {
-    const result = await postJson<GiveResult>('/api/ai/give', body)
-    if (result.route === 'board' && result.job) {
-      // a board run: the change lands on the task's own board; the thread keeps what Claude did
-      const level = result.level ?? ''
-      threadsChanged(result.thread)
-      watchJob(result.job, result.stream, () => {
-        threadsChanged(result.thread)
-        query<Board>(boardUrl(level)).invalidate()
-        api.home().invalidate()
-      })
-      toast(`Claude is on it: ${giveWords(result, '')}`)
-      return result
-    }
-    agentChanged()
-    toast(`Given to Claude: ${giveWords(result, projectName(result.project))}`)
-    return result
-  } catch (error) {
-    toast(`Could not give it to Claude: ${describeError(error)}`, { kind: 'error' })
-    return null
-  }
-}
-
-/** A project's name from its card id (Home lists them); the id itself when Home has not loaded. */
-export function projectName(card: string | null): string {
-  if (!card) return api.context().data.value?.project?.name ?? 'this project'
-  return api.home().data.value?.projects.find(p => p.card === card)?.name ?? card
-}
 
 /** "Give to Claude on {machine}": the task goes to the agent of that machine (POST /api/machines/{label}/give), which
  *  runs it next to the data there, under that machine's own consent and limits. */

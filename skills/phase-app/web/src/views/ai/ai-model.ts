@@ -1,10 +1,10 @@
 // The AI area's pure pieces (tested): the agent's states as a glyph and a word, the block an assign
-// form makes, the text of a streamed `claude -p` line, the context an ask carries, and how a triage
-// suggestion reads.
+// form makes, the text of a streamed `claude -p` line, the context a request carries, what the Claude panel
+// says it does, and how a triage suggestion reads.
 
-import type { AgentBlock, AgentItem, AgentLimit, AgentState, CentreItem, GiveBody, GiveResult, Outcome, TriageAction } from '../../api/ai'
+import type { AgentBlock, AgentItem, AgentLimit, AgentState, CentreItem, GiveResult, Outcome, TriageAction } from '../../api/ai'
 import type { GlyphName } from '../../design/Glyph'
-import { givesSlug, objectText, type AskObject, boardObject, cleanObject } from './ask-object'
+import { boardObject, type AskObject } from './ask-object'
 
 export const AGENT = 'agent'
 
@@ -107,13 +107,17 @@ export function answerOf(rows: Record<string, unknown>[]): string {
   return rows.map(textOfLine).filter(Boolean).join('\n\n')
 }
 
-/** What an ask carries about the screen: the view, its level, the open task. Never a file's contents. */
+/** What a request carries about the screen: the view, its level, the meeting it shows, the open task. Never a file's
+ *  contents. */
 export function askContext(route: { name: string; query: URLSearchParams }, task: { level: string; slug: string; title?: string } | null): Record<string, string> {
   const out: Record<string, string> = { view: route.name }
   const level = route.query.get('level')
   if (level) out['level'] = level
   const phase = route.query.get('phase')
   if (phase) out['phase'] = phase
+  // a meeting's agenda item: the server links a task it asks for to this meeting file
+  const meeting = route.name === 'meeting' || route.name === 'projector' ? route.query.get('file') : null
+  if (meeting) out['meeting'] = meeting
   if (task) {
     out['task'] = task.slug
     out['task_level'] = task.level
@@ -122,7 +126,7 @@ export function askContext(route: { name: string; query: URLSearchParams }, task
   return out
 }
 
-/** "About: Board · project · task plot-erps" under the ask field. */
+/** "About: Board · project · task plot-erps" under the request field. */
 export function describeContext(ctx: Record<string, string>): string {
   return [ctx['view'], ctx['level'], ctx['phase'] && `phase ${ctx['phase']}`, ctx['task'] && `task ${ctx['task']}`].filter(Boolean).join(' · ')
 }
@@ -135,16 +139,26 @@ export function giveWords(result: GiveResult, projectName: string): string {
   return 'queued in the background'
 }
 
-/** The body of "Give a task" (POST /api/ai/give): a project task goes as its slug; anything else becomes a new task
- *  "{instruction}" with the object as its note; without an object, the note says which view it came from. */
-export function giveBody(instruction: string, object: AskObject | undefined, context: Record<string, string>): GiveBody | null {
-  if (object && givesSlug(object)) return { ...(object.project ? { project: object.project } : {}), slug: object.id, to: 'auto' }
-  const title = instruction.replace(/\s+/g, ' ').trim()
-  if (!title) return null
-  // a flowie or hive task: the words are the request, the task is changed on its own board
-  if (object && boardObject(object)) return { title, object: cleanObject(object), to: 'auto' }
-  if (!object) return { title, notes: `Given from the ${describeContext(context) || 'app'} view of the neuroflow app.`, to: 'auto' }
-  return { ...(object.project ? { project: object.project } : {}), title, notes: objectText(object), object, to: 'auto' }
+/** The one line under the request field: what Claude does with it, for the object the panel is about. */
+export function requestNote(object: AskObject | undefined, hiveName?: string): string {
+  if (object && boardObject(object)) {
+    return `Claude answers here, and changes this task on ${object.level === 'flowie' ? 'your flowie' : 'its hive board'} when you ask it to.`
+  }
+  if (object?.kind === 'stop' && object.level?.startsWith('hive:')) {
+    return `Claude answers here; a task you ask for goes to the inbox of ${hiveName ?? object.level.slice(5)}, linked to this meeting.`
+  }
+  return 'Claude answers here, and does what you ask: a task on a board, or work in the project.'
+}
+
+/** The answer without its `## Actions` section: the app applies those lines and lists what it did. */
+export function answerText(text: string): string {
+  const marks = [...text.matchAll(/^#{1,6}[ \t]*(?:board[ \t]+)?actions[ \t]*:?[ \t]*$/gim)]
+  const mark = marks[marks.length - 1]
+  if (mark?.index === undefined) return text.trim()
+  const end = mark.index + mark[0].length
+  const after = /^#{1,6}[ \t]+\S/m.exec(text.slice(end))
+  const rest = after ? text.slice(end + after.index).trim() : ''
+  return `${text.slice(0, mark.index).trimEnd()}${rest ? `\n\n${rest}` : ''}`.trim()
 }
 
 // ── the command centre ────────────────────────────────────────────────────────────────────────
