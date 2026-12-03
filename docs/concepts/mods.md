@@ -207,7 +207,7 @@ shows its plan before it writes anything.* On *Update*:
    install it (`claude plugin update neuroflow@neuroflow`). It never approves anything for you: a marketplace that
    asks to approve a command is left to `/plugin`. If the update does not run, a toast says why
    (`neuroflow: the update did not run — …`) and the notice comes back. When Claude Code finds nothing newer than the
-   version already running, the marketplace neuroflow is installed from does not offer 0.2.36 yet: the band says so,
+   version already running, the marketplace neuroflow is installed from does not offer 0.2.36 yet: a toast says so,
    no `/neuroflow:migrate` starts, and the mod does not offer that version again (a newer one shows again).
 2. **Reload** — the mod runs `/reload-plugins`. When Claude Code does not let it, the mod leaves the prompt alone,
    since you may be typing there: a toast asks you to press `u` on the band, which puts `/reload-plugins` in the
