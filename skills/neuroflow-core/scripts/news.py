@@ -196,9 +196,12 @@ def clean(raw: str) -> str:
 
 
 def read_user(home: Path) -> dict[str, str]:
-    """The top-level scalar keys of user.yaml (lists and maps come back as their raw text)."""
+    """The top-level scalar keys of user.yaml (lists and maps come back as their raw text).
+
+    A byte order mark (an editor's 'UTF-8 with BOM') is dropped, so the first key reads like every other.
+    """
     try:
-        text = user_yaml_path(home).read_text(encoding="utf-8", errors="replace")
+        text = user_yaml_path(home).read_text(encoding="utf-8-sig", errors="replace")
     except OSError:
         return {}
     out: dict[str, str] = {}
@@ -210,10 +213,14 @@ def read_user(home: Path) -> dict[str, str]:
 
 
 def set_user_keys(home: Path, values: dict[str, str]) -> bool:
-    """Writes top-level keys into user.yaml, keeping every other line (merge, never replace). True when it changed."""
+    """Writes top-level keys into user.yaml, keeping every other line (merge, never replace). True when it changed.
+
+    A byte order mark is read past, so a key on the first line is replaced in place; a rewrite leaves the mark out,
+    and a file that would not change is not written.
+    """
     path = user_yaml_path(home)
     try:
-        original = path.read_bytes().decode("utf-8", errors="replace")
+        original = path.read_bytes().decode("utf-8-sig", errors="replace")
     except OSError:
         original = ""
     newline = "\r\n" if "\r\n" in original else "\n"

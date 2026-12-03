@@ -214,6 +214,13 @@ class ListingTests(Case):
         self.assertTrue(json.loads(out)["marked_seen"])
         self.assertEqual(self.fx.user_text(), "# my settings\r\nname: Alice Example\r\nhives:\r\n  - example-lab/hive\r\nnews_seen: 0.2.10\r\n")
 
+    def test_a_byte_order_mark_before_the_first_key_is_read_past(self):
+        self.fx.user("﻿news_seen: 0.2.8\r\nname: Alice Example\r\n")
+        self.assertEqual(news.read_user(self.fx.home), {"news_seen": "0.2.8", "name": "Alice Example"})
+        code, out = self.fx.run("--mark-seen", "--json")
+        self.assertEqual((code, json.loads(out)["news_seen"]), (0, "0.2.8"))
+        self.assertEqual(self.fx.user_text(), "news_seen: 0.2.10\r\nname: Alice Example\r\n")  # in place; the mark dropped
+
 
 class StateTests(Case):
     """The what's-new notice: one test per state."""
