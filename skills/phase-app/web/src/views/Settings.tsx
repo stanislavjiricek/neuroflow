@@ -1,12 +1,16 @@
 // Settings: the app's own preferences (theme, density, aliases), saved to the flowie's app settings;
-// then the person's preferences and consents from ~/.neuroflow/user.yaml, read-only, each with the
-// way to change it. A consent is never changed from the app.
+// then Updates, two choices of this machine's ~/.neuroflow/user.yaml the app writes (auto_migrate,
+// update_check); then the person's other preferences and consents from user.yaml, read-only, each
+// with the way to change it. A consent is never changed from the app. A shared screen never sees
+// any of it: /api/settings answers 403 there.
 
 import { useState } from 'preact/hooks'
-import type { Density, ThemePref } from '../api/types'
+import { postJson } from '../api/client'
+import type { Density, Settings as SettingsData, ThemePref } from '../api/types'
 import { effectiveScheme } from '../design/theme'
 import { Kbd } from '../shell/Link'
 import { api } from '../store/data'
+import { optimistic } from '../store/optimistic'
 import { appSettings, saveApp } from '../store/settings'
 import { Loading, PageHead, Section } from './parts'
 import { NotificationSettings } from './team/parts'
@@ -29,6 +33,56 @@ export const USER_KEYS: Record<string, { label: string; consent?: boolean; how: 
   wiki_consolidate: { label: 'Wiki consolidation', how: '/neuroflow:wiki --consolidate' },
   news_seen: { label: 'News seen up to', how: '/neuroflow:news' },
   zotero: { label: 'Zotero', how: '/neuroflow:ideation asks once' },
+  auto_migrate: { label: 'Migrate on its own when a project is behind', how: 'Settings → Updates, /neuroflow:migrate asks once, or edit ~/.neuroflow/user.yaml' },
+  update_check: { label: 'Check for a newer neuroflow', how: 'Settings → Updates, or edit ~/.neuroflow/user.yaml' },
+}
+
+/** The user.yaml keys Settings → Updates writes, each with the choice its absence means (neuroflow-core → Personal
+ *  layer): auto_migrate is on only for on, yes or true; update_check is off only for off, no or false. */
+export const UPDATE_KEYS = { auto_migrate: 'off', update_check: 'on' } as const
+export type UpdateKey = keyof typeof UPDATE_KEYS
+type OnOff = 'on' | 'off'
+
+/** What a user.yaml value of an Updates key means: absent, empty or a word the scripts do not read is the default. */
+export function updateChoice(key: UpdateKey, value: unknown): OnOff {
+  const word = typeof value === 'string' ? value.trim().toLowerCase() : typeof value === 'boolean' ? String(value) : ''
+  if (key === 'auto_migrate') return ['on', 'yes', 'true'].includes(word) ? 'on' : 'off'
+  return ['off', 'no', 'false'].includes(word) ? 'off' : 'on'
+}
+
+/**
+ * Writes one Updates key to ~/.neuroflow/user.yaml with the call every user key takes from the app (HiveScope's
+ * app_hives): POST /api/settings {user: {key: value}}, then a reread. The choice shows at once; a refusal puts the
+ * screen back and says why.
+ */
+export function saveUpdateKey(key: UpdateKey, value: OnOff): Promise<unknown> {
+  const q = api.settings()
+  return optimistic<unknown>({
+    failure: 'Could not save the setting',
+    apply: () => {
+      const before = q.data.value
+      if (before) q.set({ ...before, user: { ...before.user, [key]: value } })
+      return () => {
+        if (before) q.set(before)
+      }
+    },
+    request: () => postJson<unknown>('/api/settings', { user: { [key]: value } }),
+    done: () => api.settings().invalidate(),
+  })
+}
+
+/** Settings → Updates: whether /neuroflow:migrate starts on its own when a project is behind, and the update check. */
+export function Updates({ user }: { user: SettingsData['user'] }) {
+  return (
+    <>
+      <Choice name="auto_migrate" label={USER_KEYS['auto_migrate']!.label} value={updateChoice('auto_migrate', user['auto_migrate'])}
+        options={[{ id: 'off', label: 'Off (default)' }, { id: 'on', label: 'On' }]} onPick={v => void saveUpdateKey('auto_migrate', v)} />
+      <p class="ap-quiet">When on, <span class="ap-mono">/neuroflow:migrate</span> starts as a session starts in a project on an older neuroflow; it shows its plan first.</p>
+      <Choice name="update_check" label={USER_KEYS['update_check']!.label} value={updateChoice('update_check', user['update_check'])}
+        options={[{ id: 'on', label: 'On (default)' }, { id: 'off', label: 'Off' }]} onPick={v => void saveUpdateKey('update_check', v)} />
+      <p class="ap-quiet">Once a session, neuroflow asks GitHub which version is published and sends nothing about you or your projects. Both choices are saved to this machine’s <span class="ap-mono">~/.neuroflow/user.yaml</span>.</p>
+    </>
+  )
 }
 
 function show(value: unknown): string {
@@ -107,7 +161,8 @@ export function Settings(_: { peek?: boolean }) {
       </Section>
       <Loading q={q} what="your preferences">
         {settings => {
-          const keys = Object.keys(settings.user).filter(k => k !== 'glias') // the glias have a section of their own
+          // the glias and the Updates keys have a section of their own
+          const keys = Object.keys(settings.user).filter(k => k !== 'glias' && !(k in UPDATE_KEYS))
           const consents = keys.filter(k => USER_KEYS[k]?.consent)
           const prefs = keys.filter(k => !USER_KEYS[k]?.consent)
           const table = (list: string[]) => (
@@ -123,6 +178,9 @@ export function Settings(_: { peek?: boolean }) {
           )
           return (
             <>
+              <Section label="Updates">
+                <Updates user={settings.user} />
+              </Section>
               <Section label="Consents">
                 <p class="ap-quiet">Consents are yours to give in Claude Code, where neuroflow asks and explains. The app shows them and never changes them.</p>
                 {table(consents)}
