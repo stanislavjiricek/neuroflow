@@ -13,6 +13,8 @@ title: /migrate
 ## When to use it
 
 - after updating the plugin — the main reason. When the project is on an older version than the one installed, the first neuroflow command in each session says so in one line and names `/migrate`; with the [neuroflow mod](../concepts/mods.md), the band above the prompt keeps that line, with an `m` key that runs `/migrate` (^X Tab gives the band the keys), and the dashboard shows it as its `Update` line. Only `/migrate` (and the setup of a new project) records the version, so the line stays until the project is migrated. See [Upgrading](../upgrading.md)
+- when a newer neuroflow is out — the first neuroflow command in each session says so in one line and names `/migrate --update`, which installs it first ([below](#with-update)); with the mod, the band shows `↑ neuroflow 0.2.36 is out — you run 0.2.35`, and `u` (after ^X Tab) asks, installs it, reloads the plugins and starts `/migrate`
+- on its own — with `auto_migrate: on` in your `~/.neuroflow/user.yaml`, `/migrate` starts first whenever a session's project is behind ([below](#starting-on-its-own-auto_migrate))
 - `/neuroflow` or another command says your `project_config.md` uses a legacy format
 - your decision logs are still `reasoning/*.json` arrays
 
@@ -44,6 +46,24 @@ It only **reports** neuroflow blocks in `~/.claude/CLAUDE.md`, `.github/copilot-
 
 !!! note "Newer projects"
     If a collaborator's newer neuroflow already wrote the project (`nf_schema` higher than your plugin knows), `/migrate` refuses and asks you to update the plugin.
+
+---
+
+## With `--update`
+
+`/neuroflow:migrate --update` first installs the newest published neuroflow through Claude Code's own CLI (`claude plugin update neuroflow@neuroflow`, run by `plugin_update.py` from the `neuroflow-core` skill). It never approves anything for you. Then:
+
+- **A newer version was installed** — it says *neuroflow 0.2.36 is installed. Type /reload-plugins (or restart Claude Code), then /neuroflow:migrate — the migration runs with the new version's rules.* and stops there: the version still loaded would migrate with its older rules.
+- **You already run the newest** — it says so and migrates as usual.
+- **The update cannot run** — the `claude` command is not on your PATH, you are offline, the marketplace asks you to approve a command, or neuroflow runs from a git checkout — it says why, gives the manual way (`/plugin` → **Installed** → `neuroflow` → **Update now**, see [Upgrading](../upgrading.md#updating-the-plugin)) and migrates with the version you run.
+
+With the [neuroflow mod](../concepts/mods.md#updating-neuroflow-from-the-band), the band's `u` key does all of it in one go: it asks first, has Claude Code install the update, reloads the plugins and starts `/migrate`.
+
+## Starting on its own — `auto_migrate`
+
+With `auto_migrate: on` in your `~/.neuroflow/user.yaml`, `/migrate` starts by itself in a project that is on an older neuroflow than the one you run: with the mod as the session starts, without it at your first neuroflow command. It runs as always — the plan first, nothing written before your yes — and only in a session you are in, never in `claude -p`, CI, a glia or a schedule.
+
+It is off by default. At the end of a run `/migrate` asks you once — *No — I run it myself* or *Yes — start it on its own* — and records either answer, so it does not ask again. The app's Settings has the same switch under Updates, and `plugin_update.py --set auto_migrate=on` (or `off`) sets it too.
 
 ---
 
@@ -88,7 +108,7 @@ Next: /neuroflow:phase
 | Direction | Files |
 |---|---|
 | Reads | `.neuroflow/project_config.md`, `.neuroflow/reasoning/`, `.claude/CLAUDE.md`, `.gitattributes`, `.gitignore`, `~/.neuroflow/user.yaml`, `~/.neuroflow/flowie/tasks/` and `.gitignore`, `~/.neuroflow/hives/{org-repo}/tasks/` and `.gitignore`; once, what the removed workbench left (`~/.neuroflow/flowie/workbench.json`, `~/.neuroflow/workbench/`, `workbench_mirror` in a hive's `hive.md`); `~/.claude/CLAUDE.md`, `.github/copilot-instructions.md`, `AGENTS.md` (report only) |
-| Writes | `.neuroflow/project_config.md`, `.neuroflow/reasoning/`, `.neuroflow/sessions/YYYY-MM-DD.md`, `.claude/CLAUDE.md`, `.gitattributes`, `.gitignore`, `~/.neuroflow/user.yaml` (only if you agree), `~/.neuroflow/flowie/tasks/` and `.gitignore` (committed and pushed), `~/.neuroflow/hives/{org-repo}/tasks/` and `.gitignore` (pushed only after your yes); once, the removed workbench's records and local state (deleted), `workbench_mirror` (removed only after your yes) |
+| Writes | `.neuroflow/project_config.md`, `.neuroflow/reasoning/`, `.neuroflow/sessions/YYYY-MM-DD.md`, `.claude/CLAUDE.md`, `.gitattributes`, `.gitignore`, `~/.neuroflow/user.yaml` (personal fields only if you agree; `auto_migrate` after you answer its question), `~/.neuroflow/flowie/tasks/` and `.gitignore` (committed and pushed), `~/.neuroflow/hives/{org-repo}/tasks/` and `.gitignore` (pushed only after your yes); once, the removed workbench's records and local state (deleted), `workbench_mirror` (removed only after your yes). With `--update`, Claude Code itself installs the new version, in its own plugin folder |
 
 ---
 
