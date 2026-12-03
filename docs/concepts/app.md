@@ -26,16 +26,23 @@ project, the glia view comes first. On a shared screen (`--screen`), nothing pri
 
 | Section | Views |
 |---|---|
-| Your work | Home, Project, Board, Inbox, Claude |
-| Together | Meetings (live, calendar, projector), Lounge, Team, Notifications |
+| Your work | Home, Project, Board, Notifications, Claude |
+| Together | Meetings (live, calendar, projector), Lounge, Team |
 | Knowledge | Wiki, Search, Decisions, Paper, Figures, Integrity, Release, Finance, glia |
 | Lab | Lab ops: run mode, roster, slots and bookings, resources and people |
 | neuroflow | News, Health, Settings |
 
+**Notifications** (`g i`) is one page: first what waits for you — a task given to you that is still in a board's
+`inbox` column (a task made in a hive meeting lands there with its owner; move it to `ready` once you have seen it
+and its notice goes), mentions, finished runs, conflicts and Claude's questions, each with **Dismiss**, which hides
+the notice and leaves the task where it is — then what this window noticed while it was open, and the notification
+settings. Every row of level tabs shows each level with its emoji: the project, your flowie, and each hive with the
+emoji its name starts or ends with, or the hive emoji when it sets none.
+
 Everything is reachable from the keyboard: `Ctrl K` searches and runs anything, `?` lists every key, `g` and a
 letter opens a view, `c` captures a task, `a` asks Claude about what is on the screen. Any object you can see, a
-card, a wiki page, a figure or a decision, has its own *Claude* button (or `a` while it has the focus) to ask about
-it or to give Claude a task about it.
+card, a wiki page, a figure or a decision, has its own *Claude* button (or `a` while it has the focus): one request
+about it, and Claude answers or, when you ask for it, changes the task, makes a new one or takes the work on.
 
 ## How it stays in sync
 

@@ -70,6 +70,12 @@ The folder `/app` is opened in decides it (neuroflow-core → **Finding the proj
 A window carries its context id (`?ctx=…`); the page sends it as the `X-NF-Context` header (or `ctx=`) on every call.
 A shared screen's id ends in `-s`; `screen=1` on a call only ever narrows, never widens.
 
+Every level the window shows is drawn with an emoji (`levelParts` in `web/src/api/normalize.ts`, drawn by `LevelLabel`
+in `web/src/views/parts.tsx`: one helper for every row of level tabs and every level label): the project, the
+flowie, and each hive — the emoji its name (in
+`hive.md`: `name:` or the first heading) starts or ends with, else the hive default. The emoji is `aria-hidden`; the
+name without it is the label.
+
 ## The API
 
 JSON; errors are `{error, finding?}` with a 4xx or 5xx status. Levels are `project`, `flowie` and `hive:{folder}`.
@@ -91,7 +97,8 @@ JSON; errors are `{error, finding?}` with a 4xx or 5xx status. Levels are `proje
 | `GET /api/settings`, `POST /api/settings` | `flowie/app/settings.json` and the `user.yaml` keys the app may write: `default_mode`, `task_finish`, `wiki_auto`, `app_live`, `app_presence`; `glias` is in `user_keys` as `read-only` (a write is a 400), and the answer shows `machines` and `glias` (each `{name, repo}`, repo as org/repo) with what it ignores |
 | `GET /api/sync` | `{repos, offline}`; per repository: `state`, `ahead`, `behind`, `last`, `pending`, `conflict`, `everything` (a hive under the everything-live consent) and `paused` (the app is offline) |
 | `GET /api/events` | server-sent events: `ready` (with the window's `client` id), then `board`, `meeting`, `wiki`, `chat`, `project`, `glia`, `settings`, `sync`, `presence`, `job` — each naming its `level` and what changed; `machines` (a probe) and `glias` (a glia's repository moved, `glia` its name) |
-| `POST /api/claude/ask` `{context, prompt, thread?}` | a background `claude -p` job, read-only tools; `GET /api/jobs/{id}/stream` streams it; the thread is kept in `flowie/app/threads/`. A `context.object` is checked and named in the prompt (**The AI area** → Claude on any object) |
+| `POST /api/ai/request` `{prompt, context?, thread?}` | the Claude panel's one request: a background `claude -p` job, read-only tools, that answers and, when the request asks for it, ends with `## Actions` the app applies (**The AI area** → One request); `GET /api/jobs/{id}/stream` streams it; the thread is kept in `flowie/app/threads/`. Answers `{job, stream, thread}` |
+| `POST /api/claude/ask` `{context, prompt, thread?}` | a background `claude -p` job, read-only tools, that only answers (kept for older windows; the panel uses `POST /api/ai/request`). A `context.object` is checked and named in the prompt (**The AI area** → Claude on any object) |
 | `POST /api/bridge` `{command}` | appends the command to `~/.neuroflow/app/requests.jsonl` for the mod to offer in the live session |
 | `GET /api/ai/sessions` | the live Claude Code sessions on this machine (the mod's heartbeats under 30 s old), one per project: `[{project, root_key, at}]` — the card id, the queue's key of its folder, the time; never a folder |
 | `POST /api/ai/give` `{project?, slug \| title+notes, object?, to?, tools?, limits?, data?}` | gives a task to Claude: `to: auto` (the default) routes it to the project's live session when its heartbeat is fresh, else to the background queue; `session`, `background` choose. A `title` makes a new project task first, through `tasks.py`; `object` (`{kind, id, level?, project?, title}`) goes into its notes. A task object on the flowie or a hive board is a board run instead (**Board runs** below): no project task, no queue item, `{route: "board", job, stream, thread, slug, level}`. Answers `{route, slug, project, item}` |
@@ -207,7 +214,7 @@ app reaches a glia only through git — no ssh, no open port.
   alive) and the results that need the person (*review* with its outcome, or *blocked*), each marked *glia {name} on
   {machine}*: a question or a blocked task gets *Reply* (`POST /api/glias/{name}/reply`); a review names its branch
   `glia/{id}`, which sits in that project on the glia's machine and is reviewed and merged there. *Give to Claude* on a
-  board card and the Claude panel's *Give a task* offer *Send to glia {name}*. The glia view lists the glias before
+  board card and the Claude panel offer *Send to glia {name}*. The glia view lists the glias before
   the project's rules; Settings shows `glias` read only. Every route answers 403 on a shared screen, and no answer
   carries a folder path.
 
@@ -223,12 +230,12 @@ app reaches a glia only through git — no ssh, no open port.
 
 ## Core views: what the server adds beyond contract v1
 
-The core views (Home, Project, Board, Inbox, the task drawer, Health) read a few things contract v1 does not list.
-The mock API (`web/src/mock/`) answers them the same way.
+The core views (Home, Project, Board, Notifications, the task drawer, Health) read a few things contract v1 does not
+list. The mock API (`web/src/mock/`) answers them the same way.
 
 | Route or field | What |
 |---|---|
-| `GET /api/inbox` | `{items}` from the flowie's `app/inbox.jsonl` and the machine-local `~/.neuroflow/app/inbox.jsonl` (the agent's questions): one item per `id`, its last line wins, `status: done \| dismissed \| archived` closes it, newest first; `kind` is `assignment`, `mention`, `job`, `conflict` or `question` (anything else reads as a mention). Never on a shared screen. The views add the items they derive (assignments from the boards, conflicts from `/api/sync`, finished jobs from the events) and keep done and snoozed in `flowie/app/settings.json` |
+| `GET /api/inbox` | `{items}` from the flowie's `app/inbox.jsonl` and the machine-local `~/.neuroflow/app/inbox.jsonl` (the agent's questions): one item per `id`, its last line wins, `status: done \| dismissed \| archived` closes it, newest first; `kind` is `assignment`, `mention`, `job`, `conflict` or `question` (anything else reads as a mention). Never on a shared screen. The Notifications page adds the items it derives (an assignment is a task the person owns on the project's or a hive's board that still waits in the `inbox` column, untriaged: once its owner moves it out its notice goes; conflicts from `/api/sync`; finished jobs from the events) and keeps the dismissed (saved as `done`) and snoozed ones in `flowie/app/settings.json`. Dismiss hides a notice and never moves a task |
 | `GET /api/task?level=&slug=` | `{level, card, notes, history}`: the board card, the notes below the task's frontmatter, and the last 20 commits that touched the task file in any column (`{sha, at, author, subject}`; empty without git). The slug is checked; the file is the board's, never a path parameter |
 | `visited` on each `GET /api/home` project | the phases worked on, in pipeline order: a `.neuroflow/{phase}/` folder (as `/phase` reads it), the card's `visited_phases` (names or `{phase, entered}`), and the phase of a session line |
 | task fields on board cards | `tags` and `blocked_by` (always lists), and when the task file has them `phase`, `meeting_item` (`update` \| `tension`), `meeting_note`, `created`, `updated`; a pointer card shows its hive task's fields and `team_state` |
@@ -320,11 +327,12 @@ top like the current phase, the last day's runs counter-clockwise and the next d
 | `GET /api/meetings/all` | every meeting this window may see, each with `state` (`now`, `next`, `upcoming`, `not-closed`, `closed`, `undated`, `cancelled`, `past`), `start` (local wall time), `minutes`, `starts_in`; and the dates of every series (`meeting_series.py occurrences`, 14 days back and 60 ahead) as rows with `file: null`, `series`, `occurrence` (the date), `cancelled`, `reason`. A date with a meeting file is that file's row, which carries `series` and `occurrence`. `series` lists every series (slug, name, schedule, duration, room, programme); a shared screen never gets a flowie one |
 | `POST /api/meetings/occurrence` `{level, series, date, action, reason?, location?, time?}` | one date of a series: `open` writes its meeting file from the template once (`created`, `file`), `cancel` (with a reason), `restore`, `set` (another room or time for that date, and the file's frontmatter when it exists). Every file goes through the sync rules: a hive's waits for a confirmed push, or leaves at once under everything-live. A cancelled date refuses `open` (409); a shared screen may only `open` |
 | `POST /api/meetings/series` `{level, slug?, name, weekday, time, interval, duration, location, agenda_template, starts?, until?}` | a series added to `meetings/config.json` or one updated (`meeting_series.py define`): only the keys it names change |
-| `GET /api/meetings/detail?level=&file=` | the agenda as stops (`u{line}` updates, `t{line}` tensions, `a{line}` open action items) read with `meeting_close.py`'s parsers, each named task with its column now; notes, decisions, the level's open tensions |
-| `GET /api/meetings/live?level=&file=` | a hive meeting's live events, merged: who is in it (`here`), the `presenter` and their `position`, notes, actions (with the task made from each), decisions, tensions (with `tasks`, every task made from each: a tension can end in several), and the live-sync consent |
-| `POST /api/meetings/live` `{level, file, kind, text?, item?, on?}` | one event (`join`, `leave`, `note`, `action`, `decision`, `tension`, `goto`, `present`, `start`, `end`) in the person's own `app/live/{meeting}/{handle}.jsonl`, through the sync engine (category `live`) |
-| `POST /api/meetings/task` `{level, file, item?, task_level, title, owner?, due?, meeting_item?, meeting_note?}` | a task from a meeting item, through `tasks.py add`; a new hive task waits for the push |
-| `POST /api/meetings/close` `{level, file, write?, done?, back?, decisions?, project?}` | a dry run by default. With `write: true`: the live events go into the file, `meeting_close.py` writes the action items as tasks and stamps `closed:`, `tasks.py` moves the reported tasks the person picked (`done`, `back` to active), and with `decisions: true` the decisions become new lines of the project's `reasoning/general.jsonl`. It never pushes: `push` lists the levels whose files wait for `POST /api/push` with `confirm: true` |
+| `GET /api/meetings/detail?level=&file=` | the agenda as stops (`u{line}` updates, `t{line}` tensions, `a{line}` open action items) read with `meeting_close.py`'s parsers, each named task with its column now; this meeting's tensions from the level's one list (`meeting_tensions.py for_meeting`: stops `t-xxxxxxxx`, `entry: true`, in the agenda's Tensions round or a round of their own when the agenda has none), the level's `parked` tensions, `people` (the hive's `members.md`: handle and name, for the owner select); notes, decisions |
+| `GET /api/meetings/live?level=&file=` | a hive meeting's live events, merged: who is in it (`here`), the `presenter` and their `position`, notes, actions (with the task made from each), decisions, an older app's live tensions, `made` (every task made from an item: a tension can end in several), `outcomes` (per tension: its tasks, and the decisions and actions said about it, `of`), `task_info` (each made task as its board has it now: level, title, owner, column, or `missing`), and the live-sync consent |
+| `POST /api/meetings/live` `{level, file, kind, text?, of?, item?, on?}` | one event (`join`, `leave`, `note`, `action`, `decision`, `goto`, `present`, `start`, `end`) in the person's own `app/live/{meeting}/{handle}.jsonl`, through the sync engine (category `live`). `of`: the tension (or agenda stop) an action or decision was said about. An `action` with an owner (`→ @handle`) becomes that person's task at once, in the hive's inbox (`task`, or `task_error`); a `tension` is a line of the level's list, as `POST /api/meetings/tension` |
+| `POST /api/meetings/tension` `{level, file?, text?, series?, draft?, action?, id?}` | the level's one list of tensions, through `meeting_tensions.py` (`neuroflow:phase-meeting` → Tensions: one list): `add` (default) for the meeting `file`, a `series`, or parked (`draft: true`); `park` and `bring` (to `file`) a tension by its `id`. A shared screen may only add |
+| `POST /api/meetings/task` `{level, file, item?, task_level, title, owner?, due?, column?, meeting_item?, meeting_note?}` | a task from a meeting item, through `tasks.py add`, with `source: {level}:meetings/{file}` so the close finds it. A hive meeting's task goes to that hive's inbox whatever `task_level` and `column` say; elsewhere to `ready` when it has an owner, else `inbox`. A new hive task waits for the push |
+| `POST /api/meetings/close` `{level, file, write?, done?, back?, decisions?, project?, tensions?}` | a dry run by default, with `tensions`: every tension of this meeting with the tasks and decisions it came to, and their `task_info`. `tensions: [{id, outcome, text?}]` gives each an outcome (`decision` with its words unless one was said live, `tasks`, `info`, `open`). With `write: true`: the live events go into the file, `meeting_close.py` writes the action items as tasks and stamps `closed:`, each tension's outcome is ticked in the level's list (`open` carries it to the series' next meeting), `tasks.py` moves the reported tasks the person picked (`done`, `back` to active), and with `decisions: true` the decisions become new lines of the project's `reasoning/general.jsonl`. It never pushes: `push` lists the levels whose files wait for `POST /api/push` with `confirm: true` |
 | `GET /api/presence` | per hive, the newest `refs/presence/{handle}` the sync engine fetched (a GET never fetches): `online`, `away` or `offline`; the consents and whether the person opted in |
 
 - **Live meetings are hive meetings.** Each person writes only their own file; the app merges everyone's. Under the
@@ -352,7 +360,8 @@ top like the current phase, the last day's runs counter-clockwise and the next d
 ## Team (area A6)
 
 `scripts/app_area_team.py` and `web/src/views/team/`: the lounge (`/lounge`), the Team view (`/team`) and
-notifications (`/notifications`, the header's "Enable notifications", a section in Settings).
+notifications (the header's "Enable notifications", a section in Settings, and the Notifications page's *In this
+window* and *Settings* sections below what waits for the person).
 
 | Route | What |
 |---|---|
@@ -387,22 +396,41 @@ notifications (`/notifications`, the header's "Enable notifications", a section 
 script the live session runs (`agent-start`, `agent-done`, `reply`; `--help` lists them).
 
 - **Threads:** `GET /api/ai/threads`, `GET /api/ai/thread?id=`. One file per thread in the flowie's `app/threads/`,
-  kept by the server's `POST /api/claude/ask` (a background `claude -p` run, read-only tools, the answer streamed on
-  `/api/jobs/{id}/stream`) and by `POST /api/ai/session`, which asks the live session instead: it appends
-  `/neuroflow:app --ask {thread}` to the bridge, and the session's answer comes back through `reply`.
-- **Ask bubbles:** the app's Ask button (`a`) sends what the person is looking at (the view, the open task) as the
-  question's `context`.
+  kept by the server's `POST /api/ai/request` (a background `claude -p` run, read-only tools, the answer streamed on
+  `/api/jobs/{id}/stream`; a thread's next request resumes its Claude session) and by `POST /api/ai/session`, which
+  asks the live session instead: it appends `/neuroflow:app --ask {thread}` to the bridge, and the session's answer
+  comes back through `reply`. `POST /api/claude/ask` (answer only) stays for older windows.
+- **The Claude panel:** the app's *Ask Claude* button (`a`) opens one field and one *Send* (`ctrl+enter`); there is no
+  choice between asking and giving a task. The request carries what the person is looking at (the view, the open
+  task, a meeting's file) as its `context`, and Claude decides what it needs (**One request** below). *Send to Claude
+  Code* puts the same request in the live session (`POST /api/ai/session`); *Send to glia {name}* puts it in a glia's
+  inbox; for a flowie or hive task, *Mark done* and *Archive* are the board's own `POST /api/tasks/move`, no run.
 - **Claude on any object:** every object element carries `data-ask`, the JSON `{kind, id, level?, project?, title}`
   with `kind` one of `task`, `stop`, `page`, `figure`, `run`, `decision`, `person`, `item`, `finding` (`project` is a
   local project's card id, never a path). Its hover or focus *Claude* button, or `a` on the focused object, opens the
-  ask panel about it. *Ask* sends it as `context.object` on `POST /api/claude/ask` and `POST /api/ai/session`; both
-  check it (`ask_object`: a known kind, an id of at most 200 characters, a one-line title of at most 300, no file
-  path anywhere; 400 otherwise) and the background run's prompt names it. *Give a task* sends
-  `POST /api/ai/give`: a project task as `{project?, slug, to: "auto"}`, a task on the flowie or a hive board as
-  `{title: <the request>, object, to: "auto"}` (a board run, below), anything else as
-  `{title: <instruction>, notes: <the object as text>, object, to: "auto"}`, and shows the answer's `route`. For a
-  flowie or hive task the panel also offers *Mark done* and *Archive*: the board's own `POST /api/tasks/move`, no run.
-- **Board runs:** a request about a task on the flowie or a hive board changes that task on its own board. A short
+  Claude panel about it, and the request sends it as `context.object`. Every route that takes it checks it
+  (`ask_object`: a known kind, an id of at most 200 characters, a one-line title of at most 300, no file path
+  anywhere; 400 otherwise) and the background run's prompt names it.
+- **One request:** `POST /api/ai/request {prompt, context?, thread?}` starts a read-only run (`start_job`: Read, Glob
+  and Grep, no worktree, at most 12 turns) whose prompt names the boards of this window (`project`, `flowie`,
+  `hive:{folder}`), each hive's roster from `members.md`, the task file and columns of a flowie or hive task it is
+  about, and the meeting of an agenda item. Claude answers in the person's language and, only when the request asks
+  for a change, ends with `## Actions`, one line each, at most 10 (`parse_actions`; anything else is dropped):
+  `add [level] <title> [@owner] [due:YYYY-MM-DD]` (a new task in the board's `inbox`), `give <title>` (real work in
+  the project for Claude, at most 2), and for a flowie or hive task it is about `move <column>`, `archive`,
+  `set <field>=<value>`, `unset <field>`, `note <line>`. The app applies them in order (`apply_actions`), each through
+  the board's own write path (`app_server.task_write`: `tasks.py`, the commit, the sync and its push rules) or the
+  give path (`give`: a project task as itself, anything else as a new project task with the request in its notes, to
+  the live session or the background queue). An owner must be a handle or a unique name on the hive's roster;
+  `@agent` is never an `add`. Each line answers *done* (where) or *not done* (why), and the thread keeps the answer
+  (the `## Actions` section shown as *Done in the app*).
+- **Requests from a hive meeting:** a request about an agenda item of a hive meeting (`kind: stop`, `level:
+  hive:{folder}`, `context.meeting` the file) puts a task it asks for in that hive's `inbox`, never on a project or a
+  flowie board (any other level is *not done*); the owner comes from the roster, and the task gets `source:
+  hive:meetings/{file}` while the meeting's `linked_tasks` gets the task (`task_from_item`, then `link_task` of
+  `app_area_meetings.py`). A `give` from a meeting is project work for Claude, not a meeting task.
+- **Board runs:** `POST /api/ai/give` with a task on the flowie or a hive board as its `object` (the older path; the
+  panel now sends one request) changes that task on its own board. A short
   read-only run (`start_job`: Read, Glob and Grep, no worktree, no project task, no queue item) gets the task's file,
   the board's columns and the request, and ends with `## Summary` and `## Board actions`, one line each: `move
   <column>`, `archive`, `set <field>=<value>`, `unset <field>`, `note <line>`, `add <title>` (a new task on the same
@@ -445,8 +473,8 @@ script the live session runs (`agent-start`, `agent-done`, `reply`; `--help` lis
   look at the bridge and `app.py session-end` removes it when the session ends (commands/app.md → The bridge). The
   server reads the folder of `cwd` up to its project; a heartbeat older than 30 s does not count.
 - **Give:** `POST /api/ai/give` is the one way the app's *Give to Claude* sends a task (the board's `Shift+A`, the card
-  menu, the task drawer): it says where the task went, and the dialog and the menu say it before sending. A task the
-  agent has open answers 409 `queued`, as `assign` does.
+  menu, the task drawer) and the path a request's `give` lines take: it says where the task went, and the dialog and
+  the menu say it before sending. A task the agent has open answers 409 `queued`, as `assign` does.
 - **The daily budget:** `POST /api/ai/agent/settings {parallel?, agent_budget_usd_day?}` keeps both in the
   machine-local queue file (`null` or `0`: no budget). While the runs of the local day (runs.jsonl) cost the budget or
   more, the pump starts nothing in the background (`held: budget` in the answers) and a run gets `--max-budget-usd`
@@ -456,6 +484,6 @@ script the live session runs (`agent-start`, `agent-done`, `reply`; `--help` lis
   with its project's badge (and its machine's, for an item of another machine), the live sessions, the day's spending and the
   controls for `parallel` and the budget. A row of another project acts with its `project`.
 - **Never:** a run on the person's branch, a push, a commit by the model, a write by the model to the flowie or a
-  hive (a board run's actions are the app's writes, on the one task asked about), an agent run that starts on its own
+  hive (a request's or a board run's actions are the app's writes, checked line by line), an agent run that starts on its own
   from a task that arrived by pull. Every AI route answers 403 on a shared screen, and every
   GET only reads.

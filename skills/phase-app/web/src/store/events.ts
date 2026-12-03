@@ -13,7 +13,7 @@ import { removeLocal } from './tasks'
 import { refreshAfter } from '../views/knowledge/data'
 
 export const live = signal<'connecting' | 'open' | 'closed'>('connecting')
-/** Finished background jobs seen in this window, for the inbox. */
+/** Finished background jobs seen in this window, for the Notifications page. */
 export const jobItems = signal<InboxItem[]>([])
 
 /** Removes what the event says was removed; null when cards changed and the board must be reread. */

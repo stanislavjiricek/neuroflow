@@ -13,20 +13,30 @@ Routes (app_areas.py loads them; the server's own /api/meetings and /api/meeting
                                            date's meeting file from the template (once)
     POST /api/meetings/series              a series added or updated in meetings/config.json (meeting_series.py define)
     GET  /api/meetings/detail?level=&file= one meeting: its agenda as stops (Updates and Tensions, the `[level:slug]`
-                                           lines with each task's column now; the action items), notes, decisions,
-                                           and `rounds`: every agenda round in order with all its content as blocks
-                                           (the projector's slides), Updates also by person (names from members.md)
+                                           lines with each task's column now; the level's tensions for this meeting
+                                           from meetings/tensions.md; the action items), notes, decisions, the
+                                           parked tensions, the roster (`people`), and `rounds`: every agenda round in
+                                           order with all its content as blocks (the projector's slides), Updates also
+                                           by person (names from members.md), Tensions with this meeting's tensions
     GET  /api/meetings/live?level=&file=   a live hive meeting: everyone's events merged, who is in it now, the
-                                           presenter and the position the others may follow
+                                           presenter and the position the others may follow, what each tension came
+                                           to (`outcomes`) and the tasks named (`task_info`)
     POST /api/meetings/live                one event, appended to the person's own app/live/{meeting}/{handle}.jsonl
-                                           through app.engine.append (the live-sync category `live`)
-    POST /api/meetings/task                a task from a meeting item, through tasks.py (meeting_item, meeting_note)
+                                           through app.engine.append (the live-sync category `live`); a tension is a
+                                           line in meetings/tensions.md for this meeting instead (meeting_tensions.py),
+                                           and an action with an owner (`→ @handle`) is a hive inbox task at once
+    POST /api/meetings/tension             a tension at a level (`text`, for this meeting `file`, a `series`, or
+                                           parked `draft`), or `action: park|bring` with its `id` (meeting_tensions.py)
+    POST /api/meetings/task                a task from a meeting item, through tasks.py (meeting_item, meeting_note); a
+                                           hive meeting's go to that hive's inbox, nowhere else
     POST /api/meetings/close               dry run by default; with `write: true` the live events go into the meeting
                                            file, meeting_close.py writes the action items as tasks, tasks.py moves the
-                                           reported tasks, and (with `decisions: true`) the decisions are appended to
-                                           reasoning/general.jsonl. Nothing is pushed here: what waits for a shared
-                                           repository is named in `push`, and leaves only through POST /api/push with
-                                           `confirm: true` (EGRESS-CONFIRM).
+                                           reported tasks, each tension of this meeting gets its outcome (`tensions`:
+                                           decision, tasks, information only, or still open for the next meeting) and
+                                           is ticked in meetings/tensions.md, and (with `decisions: true`) the
+                                           decisions are appended to reasoning/general.jsonl. Nothing is pushed here:
+                                           what waits for a shared repository is named in `push`, and leaves only
+                                           through POST /api/push with `confirm: true` (EGRESS-CONFIRM).
     GET  /api/presence                     who is online in each hive: refs/presence/{handle} as the sync engine last
                                            fetched them, newest per person; no history, no statistics
 
@@ -59,7 +69,9 @@ from app_data import DataError, script  # noqa: E402
 KINDS = ("join", "leave", "note", "action", "decision", "tension", "goto", "present", "start", "end", "task")
 TEXT_KINDS = ("note", "action", "decision", "tension")
 HANDLE_RE = re.compile(r"^[A-Za-z0-9-]{1,39}$")
-STOP_RE = re.compile(r"^[uta]\d{1,5}$")
+STOP_RE = re.compile(r"^(?:[uta]\d{1,5}|t-[0-9a-f]{8})$")  # an agenda line, or a tension of tensions.md
+TENSION_RE = re.compile(r"^t-[0-9a-f]{8}$")
+OUTCOMES = ("decision", "tasks", "info", "open")
 # a projector slide (Projector.tsx slides.ts): a round r{line}, its later parts, a person or tension in it, the actions
 SLIDE_RE = re.compile(r"^(?:r\d{1,5}(?:-[a-z0-9][a-z0-9-]{0,60})?|actions(?:-\d{1,3})?)$")
 REF_RE = re.compile(r"^(project|flowie|hive):[a-z0-9][a-z0-9-]{0,80}$")
@@ -571,17 +583,27 @@ def detail(app, ctx, query, body) -> dict:
 
     notes = [line.strip() for _, line in section_lines(lines, "Notes") if line.strip()]
     decisions = [t for _, line in section_lines(lines, "Decisions") if (t := bullet_text(line))]
-    open_tensions = []
-    tensions = lv.root / "meetings" / "tensions.md"
-    for i, line in enumerate((app_data.read_text(tensions) or "").splitlines()):
-        match = mc.CHECKBOX_RE.match(line)
-        if match and match.group(1) == " ":
-            open_tensions.append({"line": i + 1, "text": match.group(2)})
+    # the one list of tensions (#286): this meeting's open entries of meetings/tensions.md, after the agenda's own
+    # Tensions lines; an agenda line that only copies an entry (an older --prepare) is that entry
+    entries, parked = tensions_here(app, lv, path)
+    copies = tension_copies(entries)
+    stops = [s for s in stops if not (s["kind"] == "tension" and not s.get("ref") and s["text"].lower() in copies)]
+    stops += [tension_stop(e) for e in entries]
 
     fm = frontmatter(app_data.read_text(path) or "")
     linked = fm.get("linked_tasks") if isinstance(fm.get("linked_tasks"), list) else []
     hive_root = lv.root if lv.kind == "hive" else roots.get("hive")
-    rounds = rounds_of(lines, lv, columns, roster(hive_root), mc)
+    names = roster(hive_root)
+    rounds = rounds_of(lines, lv, columns, names, mc)
+    if entries:
+        blocks = [tension_block(e) for e in entries]
+        round_ = next((r for r in rounds if r["kind"] == "tension"), None)
+        if round_ is None:  # no Tensions round on the agenda: the meeting's tensions still have one
+            rounds.append({"id": "r0", "line": 0, "heading": "Tensions", "kind": "tension", "minutes": None,
+                           "blocks": blocks, "people": []})
+        else:
+            round_["blocks"] = [b for b in round_["blocks"] if not (b["type"] == "bullet" and not b.get("ref")
+                                                                    and b["text"].lower() in copies)] + blocks
     if ctx.screen:  # a shared screen: nothing private, ever
         for r in rounds:
             r["blocks"] = [b for b in r["blocks"] if not b["private"]]
@@ -616,9 +638,84 @@ def detail(app, ctx, query, body) -> dict:
         "template": base.get("template"), "live": base.get("live"), "private": lv.kind == "flowie",
         "stops": stops + [i for i in items if not i["done"]],
         "agenda": agenda, "rounds": rounds, "items": items, "notes": notes, "decisions": decisions,
-        "open_tensions": [] if ctx.screen and lv.kind == "flowie" else open_tensions,
+        "parked": [] if base.get("closed") else [{k: e[k] for k in ("id", "text", "by", "date")} for e in parked],
+        "people": [{"handle": h, "name": n} for h, n in sorted(names.items(), key=lambda kv: kv[1].lower())],
         "linked_tasks": [str(ref) for ref in linked], "can_live": lv.kind == "hive", "screen": ctx.screen,
     }
+
+
+# ── the level's tensions (meetings/tensions.md, meeting_tensions.py) ──────────────────────────────
+
+def tensions_here(app, lv: app_data.Level, path: Path) -> tuple[list[dict], list[dict]]:
+    """This meeting's open tensions and the level's parked ones."""
+    mt = script("meeting_tensions")
+    try:
+        here, parked = mt.for_meeting(lv.root, path.name, app.data.today())
+    except (mt.UsageError, ValueError):
+        return [], []
+    return [asdict(e) for e in here], [asdict(e) for e in parked]
+
+
+def tension_copies(entries: list[dict]) -> set[str]:
+    """How an agenda line that copies an entry reads (`{text} — @handle`, or the text alone), lower case."""
+    out = set()
+    for e in entries:
+        out.add(e["text"].lower())
+        if e["by"]:
+            out.add(f"{e['text']} — @{e['by']}".lower())
+            out.add(f"{e['text']} - @{e['by']}".lower())
+    return out
+
+
+def tension_stop(e: dict) -> dict:
+    return {"id": e["id"], "kind": "tension", "line": 0, "text": e["text"], "by": e["by"], "date": e["date"],
+            "owner": None, "entry": True, "private": False}
+
+
+def tension_block(e: dict) -> dict:
+    return {"type": "bullet", "text": e["text"], "depth": 0, "line": 0, "key": e["id"], "tension": e["id"],
+            "by": e["by"], "owner": None, "private": False}
+
+
+def tension_write(app, ctx, query, body) -> dict:
+    """A tension at a level, through meeting_tensions.py: `text` (for the meeting `file`, a `series`, or parked with
+    `draft: true`), or `action: park|bring` with the tension's `id` (bring: for the meeting `file`)."""
+    lv = level_of(app, ctx, body.get("level"))
+    if lv.kind not in ("project", "flowie", "hive"):
+        raise DataError(400, "tensions live at the project, the flowie or a hive")
+    action = body.get("action") or "add"
+    if action not in ("add", "park", "bring"):
+        raise DataError(400, "action is add, park or bring")
+    if ctx.screen and action != "add":
+        raise DataError(403, "not on a shared screen: park a tension from your own window")
+    file = body.get("file")
+    stem = meeting_path(lv, file).stem if file is not None else None
+    mt = script("meeting_tensions")
+    with app.engine.locked(app.sync_key(lv)):
+        try:
+            if action == "add":
+                if body.get("draft") is not None and not isinstance(body.get("draft"), bool):
+                    raise DataError(400, "draft is true or false")
+                series = body.get("series")
+                if series is not None and not isinstance(series, str):
+                    raise DataError(400, "series must be a series slug")
+                card = app.data.card_of(ctx.root)[0] if ctx.root is not None and lv.kind != "project" else None
+                result = mt.add(lv.root, one_line(body.get("text"), "text", mt.TEXT_MAX), app.data.handle(),
+                                app.data.today().isoformat(), card, None if body.get("draft") else stem,
+                                None if body.get("draft") or stem else series, body.get("draft") is True)
+            elif action == "park":
+                result = mt.park(lv.root, body.get("id"))
+            else:
+                result = mt.bring(lv.root, body.get("id"), stem)
+        except mt.Finding as exc:
+            raise DataError(404 if "no tension" in str(exc) else 409, str(exc), str(exc)) from exc
+        except (mt.UsageError, ValueError) as exc:
+            raise DataError(400, str(exc)) from exc
+        sync = record(app, lv, result["written"], f"meeting: tension {action}", "live" if lv.kind == "hive" else None) \
+            if result["written"] else {"sync": "none", "needs_push": False}
+    app.data.invalidate(lv)
+    app.poll([lv])
+    return {"level": lv.key, "action": action, "tension": result["tension"], **sync}
 
 
 # ── live meetings ───────────────────────────────────────────────────────────────────────────────
@@ -690,21 +787,35 @@ def merge_live(events: list[dict]) -> dict:
             tasks[e["of"]] = e["ref"]  # the newest; a tension can have several, all in made[]
             made.setdefault(e["of"], []).append(e["ref"])
         elif kind in lists and e.get("text"):
-            lists[kind].append({k: e[k] for k in ("id", "by", "at", "text") if k in e})
+            lists[kind].append({k: e[k] for k in ("id", "by", "at", "text", "of") if k in e})
     on = [h for h, v in presenting.items() if v]
     presenter = None
     if on:  # the one who started presenting last
         presenter = max(on, key=lambda h: max(e["at"] for e in events if e["by"] == h and e["kind"] == "present"))
     for row in lists["action"]:  # an action item is one task
         row["task"] = tasks.get(row["id"])
-    for row in lists["tension"]:  # a tension talked through can end in several
+    for row in lists["tension"]:  # a tension talked through can end in several (an older app's live `t:` line)
         row["tasks"] = made.get(row["id"], [])
         row["task"] = tasks.get(row["id"])
+    # what each tension came to (#288): the tasks made from it, and the decisions and actions said while it was the
+    # one talked about (`of`), so the view lists them under it
+    outcomes: dict[str, dict] = {}
+    legacy = {t["id"] for t in lists["tension"]}
+    for of, refs in made.items():
+        if (of.startswith("t") and STOP_RE.match(of)) or of in legacy:
+            outcomes.setdefault(of, {"tasks": [], "decisions": [], "actions": []})["tasks"] = list(dict.fromkeys(refs))
+    for kind, key in (("decision", "decisions"), ("action", "actions")):
+        for row in lists[kind]:
+            if row.get("of"):
+                got = outcomes.setdefault(row["of"], {"tasks": [], "decisions": [], "actions": []})
+                got[key].append(row)
+                if row.get("task") and row["task"] not in got["tasks"]:  # an action said about it became a task
+                    got["tasks"].append(row["task"])
     return {"here": sorted(h for h, v in here.items() if v), "presenter": presenter,
             "position": positions.get(presenter) if presenter else None, "positions": positions,
             "state": "ended" if ended else "running" if started else "idle", "started": started, "ended": ended,
             "notes": lists["note"], "actions": lists["action"], "decisions": lists["decision"],
-            "tensions": lists["tension"], "tasks": tasks}
+            "tensions": lists["tension"], "tasks": tasks, "made": made, "outcomes": outcomes}
 
 
 def live_state(app, ctx, query, body) -> dict:
@@ -712,10 +823,35 @@ def live_state(app, ctx, query, body) -> dict:
     path = meeting_path(lv, q(query, "file"))
     if lv.kind != "hive":
         return {"level": lv.key, "file": path.name, "available": False, "me": app.data.handle(),
-                "consent": consent(app, lv), "events": [], **merge_live([])}
+                "consent": consent(app, lv), "events": [], **merge_live([]), "task_info": {}}
     events = read_live(lv, path)
+    merged = merge_live(events)
+    refs = [ref for refs in merged["made"].values() for ref in refs]
     return {"level": lv.key, "file": path.name, "meeting": path.stem, "available": True, "me": app.data.handle(),
-            "consent": consent(app, lv), "events": events[-500:], **merge_live(events)}
+            "consent": consent(app, lv), "events": events[-500:], **merged,
+            "task_info": task_info(app, ctx, lv, refs)}
+
+
+def task_info(app, ctx, lv: app_data.Level, refs: list[str]) -> dict:
+    """Each task a meeting names, as its board has it now: level, title, owner and column, or `missing` when no file
+    has that slug (#286). A flowie task is the person's own: never on a shared screen."""
+    tk = script("tasks")
+    roots = roots_for(app, ctx, lv)
+    out: dict[str, dict] = {}
+    for ref in dict.fromkeys(refs):
+        level, _, slug = ref.partition(":")
+        root = roots.get(level)
+        if root is None or not REF_RE.match(ref):
+            continue
+        try:
+            path = tk.locate(root / "tasks", slug)
+        except (tk.Finding, OSError):
+            out[ref] = {"level": level, "missing": True}
+            continue
+        fm = tk.frontmatter(app_data.read_text(path) or "")
+        out[ref] = {"level": level, "title": str(fm.get("title") or slug), "owner": fm.get("owner") or None,
+                    "column": path.parent.name, "missing": False}
+    return out
 
 
 def append_live(app, lv: app_data.Level, path: Path, row: dict) -> dict:
@@ -750,9 +886,16 @@ def live_append(app, ctx, query, body) -> dict:
     kind = body.get("kind")
     if kind not in KINDS or kind == "task":
         raise DataError(400, f"kind is one of {', '.join(k for k in KINDS if k != 'task')}")
+    if kind == "tension":  # one list of tensions (#286): a line in meetings/tensions.md, for this meeting
+        return tension_write(app, ctx, query, {"level": lv.key, "file": path.name, "text": body.get("text")})
     row: dict = {"v": 1, "at": utc_iso(app), "kind": kind}
     if kind in TEXT_KINDS:
         row["text"] = one_line(body.get("text"), "text")
+        of = body.get("of")
+        if of is not None:  # the tension (or agenda item) it was said about: listed under it (#288)
+            if not isinstance(of, str) or not (STOP_RE.match(of) or EVENT_ID_RE.match(of)):
+                raise DataError(400, "of must be an agenda stop or a live event id")
+            row["of"] = of
     elif kind == "goto":
         item = body.get("item")
         if not isinstance(item, str) or not (STOP_RE.match(item) or SLIDE_RE.match(item)):
@@ -760,7 +903,34 @@ def live_append(app, ctx, query, body) -> dict:
         row["item"] = item
     elif kind == "present":
         row["on"] = body.get("on") is not False
-    return append_live(app, lv, path, row)
+    answer = append_live(app, lv, path, row)
+    if kind == "action":  # an action with an owner is that person's task at once, in the hive inbox (#285)
+        mc = script("meeting_close")
+        item = mc.Item(line=0, text=row["text"])
+        mc.parse_item(item, lambda _level: mc.DEFAULT_COLUMNS, "hive")
+        if item.owner and item.action != "error":
+            fields = {"title": item.title, "owner": item.owner, **({"due": item.due} if item.due else {})}
+            if row.get("of"):
+                fields["meeting_note"] = f"from the tension: {tension_text(app, lv, path, row['of'])}"[:300]
+            try:
+                answer["task"] = make_task(app, ctx, lv, path, lv, fields, answer["event"]["id"], None)
+            except DataError as exc:
+                answer["task_error"] = exc.message if hasattr(exc, "message") else str(exc)
+        elif item.action == "error":
+            answer["task_error"] = item.message
+    return answer
+
+
+def tension_text(app, lv: app_data.Level, path: Path, of: str) -> str:
+    """The words of the tension an id names: an entry of tensions.md, an agenda line or a live line."""
+    if TENSION_RE.match(of):
+        entries, _ = tensions_here(app, lv, path)
+        return next((e["text"] for e in entries if e["id"] == of), of)
+    if STOP_RE.match(of):
+        lines, _ = lines_of(path)
+        number = int(of[1:])
+        return bullet_text(lines[number - 1]) if 0 < number <= len(lines) else of
+    return next((e.get("text") or of for e in read_live(lv, path) if e["id"] == of), of)
 
 
 # ── POST /api/meetings/task ─────────────────────────────────────────────────────────────────────
@@ -777,34 +947,48 @@ def record(app, lv: app_data.Level, paths: list[str], message: str, category: st
 
 
 def task_from_item(app, ctx, query, body) -> dict:
-    """A task from a meeting item, written by tasks.py add with the meeting keys; it waits like any new task."""
+    """A task from a meeting item, written by tasks.py add with the meeting keys; it waits like any new task. A hive
+    meeting's task goes to that hive's inbox and nowhere else (#289): the board and column asked for do not count."""
     meeting_lv = level_of(app, ctx, body.get("level"))
     path = meeting_path(meeting_lv, body.get("file"))
-    target = level_of(app, ctx, body.get("task_level") or meeting_lv.key)
-    tk = script("tasks")
+    target = meeting_lv if meeting_lv.kind == "hive" else level_of(app, ctx, body.get("task_level") or meeting_lv.key)
     fields: dict = {"title": one_line(body.get("title"), "title", 200)}
     for name in ("owner", "due", "meeting_item", "meeting_note"):
         value = body.get(name)
         if value not in (None, ""):
             fields[name] = value
+    item = body.get("item")
+    if item is not None and (not isinstance(item, str) or not (STOP_RE.match(item) or EVENT_ID_RE.match(item))):
+        raise DataError(400, "item must be an agenda stop or a live event id")
+    column = body.get("column")
+    return make_task(app, ctx, meeting_lv, path, target, fields, item, column if isinstance(column, str) else None)
+
+
+def make_task(app, ctx, meeting_lv: app_data.Level, path: Path, target: app_data.Level, fields: dict,
+              item: str | None, column: str | None) -> dict:
+    """One task out of a meeting, through tasks.py add: its `source` is the meeting file, so --close finds it as
+    `exists`; in a hive meeting it goes to the hive inbox; elsewhere into `ready` when it has an owner (the meeting
+    decided who does it, #282), else `inbox`. A live meeting's item gets a `task` event naming it."""
+    tk = script("tasks")
+    if meeting_lv.kind == "hive":
+        target, column = meeting_lv, "inbox"
+    elif column is None and fields.get("owner") and "ready" in tk.columns_of(target.root / "tasks"):
+        column = "ready"
+    fields = dict(fields)
     if target.kind != "project" and ctx.root is not None:
         card, _, _ = app.data.card_of(ctx.root)
         if card:
             fields["project"] = card
-    item = body.get("item")
-    if item is not None and (not isinstance(item, str) or not (STOP_RE.match(item) or EVENT_ID_RE.match(item))):
-        raise DataError(400, "item must be an agenda stop or a live event id")
     fm = frontmatter(app_data.read_text(path) or "")
     title = str(fm.get("title") or path.stem)
     when = str(fm.get("date") or "")[:10]
     notes = f"From meeting {json.dumps(title, ensure_ascii=False)}" + (f" ({when})." if when else ".")
-    column = body.get("column")
     key = app.sync_key(target)
     today = app.data.today().isoformat()
     with app.engine.locked(key):
         try:
-            change = tk.add(target.kind, target.root, fields, today, column if isinstance(column, str) else None,
-                            notes, commit=False)
+            change = tk.add(target.kind, target.root, fields, today, column, notes, commit=False,
+                            source=f"{meeting_lv.kind}:meetings/{path.name}")
         except tk.Finding as exc:
             raise DataError(409, str(exc), str(exc)) from exc
         except tk.UsageError as exc:
@@ -858,13 +1042,18 @@ def insert_lines(lines: list[str], heading: str, new: list[str], level: int = 2,
     return lines
 
 
-def merged_lines(lines: list[str], live: dict) -> tuple[list[str], dict]:
+def merged_lines(lines: list[str], live: dict, records: list[str] | None = None,
+                 more_decisions: list[str] | None = None, legacy: dict[str, str] | None = None) -> tuple[list[str], dict]:
     """The meeting file with the live events in place: notes, decisions, action items (done when a task exists)
-    and new tensions."""
+    and the tensions with what they came to (`records`, and an older app's live tensions with their `legacy`
+    outcome)."""
+    legacy = legacy or {}
     notes = [f"[{hhmm(n['at'])}] {n['text']} — @{n['by']}" for n in live["notes"]]
-    decisions = [f"- {d['text']}" for d in live["decisions"]]
+    decisions = [f"- {d['text']}" for d in live["decisions"]] + [f"- {d}" for d in more_decisions or []]
     actions = [f"- [x] {a['text']} ({a['task']})" if a.get("task") else f"- [ ] {a['text']}" for a in live["actions"]]
-    tensions = [f"- {t['text']} — @{t['by']}" + (f" ({', '.join(t['tasks'])})" if t.get("tasks") else "") for t in live["tensions"]]
+    tensions = [f"- {t['text']} — @{t['by']}" + (f" ({', '.join(t['tasks'])})" if t.get("tasks") else "")
+                + (f" → {legacy[t['id']]}" if t["id"] in legacy else "") for t in live["tensions"]]
+    tensions += records or []
     out = lines
     if tensions:
         out = insert_lines(out, "Tensions", tensions, 3, "Agenda")
@@ -874,7 +1063,54 @@ def merged_lines(lines: list[str], live: dict) -> tuple[list[str], dict]:
         out = insert_lines(out, "Decisions", decisions)
     if actions:
         out = insert_lines(out, "Action Items", actions)
-    return out, {"notes": len(notes), "decisions": len(decisions), "actions": len(actions), "tensions": len(tensions)}
+    return out, {"notes": len(notes), "decisions": len(live["decisions"]), "actions": len(actions),
+                 "tensions": len(live["tensions"])}
+
+
+def tension_list(entries: list[dict], live: dict) -> list[dict]:
+    """The tensions a close gives an outcome: this meeting's entries of tensions.md and an older app's live `t:`
+    lines, each with the tasks made from it and the decisions said about it."""
+    out = []
+    for e in entries:
+        got = live["outcomes"].get(e["id"], {})
+        out.append({"id": e["id"], "text": e["text"], "by": e["by"], "legacy": False, "tasks": got.get("tasks", []),
+                    "decisions": [d["text"] for d in got.get("decisions", [])]})
+    for t in live["tensions"]:
+        got = live["outcomes"].get(t["id"], {})
+        out.append({"id": t["id"], "text": t["text"], "by": t["by"], "legacy": True, "tasks": t.get("tasks", []),
+                    "decisions": [d["text"] for d in got.get("decisions", [])]})
+    return out
+
+
+def tension_choices(body: dict, tensions: list[dict]) -> dict[str, dict]:
+    """`tensions: [{id, outcome, text?}]` checked: an outcome of OUTCOMES for a tension of this meeting; a decision
+    needs its words unless decisions were said about it live."""
+    given = body.get("tensions") or []
+    if not isinstance(given, list):
+        raise DataError(400, "tensions is a list of {id, outcome, text?}")
+    known = {t["id"]: t for t in tensions}
+    out: dict[str, dict] = {}
+    for row in given:
+        if not isinstance(row, dict) or row.get("id") not in known or row.get("outcome") not in OUTCOMES:
+            raise DataError(400, f"each tension is {{id, outcome: {'|'.join(OUTCOMES)}, text?}} for a tension of this meeting")
+        text = row.get("text")
+        text = one_line(text, "decision", 500) if isinstance(text, str) and text.strip() else None
+        if row["outcome"] == "decision" and not text and not known[row["id"]]["decisions"]:
+            raise DataError(400, f"say the decision on “{known[row['id']]['text']}”")
+        out[row["id"]] = {"outcome": row["outcome"], "text": text}
+    return out
+
+
+def outcome_words(tension: dict, choice: dict) -> str | None:
+    """How tensions.md and the meeting file record what a tension came to; None while it stays open."""
+    kind = choice["outcome"]
+    if kind == "decision":
+        return "decision: " + (choice["text"] or "; ".join(tension["decisions"]))
+    if kind == "tasks":
+        return "tasks: " + ", ".join(tension["tasks"]) if tension["tasks"] else "tasks"
+    if kind == "info":
+        return "information only"
+    return None
 
 
 def rel_to(path: str | Path, roots: list[Path]) -> str:
@@ -896,7 +1132,26 @@ def close(app, ctx, query, body) -> dict:
     mc = script("meeting_close")
     lines, newline = lines_of(path)
     live = merge_live(read_live(lv, path)) if lv.kind == "hive" else merge_live([])
-    merged, counts = merged_lines(lines, live)
+    entries, _ = tensions_here(app, lv, path)
+    tensions = tension_list(entries, live)
+    choices = tension_choices(body, tensions)
+    records, more_decisions, legacy, ticks, carries = [], [], {}, [], []
+    for t in tensions:
+        choice = choices.get(t["id"])
+        if choice is None:
+            continue
+        words = outcome_words(t, choice)
+        if choice["outcome"] == "decision" and choice["text"]:
+            more_decisions.append(choice["text"])
+        if t["legacy"]:
+            if words:
+                legacy[t["id"]] = words
+        elif words:
+            records.append(f"- {t['text']}" + (f" — @{t['by']}" if t["by"] else "") + f" → {words}")
+            ticks.append((t["id"], words))
+        else:
+            carries.append(t["id"])
+    merged, counts = merged_lines(lines, live, records, more_decisions, legacy)
     roots = roots_for(app, ctx, lv)
     today = app.data.today().isoformat()
     argv = [str(path), "--home", str(app.home), "--today", today, "--json"]
@@ -924,14 +1179,34 @@ def close(app, ctx, query, body) -> dict:
     decisions = [t for _, line in section_lines(merged, "Decisions") if (t := bullet_text(line))]
     fm = frontmatter("\n".join(lines))
     answer = {"level": lv.key, "file": path.name, "merge": counts, "decisions": decisions, "written": False,
-              "can_log_decisions": ctx.root is not None, "push": [], "moves": [], "logged": 0}
+              "can_log_decisions": ctx.root is not None, "push": [], "moves": [], "logged": 0,
+              "tensions": tensions, "task_info": task_info(app, ctx, lv, [r for t in tensions for r in t["tasks"]])}
     if write and plan.errors == 0:
+        for ref in [r for refs in live["made"].values() for r in refs]:  # the tasks made live link to the meeting too
+            if ref not in plan.linked_tasks and not (ctx.screen and ref.startswith("flowie:")):
+                plan.linked_tasks.append(ref)
         try:
             mc.write_plan(plan, meeting, today)
         except mc.UsageError as exc:
             raise DataError(409, str(exc)) from exc
         answer["written"] = True
         written: dict[str, list[str]] = {}
+        if ticks or carries:  # each tension's outcome in the one list (#286), or on to the next meeting
+            mt = script("meeting_tensions")
+            series = series_of_meeting(lv, fm)
+            when = str(fm.get("date") or today)[:10]
+            with app.engine.locked(app.sync_key(lv)):
+                for tid, words in ticks:
+                    try:
+                        mt.outcome(lv.root, tid, words, when)
+                    except (mt.Finding, mt.UsageError):
+                        pass
+                for tid in carries:
+                    try:
+                        mt.carry(lv.root, tid, series)
+                    except (mt.Finding, mt.UsageError):
+                        pass
+            written.setdefault(lv.key, []).append("meetings/tensions.md")
         level_for = {"project": "project", "flowie": "flowie"}
         hive_key = next((k for k, other in app.data.levels(ctx).items() if roots["hive"] is not None
                          and other.kind == "hive" and other.root == roots["hive"]), None)
@@ -976,6 +1251,19 @@ def close(app, ctx, query, body) -> dict:
         plan_json["reported"] = [r for r in plan_json["reported"] if r["level"] != "flowie"]
     answer["plan"] = plan_json
     return answer
+
+
+def series_of_meeting(lv: app_data.Level, fm: dict) -> str | None:
+    """The series a meeting file belongs to (its `template`, when that is a series at its level)."""
+    template = fm.get("template")
+    if not isinstance(template, str) or not template:
+        return None
+    ms = script("meeting_series")
+    try:
+        ms.find_series(lv.root, template)
+    except (ms.Finding, ms.UsageError):
+        return None
+    return template
 
 
 def move_reported(app, ctx, plan, body, hive_key: str | None, today: str) -> list[dict]:
@@ -1111,12 +1399,46 @@ def presence(app, ctx, query, body) -> dict:
     return {"me": app.data.handle(), "opt_in": app_sync.person_presence(app.home), "hives": hives, "people": out}
 
 
+# ── a task linked to its meeting (the AI area's requests from an agenda item) ───────────────────
+
+def link_task(app, lv: app_data.Level, path: Path, ref: str) -> dict:
+    """A task made from the meeting at `path` (task_from_item) linked to it the way meeting_close.py links the tasks
+    it writes: `source: {level}:meetings/{file}` on the task when it is on the meeting's own board, and `ref`
+    (`hive:slug`) in the meeting's `linked_tasks`. Idempotent; recorded like any other write at that level."""
+    tk, mc = script("tasks"), script("meeting_close")
+    kind, _, slug = ref.partition(":")
+    source = f"{lv.kind}:meetings/{path.name}"
+    changed: list[str] = []
+    key = app.sync_key(lv)
+    with app.engine.locked(key):
+        if kind == lv.kind:
+            task = tk.locate(lv.root / "tasks", slug)
+            text = task.read_bytes().decode("utf-8")
+            new = tk.set_keys(text, {"source": source})
+            if new != text:
+                task.write_bytes(new.encode("utf-8"))
+                changed.append(task.relative_to(lv.root).as_posix())
+        raw = path.read_bytes()
+        lines, newline = lines_of(path)
+        merged = mc.update_meeting(lines, [ref], app.data.today().isoformat(), stamp_closed=False)
+        if merged != lines:
+            bom = b"\xef\xbb\xbf" if raw.startswith(b"\xef\xbb\xbf") else b""
+            path.write_bytes(bom + (newline.join(merged) + newline).encode("utf-8"))
+            changed.append(f"meetings/{path.name}")
+        sync = record(app, lv, changed, f"meeting: link {ref} to {path.stem}", None) if changed \
+            else {"sync": "none", "needs_push": False}
+    app.data.invalidate(lv)
+    app.poll([lv])
+    return {"source": source, "ref": ref, **sync}
+
+
 ROUTES = {
     ("GET", "/api/meetings/all"): list_all,
     ("GET", "/api/meetings/detail"): detail,
     ("GET", "/api/meetings/live"): live_state,
     ("POST", "/api/meetings/live"): live_append,
     ("POST", "/api/meetings/task"): task_from_item,
+    ("POST", "/api/meetings/tension"): tension_write,
     ("POST", "/api/meetings/close"): close,
     ("POST", "/api/meetings/occurrence"): occurrence_write,
     ("POST", "/api/meetings/series"): series_write,

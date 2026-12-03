@@ -4,7 +4,8 @@
 //    that meeting's capture runs gives the pane the keys, answered here, so the capture goes on
 //  - the pane shows the meeting's title, when --live started and how long it has run, then UPDATES (● reported,
 //    ▸ now, ○ not yet), TENSIONS (the one under discussion ▸), NEW TASKS (linked_tasks the meeting wrote) and
-//    DECISIONS, all read from the meeting file and read again whenever it changes (its mtime, every LIVE_POLL_MS)
+//    DECISIONS, all read from the meeting file and its level's tensions.md, and read again whenever one of them
+//    changes (their mtimes, every LIVE_POLL_MS)
 //  - next and resolved are Enter on their buttons; each only puts a note in the prompt (`next`, `d: {tension} — `)
 //    for the person to send, as they would type it; r reads the file again, q closes the pane
 // Without the mod, `next` prints the current item (phase-meeting → --live).
@@ -15,10 +16,10 @@ import type { NfLiveMeeting } from '../../../types'
 import type { NfIo } from '../lib/io'
 import { NAV, isPastTypeThrough, paneRows, unfocusedHint } from '../lib/keys'
 import { MARK, fit, isCompact, measuredRows, paneColumns, rememberViewport, rule, widthClass } from '../lib/layout'
-import { currentTension, elapsed, findMeetingFile, itemState, meetingDirs, parseLiveMeeting, resolvedNote, sectionWindow } from '../lib/meetings'
+import { currentTension, elapsed, findMeetingFile, itemState, meetingDirs, parseLiveMeeting, readLiveMeeting, resolvedNote, sectionWindow } from '../lib/meetings'
 import { clockTime } from '../lib/memory'
 import type { NfOptions } from '../lib/options'
-import { join, toSlash } from '../lib/paths'
+import { dirname, join, toSlash } from '../lib/paths'
 import { CAPTURE_FLAG, captureTarget } from './capture'
 
 const scopeAtom = atom({ plugin: 'neuroflow', key: 'scope' } as const, null)
@@ -45,16 +46,23 @@ const isPersonThere = async ($: EngineInterface): Promise<boolean> => (await $.s
 
 const mtimeOf = async ($: EngineInterface, file: string): Promise<number> => (await $.fs.stat(file).catch(() => null))?.mtimeMs ?? 0
 
+/**
+ * The meeting file's mtime plus its level's tensions.md's (0 when that file is missing), so a tension added during the
+ * meeting is read too; 0 when the meeting file gives no mtime (then it is read each time).
+ */
+const stampOf = async ($: EngineInterface, file: string): Promise<number> => {
+  const own = await mtimeOf($, file)
+  return own === 0 ? 0 : own + (await mtimeOf($, join(dirname(file), 'tensions.md')))
+}
+
 /** Reads the meeting file into the pane's state (a missing file leaves what was read last). */
 const reread = async ($: EngineInterface): Promise<void> => {
   const live = await read($, liveAtom)
   if (live === null) return
-  const text = await ioOf($).read(live.file)
-  const mtime = await mtimeOf($, live.file)
+  const view = await readLiveMeeting(ioOf($), live.file, live.slug)
+  const mtime = await stampOf($, live.file)
   const minute = Math.floor((await $.clock.now()) / 60_000)
-  await update($, liveAtom, current =>
-    current === null || current.file !== live.file ? current : { ...current, mtime, minute, view: text === null ? current.view : parseLiveMeeting(text, current.slug) },
-  )
+  await update($, liveAtom, current => (current === null || current.file !== live.file ? current : { ...current, mtime, minute, view: view ?? current.view }))
 }
 
 /** While the pane is open on this meeting: the file read again when it changed, the elapsed time redrawn each minute. */
@@ -63,7 +71,7 @@ const poll = ($: EngineInterface, file: string): void => {
     void (async () => {
       const live = await read($, liveAtom)
       if (live === null || live.file !== file) return
-      const mtime = await mtimeOf($, file)
+      const mtime = await stampOf($, file)
       const minute = Math.floor((await $.clock.now()) / 60_000)
       // A file system that gives no mtime (0) is read each time.
       if (mtime === 0 || mtime !== live.mtime) await reread($)
@@ -139,16 +147,16 @@ export const registerMeeting = (on: On, _opts: NfOptions): void => {
       await $.ui.open({ id: MEETING_PANE, title: 'meeting', focus: true, rows: paneRows('meeting', measuredRows()), columns: paneColumns('meeting') })
       return { text: 'Meeting pane has the keys — Tab to next or resolved and Enter puts the note in the prompt; r reads again, q closes, Esc back to the prompt (the notes go on).' }
     }
-    const text = (await io.read(found.file)) ?? ''
+    const view = (await readLiveMeeting(io, found.file, found.slug)) ?? parseLiveMeeting('', found.slug)
     const now = await $.clock.now()
     const meeting: NfLiveMeeting = {
       slug: found.slug,
       level: found.level,
       file: found.file,
       startedAt: now,
-      mtime: await mtimeOf($, found.file),
+      mtime: await stampOf($, found.file),
       minute: Math.floor(now / 60_000),
-      view: parseLiveMeeting(text, found.slug),
+      view,
     }
     await update($, liveAtom, () => meeting)
     // Beside the prompt, not holding the keys: the person's notes keep going to the capture.

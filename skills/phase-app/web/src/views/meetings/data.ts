@@ -12,7 +12,7 @@ import { requestPush } from '../../store/tasks'
 import { toast } from '../../store/toasts'
 import type {
   CloseResult, LiveKind, LiveResult, LiveState, MeetingDetail, MeetingsAll, OccurrenceAction, OccurrenceResult, Presence,
-  SeriesFields, SeriesResult, TaskFromItem, TaskResult,
+  SeriesFields, SeriesResult, TaskFromItem, TaskResult, TensionOutcomeKind, TensionResult,
 } from './types'
 
 const enc = encodeURIComponent
@@ -38,12 +38,16 @@ export function setOwnStop(level: string, file: string, stop: string | null): vo
   ownStop.value = { ...ownStop.value, [`${level}|${file}`]: stop }
 }
 
-const LIST: Record<string, keyof Pick<LiveState, 'notes' | 'actions' | 'decisions' | 'tensions'>> = {
-  note: 'notes', action: 'actions', decision: 'decisions', tension: 'tensions',
+const LIST: Record<string, keyof Pick<LiveState, 'notes' | 'actions' | 'decisions'>> = {
+  note: 'notes', action: 'actions', decision: 'decisions',
 }
 
-/** One live event: shown at once, written to the person's own file; Undo is not offered (append-only). */
-export function sendLive(level: string, file: string, kind: Exclude<LiveKind, 'task'>, extra: { text?: string; item?: string; on?: boolean } = {}): Promise<LiveResult | null> {
+/**
+ * One live event: shown at once, written to the person's own file; Undo is not offered (append-only). A tension is
+ * a line of the level's meetings/tensions.md for this meeting (the one list, #286); an action with an owner comes
+ * back with its task, made at once in the hive inbox (#285).
+ */
+export function sendLive(level: string, file: string, kind: Exclude<LiveKind, 'task'>, extra: { text?: string; item?: string; on?: boolean; of?: string } = {}): Promise<LiveResult | null> {
   const q = meetingsApi.live(level, file)
   return optimistic<LiveResult>({
     failure: kind === 'goto' ? 'Could not share your position' : `Could not add the ${kind}`,
@@ -54,7 +58,7 @@ export function sendLive(level: string, file: string, kind: Exclude<LiveKind, 't
       const at = new Date().toISOString()
       const next: LiveState = { ...before }
       const list = LIST[kind]
-      if (list && extra.text) next[list] = [...before[list], { id: `pending-${Date.now()}`, by: me, at, text: extra.text, task: null }]
+      if (list && extra.text) next[list] = [...before[list], { id: `pending-${Date.now()}`, by: me, at, text: extra.text, task: null, ...(extra.of ? { of: extra.of } : {}) }]
       if (kind === 'join') next.here = [...new Set([...before.here, me])].sort()
       if (kind === 'leave') next.here = before.here.filter(h => h !== me)
       if (kind === 'present') next.presenter = extra.on === false ? (before.presenter === me ? null : before.presenter) : me
@@ -64,8 +68,34 @@ export function sendLive(level: string, file: string, kind: Exclude<LiveKind, 't
       return () => q.set(before)
     },
     request: () => postJson<LiveResult>('/api/meetings/live', { level, file, kind, ...extra }),
-    done: () => q.invalidate(),
+    done: result => {
+      q.invalidate()
+      if (kind === 'tension') meetingsApi.detail(level, file).invalidate()
+      if (result?.task) {
+        query(boardUrl(result.task.task_level)).invalidate()
+        query('/api/sync').invalidate()
+      }
+      if (result?.task_error) toast(`The action is noted, but no task: ${result.task_error}`, { kind: 'error' })
+    },
   })
+}
+
+/** A tension at a level: for this meeting, parked (`draft`), or a parked one brought back or one parked. */
+export async function tensionWrite(body: { level: string; file?: string; text?: string; draft?: boolean; action?: 'add' | 'park' | 'bring'; id?: string }, quiet = false): Promise<TensionResult | null> {
+  try {
+    const result = await postJson<TensionResult>('/api/meetings/tension', body)
+    invalidate('/api/meetings')
+    query('/api/sync').invalidate()
+    if (!quiet) {
+      const what = body.action === 'park' ? 'Parked' : body.action === 'bring' ? 'Brought to this meeting' : body.draft ? 'Parked a new tension' : 'Added the tension'
+      if (result.sync === 'pending') toast(`${what}: it waits for a push you confirm`, { action: { label: 'Push now', run: () => requestPush(body.level) } })
+      else toast(what)
+    }
+    return result
+  } catch (error) {
+    toast(`Could not change the tension: ${error instanceof Error ? error.message : String(error)}`, { kind: 'error' })
+    return null
+  }
 }
 
 let gotoTimer: ReturnType<typeof setTimeout> | null = null
@@ -99,6 +129,9 @@ export interface CloseChoice {
   done?: string[]
   back?: string[]
   decisions?: boolean
+  /** each tension's outcome (#286): its decision's words, or the tasks made from it, or information only; `open`
+   * carries it on to the next meeting */
+  tensions?: { id: string; outcome: TensionOutcomeKind; text?: string }[]
 }
 
 /** The close: a dry run first, then the write; every level left waiting for a push opens the push dialog. */

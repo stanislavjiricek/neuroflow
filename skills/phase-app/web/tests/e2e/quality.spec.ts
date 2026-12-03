@@ -5,7 +5,7 @@ import AxeBuilder from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
 import { expect, keys, open, settled, test } from './fixtures'
 
-const PATHS = ['/', '/project', '/board', '/board?level=flowie', '/inbox', '/news', '/health', '/settings', '/search']
+const PATHS = ['/', '/project', '/board', '/board?level=flowie', '/notifications', '/news', '/health', '/settings', '/search']
 
 async function axe(page: Page, label: string) {
   await settled(page)
@@ -43,7 +43,7 @@ for (const scheme of ['dark', 'light'] as const) {
   })
 }
 
-test('the keyboard alone: move a card, push it, clear the inbox, change the theme', async ({ app }) => {
+test('the keyboard alone: move a card, push it, clear the notifications, change the theme', async ({ app }) => {
   await open(app, '/')
   await keys(app, 'g', 'b', '3')
   await expect(app.locator('.ap-tab.is-current')).toContainText('Example Lab')
@@ -60,9 +60,9 @@ test('the keyboard alone: move a card, push it, clear the inbox, change the them
   await keys(app, 'Enter')
   await expect(app.getByRole('dialog', { name: /^Task: Order two medium caps/ })).toBeVisible()
   await keys(app, 'Escape', 'g', 'i')
-  await expect(app.locator('#ap-main h1')).toHaveText('Inbox')
+  await expect(app.locator('#ap-main h1')).toHaveText('Notifications')
   await keys(app, 'e', 'e', 'e', 'e')
-  await expect(app.getByText('Inbox zero')).toBeVisible()
+  await expect(app.getByText('All caught up')).toBeVisible()
   await keys(app, 'g', 's')
   await app.keyboard.press('Tab')
   await expect(app.locator(':focus')).toBeVisible()

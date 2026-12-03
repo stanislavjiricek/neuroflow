@@ -7,14 +7,13 @@ import type { RepoSync, SyncState } from '../api/types'
 import type { WireHealth } from '../api/wire'
 import { requestPush } from '../store/tasks'
 import { toast } from '../store/toasts'
-import { levelName } from '../api/normalize'
 import { Glyph, type GlyphName } from '../design/Glyph'
 import { SYNC_WORD, SyncRing, overallSync } from '../design/rings'
 import { when } from '../lib/dates'
 import { sendToClaude } from '../shell/bridge'
 import { api } from '../store/data'
 import { live } from '../store/events'
-import { Loading, PageHead, Section } from './parts'
+import { LevelLabel, Loading, PageHead, Section } from './parts'
 import { FixThis } from './ai/parts'
 
 export function News(_: { peek?: boolean }) {
@@ -69,12 +68,11 @@ async function retry(level: string): Promise<void> {
 }
 
 function RepoRow({ repo }: { repo: RepoSync }) {
-  const ctx = api.context().data.value
   const level = repo.level ?? repo.key
   const pending = repo.pending ?? []
   return (
     <tr>
-      <th scope="row"><span class="ap-mono">{repo.name ?? repo.key}</span><span class="ap-quiet"> {levelName(level, ctx?.hives)}</span></th>
+      <th scope="row"><span class="ap-mono">{repo.name ?? repo.key}</span><span class="ap-quiet"> <LevelLabel level={level} /></span></th>
       <td class={`ap-syncstate is-${repo.state}`}><Glyph name={SYNC_GLYPH[repo.state]} /> {SYNC_WORD[repo.state]}</td>
       <td class="ap-num">{repo.ahead}</td>
       <td class="ap-num">{repo.behind}</td>

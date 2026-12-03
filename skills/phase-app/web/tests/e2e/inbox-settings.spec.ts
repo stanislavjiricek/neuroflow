@@ -1,31 +1,74 @@
-// Inbox to zero and Settings: E and H save to the flowie's app settings; theme and density switch
-// at once and persist; consents stay read-only.
+// The Notifications page (the Inbox before 0.2.35) and Settings: E dismisses a notice and H snoozes it, both saved to
+// the flowie's app settings, and neither touches a task; a task given to you shows until you move it out of inbox;
+// /inbox and G I still open the page. Theme and density switch at once and persist; consents stay read-only.
 
 import { expect, keys, open, test } from './fixtures'
 
-test('E marks done, H snoozes, both saved through the API', async ({ app }) => {
-  await open(app, '/inbox')
+const hiveCard = async (app: import('@playwright/test').Page, slug: string) =>
+  ((await (await app.request.get('/api/board?level=hive:example-lab')).json()) as { cards: { slug: string; column: string }[] }).cards.find(c => c.slug === slug)
+
+test('E dismisses, H snoozes, both saved through the API; the task stays where it is', async ({ app }) => {
+  await open(app, '/notifications')
   await expect(app.locator('.ap-irow')).toHaveCount(4)
   await expect(app.locator('.ap-section').first()).toContainText('Conflict in example-lab/hive')
   await keys(app, 'j')
-  await expect(app.locator('.ap-irow.is-active')).toContainText('Share the channel map')
+  await expect(app.locator('.ap-irow.is-active')).toContainText('Write up the cap fitting notes')
   await keys(app, 'e')
   await expect(app.locator('.ap-irow')).toHaveCount(3)
+  await expect(app.locator('.ap-toast').last()).toContainText('Dismissed: Write up the cap fitting notes')
   await keys(app, 'h')
   await expect(app.locator('.ap-irow')).toHaveCount(2)
   await expect.poll(async () => {
     const settings = await (await app.request.get('/api/settings')).json() as { settings: { inbox: { done: string[]; snoozed: Record<string, string> } } }
     return [settings.settings.inbox.done, Object.keys(settings.settings.inbox.snoozed).length]
-  }).toEqual([['assign:hive:example-lab:share-channel-map'], 1])
+  }).toEqual([['assign:hive:example-lab:cap-fitting-notes'], 1])
+  // Dismiss hid the notice, nothing else: the task still waits in the hive's inbox
+  expect(await hiveCard(app, 'cap-fitting-notes')).toMatchObject({ column: 'inbox' })
   await app.reload()
   await expect(app.locator('.ap-irow')).toHaveCount(2)
   await expect(app.locator('.ap-nav .ap-count')).toHaveText('2')
 })
 
-test('inbox zero says so', async ({ app }) => {
+test('a task given to you shows until you move it out of inbox; one already in ready never shows', async ({ app }) => {
+  await open(app, '/notifications')
+  await expect(app.locator('.ap-irow', { hasText: 'Write up the cap fitting notes' })).toHaveCount(1)
+  // share-channel-map is the person's too, in ready: triaged already, so no notice
+  await expect(app.locator('.ap-irow', { hasText: 'Share the channel map with the lab' })).toHaveCount(0)
+  await expect(app.locator('.ap-nav .ap-count')).toHaveText('4')
+  await open(app, '/board?level=hive:example-lab')
+  await app.locator('[data-card="cap-fitting-notes"]').dragTo(app.locator('[data-col="ready"]'))
+  const dialog = app.getByRole('dialog', { name: 'Push to the shared repository' })
+  await expect(dialog).toBeVisible()
+  await keys(app, 'Escape')
+  await expect(app.locator('[data-col="ready"] [data-card="cap-fitting-notes"]')).toBeVisible()
+  await expect(app.locator('.ap-nav .ap-count')).toHaveText('3')
+  await keys(app, 'g', 'i')
+  await expect(app.locator('#ap-main h1')).toHaveText('Notifications')
+  await expect(app.locator('.ap-irow')).toHaveCount(3)
+  await expect(app.locator('.ap-irow', { hasText: 'Write up the cap fitting notes' })).toHaveCount(0)
+})
+
+test('all caught up says so, and the Dismiss button says what it does', async ({ app }) => {
+  await open(app, '/notifications')
+  const first = app.locator('.ap-irow').first().getByRole('button', { name: /^Dismiss/ })
+  await expect(first).toHaveAttribute('title', /task stays where it is/)
+  for (let i = 0; i < 4; i++) await app.locator('.ap-irow').first().getByRole('button', { name: /^Dismiss/ }).click()
+  await expect(app.getByText('All caught up')).toBeVisible()
+  await expect(app.getByRole('button', { name: /^Done/ })).toHaveCount(0)
+})
+
+test('the old address /inbox and G ! open the Notifications page, under its address', async ({ app }) => {
   await open(app, '/inbox')
-  for (let i = 0; i < 4; i++) await app.locator('.ap-irow').first().getByRole('button', { name: /^Done/ }).click()
-  await expect(app.getByText('Inbox zero')).toBeVisible()
+  await expect(app.locator('#ap-main h1')).toHaveText('Notifications')
+  await expect(app).toHaveURL(/\/notifications(\?|$)/)
+  await expect(app.locator('.ap-nav__link[aria-current="page"]')).toContainText('Notifications')
+  await keys(app, 'g', 'h')
+  await expect(app.locator('#ap-main h1')).toHaveText('Home')
+  await keys(app, 'g', '!')
+  await expect(app.locator('#ap-main h1')).toHaveText('Notifications')
+  // one page of that name in the navigation, none named Inbox
+  await expect(app.locator('.ap-nav__link', { hasText: 'Notifications' })).toHaveCount(1)
+  await expect(app.locator('.ap-nav__link', { hasText: 'Inbox' })).toHaveCount(0)
 })
 
 test('theme and density switch at once and are saved', async ({ app }) => {

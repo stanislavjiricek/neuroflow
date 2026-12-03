@@ -157,7 +157,7 @@ Cross-project context lives at the personal and team levels rather than in per-p
 
 `.neuroflow/review/` holds manuscripts you referee in confidence; `integrations.json` holds credentials; `paper/xray-*` files are the sentence-level critique of your unpublished manuscript (`/paper --xray`); `wiki/.pending/` holds wiki cards waiting for your review (`/wiki --review`); `glia/local/` is what one machine's [glia](glia.md) approved, ran and logged. These local-only paths are never exported either: `/output` drops them before anything is copied.
 
-It also adds union-merge rules to `.gitattributes`, so append-only logs (decision logs, session logs, `fails/`, preregistration deviations) merge cleanly when two collaborators add entries on the same day:
+It also adds union-merge rules to `.gitattributes`, so append-only logs (decision logs, session logs, `fails/`, preregistration deviations, the list of tensions for meetings) merge cleanly when two collaborators add entries on the same day:
 
 ```
 .neuroflow/reasoning/*.jsonl merge=union
@@ -165,6 +165,7 @@ It also adds union-merge rules to `.gitattributes`, so append-only logs (decisio
 .neuroflow/fails/*.md merge=union
 .neuroflow/preregistration/deviations.md merge=union
 .neuroflow/data-analyze/multiverse.md merge=union
+.neuroflow/meetings/tensions.md merge=union
 .neuroflow/tasks/**/*.md merge=neuroflow-task
 ```
 

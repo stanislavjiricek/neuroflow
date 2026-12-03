@@ -140,6 +140,8 @@
 .ap-tab { display: inline-flex; align-items: center; gap: var(--ap-1); padding: var(--ap-2) var(--ap-3); border-bottom: 2px solid transparent; margin-bottom: -1px; color: var(--ap-quiet); text-decoration: none; font-size: 14px; white-space: nowrap; }
 .ap-tab:hover { color: var(--ap-ink); }
 .ap-tab.is-current { color: var(--ap-ink); border-bottom-color: var(--ap-ink); }
+/* a level with its emoji (views/parts.tsx LevelLabel): the emoji is decoration, the name is the label */
+.ap-level__emoji { margin-right: 0.35em; font-style: normal; letter-spacing: 0; line-height: 1; }
 .ap-toolbar { display: flex; flex-wrap: wrap; gap: var(--ap-3); align-items: flex-end; }
 .ap-toolbar .ap-field { width: 168px; }
 .ap-toolbar .ap-field:first-child { width: 232px; }

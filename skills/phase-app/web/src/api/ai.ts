@@ -18,7 +18,7 @@ export interface ThreadSummary {
   at: string
   updated: string
   turns: number
-  kind: 'ask' | 'fix' | 'health' | string
+  kind: 'request' | 'ask' | 'board' | 'fix' | 'health' | string
   via: 'background' | 'session' | string
   /** the last row is the question: an answer is still to come (the live session, or a run) */
   waiting: boolean
@@ -165,7 +165,8 @@ export interface Triage {
   running: string | null
 }
 
-/** POST /api/claude/ask, /api/ai/triage and /api/ai/health-draft: a job whose lines stream. */
+/** POST /api/ai/request (the Claude panel's one request), /api/claude/ask, /api/ai/triage and /api/ai/health-draft:
+ *  a job whose lines stream. */
 export interface JobStart {
   job: string
   stream: string

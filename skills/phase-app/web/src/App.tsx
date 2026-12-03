@@ -44,6 +44,11 @@ export function globalBindings() {
       id: `go.${r.name}`, keys: r.keys, label: r.label, group: 'Go to' as const, when: free,
       run: () => navigate(href(r.path)),
     })),
+    // a view's earlier keys (G ! of the old Notifications page) still lead to it, unlisted
+    ...ROUTES.flatMap(r => (r.oldKeys ?? []).map(keys => ({
+      id: `go.${r.name}.${keys}`, keys, label: r.label, group: 'Go to' as const, when: free, listed: false,
+      run: () => navigate(href(r.path)),
+    }))),
   ]
 }
 

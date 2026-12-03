@@ -37,7 +37,7 @@ export function TriageBar({ items, onDone, onSnooze, onOpen }: {
         <h2 class="ap-label" id="ap-triage-head">Suggested by Claude</h2>
         <button type="button" class="ap-btn is-quiet is-small" disabled={busy}
           onClick={() => void suggestTriage(items.map(i => ({ id: i.id, kind: i.kind, title: i.title, detail: i.detail, due: i.due, level: i.level })))}>
-          {busy ? 'Reading the inbox…' : shown.length ? 'Suggest again' : 'Suggest how to triage'}
+          {busy ? 'Reading the notifications…' : shown.length ? 'Suggest again' : 'Suggest how to triage'}
         </button>
       </div>
       {shown.length > 0 && (

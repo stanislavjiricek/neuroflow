@@ -45,7 +45,7 @@ test('a view change takes under 100 ms', async ({ page, request }) => {
   await page.goto('/?nosw')
   await expect(page.locator('.ap-pcard').first()).toBeVisible()
   const times: number[] = []
-  for (const [label, title] of [['Board', 'Board'], ['Project', 'oddball-eeg'], ['News', 'News'], ['Home', 'Home'], ['Inbox', 'Inbox'], ['Settings', 'Settings']] as const) {
+  for (const [label, title] of [['Board', 'Board'], ['Project', 'oddball-eeg'], ['News', 'News'], ['Home', 'Home'], ['Notifications', 'Notifications'], ['Settings', 'Settings']] as const) {
     const link = page.locator('.ap-nav__link', { hasText: label })
     await link.hover()
     await page.waitForTimeout(150)

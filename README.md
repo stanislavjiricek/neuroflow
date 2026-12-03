@@ -20,10 +20,11 @@
 </div>
 
 <a id="whats-new"></a>
-## What's new in 0.2.34
+## What's new in 0.2.35
 
-- **The meeting projector shows the whole meeting** — in [`/app`](commands/app.md), every agenda round is a slide with everything under it, each person's updates on their own slide with their name, and round times from the template on the agenda ring
-- **Claude in the projector** — add an action item, a decision or a tension during the meeting (`a:`, `d:`, `t:`), or ask Claude about the slide, without leaving it
+- **Meetings keep their promises** — in [`/meeting`](commands/meeting.md) and [`/app`](commands/app.md), every tension is one line of one list and comes up at the one meeting it is for, the close asks what each came to, and every task a team meeting makes lands in that hive with its owner picked from the team, an action becoming its task at once
+- **One Claude window** — the app's Claude panel is a single field: Claude answers, or does what you asked
+- **0.2.34: the meeting projector shows the whole meeting** — every agenda round is a slide with everything under it, each person's updates on their own slide
 
 Every earlier release is in the [changelog](https://stanislavjiricek.github.io/neuroflow/changelog/).
 

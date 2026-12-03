@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest'
 import type { WireRepo } from '../api/wire'
-import type { CloseResult, LiveState, MeetingDetail, MeetingsAll, OccurrenceResult, Presence, SeriesResult } from '../views/meetings/types'
+import type { CloseResult, LiveResult, LiveState, MeetingDetail, MeetingsAll, OccurrenceResult, Presence, SeriesResult, TensionResult } from '../views/meetings/types'
 import { MockApi } from './server'
 
 const api = () => new MockApi({ today: '2026-11-27' })
@@ -79,14 +79,25 @@ describe('mock meetings: live', () => {
 })
 
 describe('mock meetings: tasks and the close', () => {
-  it('a task from an item lands on its board and waits for the push', () => {
+  it('an action with an owner is a hive inbox task at once; without one, a task from the item waits for the push', () => {
     const m = api()
-    post(m, '/api/meetings/live', { ...LAB, kind: 'action', text: 'Order caps → @alex' })
-    const made = json<{ ref: string; sync: string }>(post(m, '/api/meetings/task', { ...LAB, item: 'jana:1', task_level: 'hive:example-lab', title: 'Order caps', owner: 'alex', meeting_item: 'update' }))
-    expect(made).toMatchObject({ ref: 'hive:order-caps', sync: 'pending' })
-    expect(m.fixtures.boards['hive:example-lab']!.cards.find(c => c.slug === 'order-caps')).toMatchObject({ owner: 'alex', meeting_item: 'update' })
-    expect(json<LiveState>(m.handle('GET', liveUrl)).tasks).toEqual({ 'jana:1': 'hive:order-caps' })
+    const said = json<LiveResult>(post(m, '/api/meetings/live', { ...LAB, kind: 'action', text: 'Order caps → @alex' }))
+    expect(said.task).toMatchObject({ ref: 'hive:order-caps', column: 'inbox', sync: 'pending' })
+    expect(m.fixtures.boards['hive:example-lab']!.cards.find(c => c.slug === 'order-caps')).toMatchObject({ owner: 'alex', column: 'inbox' })
+    post(m, '/api/meetings/live', { ...LAB, kind: 'action', text: 'Somebody tidies the lab' })
+    const made = json<{ ref: string; sync: string; column: string }>(post(m, '/api/meetings/task', { ...LAB, item: 'jana:2', task_level: 'project', column: 'ready', title: 'Tidy the lab', owner: 'alex', meeting_item: 'update' }))
+    expect(made).toMatchObject({ ref: 'hive:tidy-the-lab', sync: 'pending', column: 'inbox' })
+    expect(m.fixtures.boards['hive:example-lab']!.cards.find(c => c.slug === 'tidy-the-lab')).toMatchObject({ owner: 'alex', meeting_item: 'update' })
+    expect(json<LiveState>(m.handle('GET', liveUrl)).tasks).toEqual({ 'jana:1': 'hive:order-caps', 'jana:2': 'hive:tidy-the-lab' })
+    expect(json<LiveResult>(post(m, '/api/meetings/live', { ...LAB, kind: 'action', text: 'Wrong → @alex due:soon' })).task_error).toContain('YYYY-MM-DD')
     expect(post(m, '/api/meetings/task', { ...LAB, title: 'x', meeting_item: 'maybe' }).status).toBe(409)
+  })
+
+  it('a project meeting’s task with an owner is ready, without one in the inbox', () => {
+    const m = api()
+    const file = '2026-11-20-preprocessing-check.md'
+    expect(json<{ column: string }>(post(m, '/api/meetings/task', { level: 'project', file, title: 'Re-run the epochs', owner: 'alex' })).column).toBe('ready')
+    expect(json<{ column: string }>(post(m, '/api/meetings/task', { level: 'project', file, title: 'Nobody yet' })).column).toBe('inbox')
   })
 
   it('a dry run writes nothing; the write closes, moves and asks for one push', () => {
@@ -118,6 +129,87 @@ describe('mock meetings: tasks and the close', () => {
     expect(on.people.map(p => p.handle)).toEqual(['alex', 'jana'])
     expect(Object.keys(on.people[0]!).sort()).toEqual(['at', 'handle', 'level', 'state'])
     expect(m.handle('GET', '/api/presence?level=hive:nope').status).toBe(404)
+  })
+})
+
+describe('mock meetings: one list of tensions', () => {
+  const tension = (m: MockApi, body: Record<string, unknown>) => post(m, '/api/meetings/tension', { level: LAB.level, ...body })
+  const texts = (m: MockApi, file = LAB.file) =>
+    json<MeetingDetail>(m.handle('GET', `/api/meetings/detail?level=${LAB.level}&file=${file}`)).stops.filter(s => s.kind === 'tension').map(s => s.text)
+  const CLUB = '2026-12-04-journal-club.md'
+
+  it('each tension is for one meeting; a parked one at none, brought back with one click', () => {
+    const m = api()
+    const d = json<MeetingDetail>(m.handle('GET', detailUrl))
+    const entry = d.stops.find(s => s.entry)!
+    expect(entry).toMatchObject({ kind: 'tension', text: 'Average or mastoid reference for the ERP?', by: 'jana', line: 0 })
+    expect(entry.id).toMatch(/^t-[0-9a-f]{8}$/)
+    expect(d.rounds!.find(r => r.kind === 'tension')!.blocks.map(b => b.key ?? null)).toEqual([null, entry.id])
+    expect(d.parked.map(p => p.text)).toEqual(['Move the journal club to Thursdays?'])
+    expect(d.people).toEqual([{ handle: 'alex', name: 'Alex Example' }, { handle: 'jana', name: 'Jana Example' }])
+    expect(texts(m, CLUB)).toEqual([])
+    const added = json<TensionResult>(tension(m, { text: 'Only for the club', file: CLUB }))
+    expect(added).toMatchObject({ action: 'add', sync: 'pending', tension: { meeting: '2026-12-04-journal-club', by: 'jana', draft: false } })
+    expect(pending(m)).toContain('meetings/tensions.md')
+    expect(texts(m, CLUB)).toEqual(['Only for the club'])
+    expect(texts(m)).not.toContain('Only for the club')
+    const parked = d.parked[0]!
+    expect(tension(m, { action: 'bring', id: parked.id, file: CLUB }).status).toBe(200)
+    expect(texts(m, CLUB)).toEqual(['Move the journal club to Thursdays?', 'Only for the club']) // in the order of tensions.md
+    expect(tension(m, { action: 'park', id: parked.id }).status).toBe(200)
+    expect(texts(m, CLUB)).toEqual(['Only for the club'])
+    expect(json<TensionResult>(tension(m, { text: 'Only for the club', file: CLUB })).sync).toBe('none')
+  })
+
+  it('validates like the server, and a shared screen parks nothing', () => {
+    const m = api()
+    const id = json<MeetingDetail>(m.handle('GET', detailUrl)).parked[0]!.id
+    expect(tension(m, { text: 'two\nlines' }).status).toBe(400)
+    expect(tension(m, { text: 'ends in a tag [draft]' }).status).toBe(400)
+    expect(tension(m, { text: 'ends with — @alex' }).status).toBe(400)
+    expect(tension(m, { action: 'park', id: 't-00000000' }).status).toBe(404)
+    expect(tension(m, { action: 'park', id: 'nope' }).status).toBe(400)
+    expect(tension(m, { action: 'explode', id }).status).toBe(400)
+    expect(post(m, '/api/meetings/tension?screen=1', { level: LAB.level, action: 'bring', id, file: LAB.file }).status).toBe(403)
+    expect(post(m, '/api/meetings/tension?screen=1', { level: LAB.level, text: 'From the shared screen' }).status).toBe(200)
+  })
+
+  it('a live t: line is a tension of this meeting; what is said about it, and its tasks, are listed under it', () => {
+    const m = api()
+    const t = json<LiveResult>(post(m, '/api/meetings/live', { ...LAB, kind: 'tension', text: 'Nobody owns the cap inventory' })).tension!
+    expect(t).toMatchObject({ meeting: '2026-11-27-lab-meeting', by: 'jana' })
+    expect(json<LiveState>(m.handle('GET', liveUrl)).tensions).toEqual([])
+    expect(texts(m)).toContain('Nobody owns the cap inventory')
+    post(m, '/api/meetings/live', { ...LAB, kind: 'decision', text: 'Alex keeps the list', of: t.id })
+    const said = json<LiveResult>(post(m, '/api/meetings/live', { ...LAB, kind: 'action', text: 'Count the caps → @alex', of: t.id }))
+    expect(said.task?.ref).toBe('hive:count-the-caps')
+    expect(m.fixtures.boards['hive:example-lab']!.cards.find(c => c.slug === 'count-the-caps')!.meeting_note).toBe('from the tension: Nobody owns the cap inventory')
+    const live = json<LiveState>(m.handle('GET', liveUrl))
+    expect(live.outcomes[t.id]!.tasks).toEqual(['hive:count-the-caps'])
+    expect(live.outcomes[t.id]!.decisions.map(d => d.text)).toEqual(['Alex keeps the list'])
+    expect(live.task_info['hive:count-the-caps']).toMatchObject({ owner: 'alex', column: 'inbox', missing: false })
+    expect(post(m, '/api/meetings/live', { ...LAB, kind: 'note', text: 'x', of: '../x' }).status).toBe(400)
+  })
+
+  it('the close asks each tension’s outcome: ticked in the list, or on to the next meeting', () => {
+    const m = api()
+    const t = json<LiveResult>(post(m, '/api/meetings/live', { ...LAB, kind: 'tension', text: 'Nobody owns the cap inventory' })).tension!
+    post(m, '/api/meetings/live', { ...LAB, kind: 'action', text: 'Count the caps → @alex', of: t.id })
+    const dry = json<CloseResult>(post(m, '/api/meetings/close', LAB))
+    const mastoid = dry.tensions.find(x => x.text.startsWith('Average'))!
+    expect(dry.tensions.map(x => [x.text, x.tasks])).toEqual([['Average or mastoid reference for the ERP?', []], ['Nobody owns the cap inventory', ['hive:count-the-caps']]])
+    expect(dry.task_info['hive:count-the-caps']).toMatchObject({ column: 'inbox', missing: false })
+    expect(post(m, '/api/meetings/close', { ...LAB, write: true, tensions: [{ id: t.id, outcome: 'maybe' }] }).status).toBe(400)
+    expect(post(m, '/api/meetings/close', { ...LAB, write: true, tensions: [{ id: mastoid.id, outcome: 'decision' }] }).status).toBe(400)
+    const done = json<CloseResult>(post(m, '/api/meetings/close', { ...LAB, write: true, tensions: [
+      { id: t.id, outcome: 'tasks' }, { id: mastoid.id, outcome: 'open' },
+    ] }))
+    expect(done.written).toBe(true)
+    expect(done.plan.linked_tasks).toContain('hive:count-the-caps')
+    expect(pending(m)).toContain('meetings/tensions.md')
+    const closed = json<MeetingDetail>(m.handle('GET', detailUrl))
+    expect(closed.stops.filter(s => s.kind === 'tension').map(s => s.text)).toContain('Nobody owns the cap inventory — @jana → tasks: hive:count-the-caps')
+    expect(texts(m, CLUB)).toEqual(['Average or mastoid reference for the ERP?'])
   })
 })
 

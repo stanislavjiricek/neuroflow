@@ -18,7 +18,7 @@ import { checkMachines } from './ai/ai-store'
 import { GliasSection } from './Glias'
 import { HiveScope } from './HiveScope'
 import { MACHINE_STATE, gitWords, machineWords, workWords } from './machines-model'
-import { Due, Loading, PageHead, Section } from './parts'
+import { Due, LevelLabel, Loading, PageHead, Section } from './parts'
 
 const GLIA_WORD: Record<GliaState, string> = {
   off: 'glia off', idle: 'glia ready', running: 'glia running', paused: 'glia paused', attention: 'glia needs you',
@@ -104,7 +104,7 @@ function LevelRow({ level, levelKey, kind }: { level: HomeLevel; levelKey: strin
     <li class="ap-lrow">
       <Link to={href('/board', { level: levelKey })} class="ap-lrow__link">
         <span class="ap-lrow__kind">{kind}</span>
-        <span class="ap-lrow__name">{level.name}</span>
+        <span class="ap-lrow__name"><LevelLabel level={levelKey} name={level.name} /></span>
       </Link>
       <span class="ap-lrow__fact"><span class="ap-num">{level.open_tasks}</span> open</span>
       <span class="ap-lrow__fact">{level.next_deadline ? <><Due date={level.next_deadline.date} withWord /> {level.next_deadline.title}</> : <span class="ap-quiet">nothing due</span>}</span>

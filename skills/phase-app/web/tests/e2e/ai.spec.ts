@@ -1,4 +1,4 @@
-// The AI area: ask about any view (in the background, streamed, or in Claude Code), give a task to
+// The AI area: a request about any view (in the background, streamed, or in Claude Code), give a task to
 // Claude from the board, the drawer and quick capture, review its work (accept, changes, reject),
 // "fix this", triage suggestions, the AI view; axe, the keyboard path, speed and visual baselines.
 
@@ -20,10 +20,13 @@ test('A asks about the view; the background answer streams in and the thread is 
   await keys(app, 'a')
   const panel = app.getByRole('dialog', { name: 'Ask Claude' })
   await expect(panel).toBeVisible()
-  await expect(panel.getByRole('textbox', { name: 'Your question' })).toBeFocused()
+  await expect(panel.getByRole('textbox', { name: 'Your request' })).toBeFocused()
   await expect(panel).toContainText('About: board · project')
-  await panel.getByRole('textbox', { name: 'Your question' }).fill('What should I do first?')
-  const sent = app.waitForRequest(r => r.url().endsWith('/api/claude/ask'))
+  // one field and one Send: no choice between asking and giving a task
+  await expect(panel.getByRole('radio')).toHaveCount(0)
+  await expect(panel).toContainText('Claude answers here, and does what you ask')
+  await panel.getByRole('textbox', { name: 'Your request' }).fill('What should I do first?')
+  const sent = app.waitForRequest(r => r.url().endsWith('/api/ai/request'))
   await keys(app, 'Control+Enter')
   expect((await sent).postDataJSON()).toMatchObject({ prompt: 'What should I do first?', context: { view: 'board', level: 'project' } })
   await expect(panel.locator('.ap-thread__row.is-assistant').last()).toContainText('From the project memory: What should I do first?')
@@ -38,8 +41,8 @@ test('a question for Claude Code waits there, through the bridge', async ({ app 
   await open(app, '/project')
   await app.locator('.ap-askbubble').click()
   const panel = app.getByRole('dialog', { name: 'Ask Claude' })
-  await panel.getByRole('textbox', { name: 'Your question' }).fill('Is the abstract on track?')
-  await panel.getByRole('button', { name: 'Ask in Claude Code' }).click()
+  await panel.getByRole('textbox', { name: 'Your request' }).fill('Is the abstract on track?')
+  await panel.getByRole('button', { name: 'Send to Claude Code' }).click()
   await expect(panel).toContainText('Waiting in Claude Code: start it there.')
   await expect(app.locator('.ap-toast').last()).toContainText('Sent to Claude Code')
 })

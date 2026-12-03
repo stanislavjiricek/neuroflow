@@ -37,8 +37,7 @@
 }
 .ap-askobj__kind { font: 400 var(--ap-t-micro) / 1 var(--ap-mono); color: var(--ap-quiet); white-space: nowrap; }
 .ap-askobj__title { overflow-wrap: anywhere; }
-.ap-ask__modes { margin: 0; }
-.ap-ask__give { margin: 0; font-size: var(--ap-t-data); color: var(--ap-body); }
+.ap-ask__more { align-items: center; justify-content: flex-start; }
 .ap-ask__where { display: flex; align-items: center; gap: var(--ap-2); margin: 0; min-height: var(--ap-l-data); font-size: var(--ap-t-data); color: var(--ap-ink); }
 
 .ap-ask, .ap-assign { display: flex; flex-direction: column; gap: var(--ap-4); padding: var(--ap-5) var(--ap-6) var(--ap-8); }

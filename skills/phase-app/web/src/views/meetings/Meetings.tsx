@@ -4,6 +4,7 @@
 // hive (presence: opt-in, no history). j/k walk the list, v switches list and calendar, [ and ]
 // change the month, n starts a new series.
 
+import type { ComponentChildren } from 'preact'
 import { useEffect, useState } from 'preact/hooks'
 import { postJson } from '../../api/client'
 import { Glyph } from '../../design/Glyph'
@@ -14,7 +15,7 @@ import { register } from '../../shell/keys'
 import { Kbd, Link } from '../../shell/Link'
 import { dialogOpen } from '../../shell/ui'
 import { api } from '../../store/data'
-import { Loading, PageHead, Section } from '../parts'
+import { LevelLabel, Loading, PageHead, Section } from '../parts'
 import { meetingPath, meetingsApi } from './data'
 import {
   STATE_GLYPH, STATE_WORD, agendaItems, byLevel, countdownText, iso, meetingsOn, monthGrid, rowKey, secondsUntil, shiftMonth, whenText,
@@ -267,7 +268,7 @@ export function Meetings({ peek = false }: { peek?: boolean }) {
     ])
   }, [])
 
-  const tab = (key: string, label: string) => (
+  const tab = (key: string, label: ComponentChildren) => (
     <Link key={key} to={href('/meetings', { level: key === 'all' ? null : key, view: view === 'calendar' ? 'calendar' : null })}
       class={`ap-tab${level === key ? ' is-current' : ''}`} aria-current={level === key ? 'page' : undefined} peek={false}>{label}</Link>
   )
@@ -288,7 +289,7 @@ export function Meetings({ peek = false }: { peek?: boolean }) {
               <NextBanner data={data} now={now} />
               <nav class="ap-tabs" aria-label="Meeting level">
                 {tab('all', 'All')}
-                {data.levels.map(l => tab(l.key, l.kind === 'project' ? 'Project' : l.name))}
+                {data.levels.map(l => tab(l.key, <LevelLabel level={l.key} name={l.kind === 'project' ? undefined : l.name} />))}
               </nav>
               {view === 'calendar'
                 ? <Calendar rows={rows} month={month} onMonth={setMonth} />

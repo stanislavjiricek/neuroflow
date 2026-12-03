@@ -59,6 +59,11 @@ describe('the agent model', () => {
     const ctx = askContext({ name: 'board', query: new URLSearchParams('level=project&x=1') }, { level: 'project', slug: 'erp-plan', title: 'Draft the ERP script' })
     expect(ctx).toEqual({ view: 'board', level: 'project', task: 'erp-plan', task_level: 'project', task_title: 'Draft the ERP script' })
     expect(describeContext(ctx)).toBe('board · project · task erp-plan')
+    // a meeting's file goes along from the meeting and the projector, so a task asked for there is linked to it
+    const file = 'level=hive:example-lab&file=2026-11-27-lab-meeting.md'
+    expect(askContext({ name: 'meeting', query: new URLSearchParams(file) }, null)).toEqual({ view: 'meeting', level: 'hive:example-lab', meeting: '2026-11-27-lab-meeting.md' })
+    expect(askContext({ name: 'projector', query: new URLSearchParams(file) }, null)['meeting']).toBe('2026-11-27-lab-meeting.md')
+    expect(askContext({ name: 'wiki', query: new URLSearchParams('file=x.md') }, null)).toEqual({ view: 'wiki' })
   })
 })
 

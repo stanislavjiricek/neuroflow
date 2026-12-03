@@ -7,12 +7,15 @@
 // none at first; POST /api/meetings/series defines one, its dates join the list, and
 // POST /api/meetings/occurrence opens, cancels, restores or changes one date. The date arithmetic is
 // the least the mock needs to answer as the server does (weekly steps from the first weekday).
+// Tensions are one list per level, as meetings/tensions.md (meeting_tensions.py): each for one meeting (its own,
+// a series' next, or the level's next), parked ones at none; POST /api/meetings/tension adds, parks and brings.
 
 import type { Card } from '../api/types'
 import type { WireRepo } from '../api/wire'
 import { parseAction } from '../views/meetings/model'
 import type {
-  Block, CloseResult, LiveEvent, LiveLine, LiveState, MeetingDetail, MeetingRow, MeetingState, Occurrence, Presence, Round, Schedule, Series, Stop, Weekday,
+  Block, CloseResult, CloseTension, LiveEvent, LiveLine, LiveState, MeetingDetail, MeetingRow, MeetingState, Occurrence, Presence, Round, Schedule, Series,
+  Stop, TaskInfo, TensionOutcome, Weekday,
 } from '../views/meetings/types'
 import { isoDay, type Fixtures } from './fixtures'
 
@@ -85,8 +88,24 @@ interface Row {
   on?: boolean
 }
 
+/** One line of a level's meetings/tensions.md. */
+interface MockTension {
+  id: string
+  level: string
+  text: string
+  by: string | null
+  date: string
+  done: boolean
+  draft: boolean
+  project: string | null
+  meeting: string | null
+  series: string | null
+  outcome: string | null
+}
+
 interface State {
   files: MeetingFile[]
+  tensions: MockTension[]
   /** level|file → handle → rows */
   live: Record<string, Record<string, Row[]>>
   created: Record<string, string[]>
@@ -102,7 +121,10 @@ const HIVE_REPO = 'example-lab/hive'
 const KINDS = ['join', 'leave', 'note', 'action', 'decision', 'tension', 'goto', 'present', 'start', 'end', 'task'] as const
 const TEXT_KINDS = ['note', 'action', 'decision', 'tension'] as const
 const FILE_RE = /^[A-Za-z0-9][\w.-]{0,150}\.md$/
-const STOP_RE = /^[uta]\d{1,5}$/
+const STOP_RE = /^(?:[uta]\d{1,5}|t-[0-9a-f]{8})$/
+const TENSION_RE = /^t-[0-9a-f]{8}$/
+const OUTCOMES = ['decision', 'tasks', 'info', 'open'] as const
+const NAMES: Record<string, string> = { jana: 'Jana Example', alex: 'Alex Example' }
 const SLIDE_RE = /^(?:r\d{1,5}(?:-[a-z0-9][a-z0-9-]{0,60})?|actions(?:-\d{1,3})?)$/
 const EVENT_RE = /^[A-Za-z0-9-]{1,39}:\d{1,6}$/
 const REF_RE = /^(project|flowie|hive):[a-z0-9][a-z0-9-]{0,80}$/
@@ -114,6 +136,21 @@ function err(status: number, error: string, finding?: string): Response {
 
 function ok(json: unknown): Response {
   return { status: 200, json: JSON.parse(JSON.stringify(json)) as unknown }
+}
+
+/** A tension's id as meeting_tensions.tension_id makes one: stable for its text, author and date (the mock hashes
+ * with FNV-1a, the script with SHA-1; only the shape matters here). */
+export function tensionId(text: string, by: string | null, date: string): string {
+  let h = 0x811c9dc5
+  for (const ch of `${text}|${by ?? ''}|${date}`) {
+    h ^= ch.codePointAt(0)!
+    h = Math.imul(h, 0x01000193) >>> 0
+  }
+  return `t-${h.toString(16).padStart(8, '0')}`
+}
+
+function entry(level: string, text: string, by: string | null, date: string, more: Partial<MockTension> = {}): MockTension {
+  return { id: tensionId(text, by, date), level, text, by, date, done: false, draft: false, project: null, meeting: null, series: null, outcome: null, ...more }
 }
 
 function makeState(today: string): State {
@@ -129,7 +166,6 @@ function makeState(today: string): State {
         { text: '1:1 notes for Alex — @jana', ref: 'flowie:one-to-one' },
       ],
       tensions: [
-        { text: 'Average or mastoid reference for the ERP? — @jana' },
         { text: 'Medium caps are out: order two or borrow from the second lab? — @alex', ref: 'hive:cap-sizes' },
       ],
       actions: [{ text: 'Book the EEG room for January → @alex due:' + day(7) + ' [hive]', done: false }],
@@ -162,6 +198,11 @@ function makeState(today: string): State {
   const lab = `${HIVE}|${files[0]!.file}`
   return {
     files,
+    // the hive's meetings/tensions.md: one for the next meeting (the lab meeting), one parked
+    tensions: [
+      entry(HIVE, 'Average or mastoid reference for the ERP?', 'jana', day(-1)),
+      entry(HIVE, 'Move the journal club to Thursdays?', 'alex', day(-3), { draft: true }),
+    ],
     live: { [lab]: { alex: [{ v: 1, at: `${day(0)}T09:58:00Z`, kind: 'join' }, { v: 1, at: `${day(0)}T09:59:00Z`, kind: 'note', text: 'Room 2.14 is ours until 11:00' }] } },
     created: {},
     logged: [],
@@ -223,6 +264,11 @@ function programme(text: string): { blocks: { heading: string; lines: string[] }
     else (into as string[]).push(b[1])
   }
   return { blocks, updates, tensions }
+}
+
+/** meeting_close.parse_item's column when an item names none: a hive meeting's inbox; elsewhere ready with an owner. */
+function defaultColumn(meeting: string, owner: string | null): string {
+  return meeting !== 'hive' && owner ? 'ready' : 'inbox'
 }
 
 function slugify(title: string): string {
@@ -407,7 +453,6 @@ export class MeetingsMock {
   /** The agenda as rounds, as app_area_meetings.rounds_of reads the file: Project status, Updates by person (names
    * from the roster), Tensions, then the programme's other sections; a `|` line is a table row. */
   private rounds(f: MeetingFile, n: ReturnType<MeetingsMock['numbered']>): Round[] {
-    const NAMES: Record<string, string> = { jana: 'Jana Example', alex: 'Alex Example' }
     const priv = (ref?: string) => !!ref?.startsWith('flowie:') && !f.level.startsWith('flowie')
     const bullet = (l: Line & { line: number }): Block => {
       const owner = /\s[—-]\s*@([A-Za-z0-9][\w.-]*)\s*/.exec(l.text)
@@ -457,6 +502,94 @@ export class MeetingsMock {
     return out
   }
 
+  // ── the level's tensions (meeting_tensions.assign) ──
+  /** Each open, unparked tension's meeting: its own while open (or not made yet); after its meeting closed, the next
+   * of the same series; a series' next; else the level's next meeting dated on or after the tension. */
+  private targets(level: string): Map<string, string | null> {
+    const open = this.state.files.filter(f => f.level === level && !f.closed && !f.cancelled && f.date)
+      .sort((a, b) => a.date!.localeCompare(b.date!))
+    const out = new Map<string, string | null>()
+    for (const e of this.state.tensions.filter(t => t.level === level && !t.done && !t.draft)) {
+      if (e.meeting) {
+        const own = this.state.files.find(f => f.level === level && f.file === `${e.meeting}.md`)
+        if (!own || (!own.closed && !own.cancelled)) {
+          out.set(e.id, `${e.meeting}.md`)
+          continue
+        }
+        const series = e.series ?? own.template
+        out.set(e.id, open.find(f => f.date! > (own.date ?? '') && (!series || f.template === series))?.file ?? null)
+        continue
+      }
+      out.set(e.id, open.find(f => f.date!.slice(0, 10) >= e.date && (!e.series || f.template === e.series))?.file ?? null)
+    }
+    return out
+  }
+
+  private tensionsHere(level: string, file: string): MockTension[] {
+    const at = this.targets(level)
+    return this.state.tensions.filter(t => at.get(t.id) === file)
+  }
+
+  private people(): { handle: string; name: string }[] {
+    if (!this.fx.context.hives.length) return []
+    return Object.entries(NAMES).map(([handle, name]) => ({ handle, name })).sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()))
+  }
+
+  private wire(e: MockTension) {
+    const { level: _level, ...rest } = e
+    return { ...rest, line: this.state.tensions.filter(t => t.level === e.level).indexOf(e) + 3 }
+  }
+
+  // ── POST /api/meetings/tension ──
+  tension(data: Record<string, unknown>, screen: boolean): Response {
+    const lv = this.level(data['level'], screen)
+    if ('status' in lv) return lv
+    const action = data['action'] ?? 'add'
+    if (action !== 'add' && action !== 'park' && action !== 'bring') return err(400, 'action is add, park or bring')
+    if (screen && action !== 'add') return err(403, 'not on a shared screen: park a tension from your own window')
+    let stem: string | null = null
+    if (data['file'] !== undefined && data['file'] !== null) {
+      const f = this.meeting(lv.key, data['file'])
+      if ('status' in f) return f
+      stem = f.file.replace(/\.md$/, '')
+    }
+    let e: MockTension | undefined
+    if (action === 'add') {
+      const raw = data['text']
+      if (typeof raw !== 'string' || /[\x00-\x1f]/.test(raw.trim())) return err(400, 'text must be one line')
+      const text = raw.split(/\s+/).filter(Boolean).join(' ')
+      if (!text || text.length > 300) return err(400, 'text must be one line of 1-300 characters')
+      if (/\s*\[(draft|(?:project|meeting|series):[^\]\s]{1,120})\]\s*$/.test(text) || /\s+[—–-]\s*@[A-Za-z0-9][\w.-]*(?:\s+\d{4}-\d{2}-\d{2})?\s*$/.test(text)) {
+        return err(400, 'text must not end with a [tag] or an @handle')
+      }
+      const draft = data['draft'] === true
+      const series = typeof data['series'] === 'string' && !draft && !stem ? data['series'] : null
+      const project = lv.kind !== 'project' ? this.fx.context.project?.card ?? null : null
+      const fresh = entry(lv.key, text, this.me(), this.host.today, { draft, meeting: draft ? null : stem, series, project })
+      e = this.state.tensions.find(t => t.id === fresh.id)
+      if (e) return ok({ level: lv.key, action, tension: this.wire(e), sync: 'none', needs_push: false })
+      this.state.tensions.push(e = fresh)
+    } else {
+      const id = data['id']
+      if (typeof id !== 'string' || !TENSION_RE.test(id)) return err(400, 'id is a tension id (t- and 8 hex digits)')
+      e = this.state.tensions.find(t => t.level === lv.key && t.id === id)
+      if (!e) return err(404, `no tension ${id}`, `no tension ${id}`)
+      if (e.done) return err(409, `tension ${id} is ticked already: ${e.outcome ?? 'done'}`, `tension ${id} is ticked already`)
+      if (action === 'park') Object.assign(e, { draft: true, meeting: null, series: null })
+      else Object.assign(e, { draft: false, ...(stem ? { meeting: stem, series: null } : {}) })
+    }
+    return ok({ level: lv.key, action, tension: this.wire(e), ...this.wroteLive(lv.key, ['meetings/tensions.md']) })
+  }
+
+  /** A hive write in the category `live`: synced at once with the live-sync consent, else it waits for a push. */
+  private wroteLive(level: string, paths: string[]): { sync: 'live' | 'pending' | 'local' | 'private' | 'none'; needs_push: boolean } {
+    if (level.startsWith('hive:') && this.consent(level).live) {
+      this.host.emit({ type: 'meeting', level, changed: paths, removed: [] })
+      return { sync: 'live', needs_push: false }
+    }
+    return this.wrote(level, paths)
+  }
+
   // ── GET /api/meetings/detail ──
   detail(levelKey: string | null, file: string | null, screen: boolean): Response {
     const lv = this.level(levelKey, screen)
@@ -467,13 +600,25 @@ export class MeetingsMock {
     let stops: Stop[] = [...n.updates.map(u => this.stop(f, 'update', u)), ...n.tensions.map(t => this.stop(f, 'tension', t))]
     let items: Stop[] = n.actions.map(a => {
       const p = parseAction(a.text)
-      const level = p.level ?? 'project'
+      const level = p.level ?? lv.kind
       return {
         id: `a${a.line}`, kind: 'action', line: a.line, done: a.done, text: a.text, title: p.title || a.text, owner: p.owner,
-        due: p.due, task_level: level, column: p.column ?? 'inbox', problem: null, private: level === 'flowie' && lv.kind !== 'flowie',
+        due: p.due, task_level: level, column: p.column ?? defaultColumn(lv.kind, p.owner), problem: null, private: level === 'flowie' && lv.kind !== 'flowie',
       }
     })
+    // the one list of tensions (#286): this meeting's entries after the agenda's own lines; an agenda line that only
+    // copies an entry is that entry
+    const entries = this.tensionsHere(lv.key, f.file)
+    const copies = new Set(entries.flatMap(e => [e.text.toLowerCase(), ...(e.by ? [`${e.text} — @${e.by}`.toLowerCase(), `${e.text} - @${e.by}`.toLowerCase()] : [])]))
+    stops = stops.filter(x => !(x.kind === 'tension' && !x.ref && copies.has(x.text.toLowerCase())))
+    stops.push(...entries.map(e => ({ id: e.id, kind: 'tension' as const, line: 0, text: e.text, by: e.by, date: e.date, owner: null, entry: true, private: false })))
     let rounds = this.rounds(f, n)
+    if (entries.length) {
+      const blocks: Block[] = entries.map(e => ({ type: 'bullet', text: e.text, depth: 0, line: 0, key: e.id, tension: e.id, by: e.by, owner: null, private: false }))
+      const round = rounds.find(r => r.kind === 'tension')
+      if (!round) rounds.push({ id: 'r0', line: 0, heading: 'Tensions', kind: 'tension', minutes: null, blocks, people: [] })
+      else round.blocks = [...round.blocks.filter(b => !(b.type === 'bullet' && !b.ref && copies.has(b.text.toLowerCase()))), ...blocks]
+    }
     let agenda = f.facts.length ? [{ heading: 'Project status', lines: f.facts.map(text => ({ text, private: false })) }] : []
     agenda = [...agenda, ...(f.blocks ?? []).map(b => ({ heading: b.heading, lines: b.lines.map(text => ({ text, private: false })) }))]
     const s = this.state.series.find(x => x.level === lv.key && x.slug === f.template)
@@ -487,7 +632,6 @@ export class MeetingsMock {
       rounds = rounds.map(r => ({ ...r, blocks: r.blocks.filter(b => !b.private), people: r.people.map(p => ({ ...p, blocks: p.blocks.filter(b => !b.private) })).filter(p => p.blocks.length || p.handle) }))
       linked = linked.filter(r => !r.startsWith('flowie:'))
     }
-    const tensions = lv.key === HIVE ? [{ line: 3, text: `Average or mastoid reference for the ERP? — @jana ${isoDay(this.host.today, -1)}` }] : []
     const detail: MeetingDetail = {
       series: ofSeries ? s!.slug : null, occurrence: ofSeries ? day : null, cancelled: !!f.cancelled,
       reason: typeof f.cancelled === 'string' ? f.cancelled : null,
@@ -495,7 +639,8 @@ export class MeetingsMock {
       start: f.date ? f.date.slice(0, 16) : null, minutes: f.duration, location: f.location, attendees: f.attendees, tags: f.tags,
       closed: f.closed, template: f.template, live: !!this.state.live[`${f.level}|${f.file}`], private: lv.kind === 'flowie',
       stops: [...stops, ...items.filter(i => !i.done)], agenda, rounds, items, notes: f.notes, decisions: f.decisions,
-      open_tensions: f.closed ? [] : tensions, linked_tasks: linked, can_live: lv.kind === 'hive', screen,
+      parked: f.closed ? [] : this.state.tensions.filter(t => t.level === lv.key && t.draft && !t.done).map(t => ({ id: t.id, text: t.text, by: t.by, date: t.date })),
+      people: this.people(), linked_tasks: linked, can_live: lv.kind === 'hive', screen,
     }
     return ok(detail)
   }
@@ -516,11 +661,12 @@ export class MeetingsMock {
   }
 
   /** app_area_meetings.merge_live, step for step. */
-  merge(events: LiveEvent[]): Omit<LiveState, 'level' | 'file' | 'meeting' | 'available' | 'me' | 'consent' | 'events'> {
+  merge(events: LiveEvent[]): Omit<LiveState, 'level' | 'file' | 'meeting' | 'available' | 'me' | 'consent' | 'events' | 'task_info'> {
     const here: Record<string, boolean> = {}
     const presenting: Record<string, boolean> = {}
     const positions: Record<string, { item: string; at: string }> = {}
     const tasks: Record<string, string> = {}
+    const made: Record<string, string[]> = {}
     let started: string | null = null
     let ended: string | null = null
     const lists: Record<string, LiveLine[]> = { note: [], action: [], decision: [], tension: [] }
@@ -531,21 +677,36 @@ export class MeetingsMock {
       else if (e.kind === 'goto' && e.item) positions[e.by] = { item: e.item, at: e.at }
       else if (e.kind === 'start') { started = started ?? e.at; ended = null }
       else if (e.kind === 'end') ended = e.at
-      else if (e.kind === 'task' && e.of && e.ref) tasks[e.of] = e.ref
-      else if (e.kind in lists && e.text) lists[e.kind]!.push({ id: e.id, by: e.by, at: e.at, text: e.text })
+      else if (e.kind === 'task' && e.of && e.ref) {
+        tasks[e.of] = e.ref
+        made[e.of] = [...(made[e.of] ?? []), e.ref]
+      } else if (e.kind in lists && e.text) lists[e.kind]!.push({ id: e.id, by: e.by, at: e.at, text: e.text, ...(e.of ? { of: e.of } : {}) })
     }
     const on = Object.keys(presenting).filter(h => presenting[h])
     const lastPresent = (h: string) => events.filter(e => e.by === h && e.kind === 'present').map(e => e.at).sort().pop() ?? ''
     const presenter = on.length ? on.reduce((a, b) => (lastPresent(b) > lastPresent(a) ? b : a)) : null
     for (const row of lists['action']!) row.task = tasks[row.id] ?? null
     for (const row of lists['tension']!) {
-      row.tasks = events.filter(e => e.kind === 'task' && e.of === row.id && typeof e.ref === 'string').map(e => e.ref as string)
+      row.tasks = made[row.id] ?? []
       row.task = tasks[row.id] ?? null
+    }
+    // what each tension came to (#288): its tasks, and the decisions and actions said while it was talked about
+    const outcomes: Record<string, TensionOutcome> = {}
+    const legacy = new Set(lists['tension']!.map(t => t.id))
+    const of = (id: string) => (outcomes[id] ??= { tasks: [], decisions: [], actions: [] })
+    for (const [id, refs] of Object.entries(made)) if ((id.startsWith('t') && STOP_RE.test(id)) || legacy.has(id)) of(id).tasks = [...new Set(refs)]
+    for (const row of lists['decision']!) if (row.of) of(row.of).decisions.push(row)
+    for (const row of lists['action']!) {
+      if (!row.of) continue
+      const got = of(row.of)
+      got.actions.push(row)
+      // an action said about it became a task
+      if (row.task && !got.tasks.includes(row.task)) got.tasks.push(row.task)
     }
     return {
       here: Object.keys(here).filter(h => here[h]).sort(), presenter, position: presenter ? positions[presenter] ?? null : null, positions,
       state: ended ? 'ended' : started ? 'running' : 'idle', started, ended,
-      notes: lists['note']!, actions: lists['action']!, decisions: lists['decision']!, tensions: lists['tension']!, tasks,
+      notes: lists['note']!, actions: lists['action']!, decisions: lists['decision']!, tensions: lists['tension']!, tasks, made, outcomes,
     }
   }
 
@@ -555,9 +716,21 @@ export class MeetingsMock {
     const f = this.meeting(lv.key, file)
     if ('status' in f) return f
     const base = { level: lv.key, file: f.file, me: this.me(), consent: this.consent(lv.key) }
-    if (lv.kind !== 'hive') return ok({ ...base, available: false, events: [], ...this.merge([]) })
+    if (lv.kind !== 'hive') return ok({ ...base, available: false, events: [], ...this.merge([]), task_info: {} })
     const events = this.events(lv.key, f.file)
-    return ok({ ...base, meeting: f.file.replace(/\.md$/, ''), available: true, events: events.slice(-500), ...this.merge(events) })
+    const merged = this.merge(events)
+    return ok({ ...base, meeting: f.file.replace(/\.md$/, ''), available: true, events: events.slice(-500), ...merged, task_info: this.taskInfo(Object.values(merged.made).flat()) })
+  }
+
+  /** Each task a meeting names, as its board has it now, or `missing`. */
+  private taskInfo(refs: string[]): Record<string, TaskInfo> {
+    const out: Record<string, TaskInfo> = {}
+    for (const ref of new Set(refs)) {
+      const [level, slug] = ref.split(':') as [string, string]
+      const card = this.fx.boards[level === 'hive' ? HIVE : level]?.cards.find(c => c.slug === slug)
+      out[ref] = card ? { level, title: card.title, owner: card.owner ?? null, column: card.column, missing: false } : { level, missing: true }
+    }
+    return out
   }
 
   /** Appends one row to `handle`'s own file (the person's, or another's in a test hook). */
@@ -585,6 +758,8 @@ export class MeetingsMock {
     if (typeof kind !== 'string' || !(KINDS as readonly string[]).includes(kind) || kind === 'task') {
       return err(400, `kind is one of ${KINDS.filter(k => k !== 'task').join(', ')}`)
     }
+    // one list of tensions (#286): a live tension is a line of tensions.md, for this meeting
+    if (kind === 'tension') return this.tension({ level: lv.key, file: f.file, text: data['text'] }, screen)
     const row: Row = { v: 1, at: this.nowIso(), kind: kind as Row['kind'] }
     if ((TEXT_KINDS as readonly string[]).includes(kind)) {
       const text = data['text']
@@ -592,13 +767,30 @@ export class MeetingsMock {
         return err(400, 'text must be one line of 1-1000 characters')
       }
       row.text = text.trim()
+      const of = data['of']
+      if (of !== undefined && of !== null) {
+        if (typeof of !== 'string' || !(STOP_RE.test(of) || EVENT_RE.test(of))) return err(400, 'of must be an agenda stop or a live event id')
+        row.of = of
+      }
     } else if (kind === 'goto') {
       if (typeof data['item'] !== 'string' || !(STOP_RE.test(data['item']) || SLIDE_RE.test(data['item']))) return err(400, 'item must be an agenda stop id (u12, t14, a20) or a projector slide (r12, r12-ana)')
       row.item = data['item']
     } else if (kind === 'present') row.on = data['on'] !== false
     const handle = as ?? this.me()
     if (!handle) return err(409, 'no roster handle: set flowie_handle in ~/.neuroflow/user.yaml (/flowie) to take part live')
-    return this.append(lv.key, f, handle, row)
+    const answer = this.append(lv.key, f, handle, row)
+    if (kind !== 'action' || answer.status !== 200 || as) return answer
+    // an action with an owner is that person's task at once, in the hive inbox (#285)
+    const p = parseAction(row.text!)
+    const body = answer.json as Record<string, unknown> & { event: { id: string } }
+    if (p.due === null && /(?:^|\s)due:/i.test(row.text!)) return ok({ ...body, task_error: `due is not YYYY-MM-DD: ${row.text}` })
+    if (!p.owner) return answer
+    const tension = row.of ? this.tensionsHere(lv.key, f.file).find(t => t.id === row.of)?.text ?? row.of : null
+    const made = this.task({
+      level: lv.key, file: f.file, item: body.event.id, title: p.title, owner: p.owner, ...(p.due ? { due: p.due } : {}),
+      ...(tension ? { meeting_note: `from the tension: ${tension}`.slice(0, 300) } : {}),
+    }, screen)
+    return ok(made.status === 200 ? { ...body, task: made.json } : { ...body, task_error: (made.json as { error: string }).error })
   }
 
   // ── POST /api/meetings/task ──
@@ -607,7 +799,8 @@ export class MeetingsMock {
     if ('status' in mlv) return mlv
     const f = this.meeting(mlv.key, data['file'])
     if ('status' in f) return f
-    const tlv = this.level(data['task_level'] ?? mlv.key, screen)
+    // a hive meeting's task goes to that hive's inbox and nowhere else (#289)
+    const tlv = mlv.kind === 'hive' ? mlv : this.level(data['task_level'] ?? mlv.key, screen)
     if ('status' in tlv) return tlv
     const title = data['title']
     if (typeof title !== 'string' || !title.trim() || title.trim().length > 200 || /[\x00-\x1f]/.test(title.trim())) {
@@ -625,7 +818,8 @@ export class MeetingsMock {
     if (due && !/^\d{4}-\d{2}-\d{2}$/.test(due)) return err(409, `due '${due}' is not YYYY-MM-DD`, `due '${due}' is not YYYY-MM-DD`)
     const board = this.fx.boards[tlv.key]
     if (!board) return err(404, `no level ${tlv.key}`)
-    const column = typeof data['column'] === 'string' ? data['column'] : 'inbox'
+    // elsewhere an owner means the meeting decided who does it: ready (#282)
+    const column = mlv.kind === 'hive' ? 'inbox' : typeof data['column'] === 'string' ? data['column'] : owner ? 'ready' : 'inbox'
     let slug = slugify(title.trim())
     for (let i = 2; board.cards.some(c => c.slug === slug); i++) slug = `${slugify(title.trim())}-${i}`
     const card: Card & { own: boolean } = {
@@ -660,21 +854,61 @@ export class MeetingsMock {
       if (!Array.isArray(refs) || refs.some(r => typeof r !== 'string' || !REF_RE.test(r))) return err(400, `${field} must list reported tasks as level:slug`)
     }
     const live = lv.kind === 'hive' ? this.merge(this.events(lv.key, f.file)) : this.merge([])
+    // the tensions a close gives an outcome (#286): this meeting's entries, and an older app's live `t:` lines
+    const list: CloseTension[] = [
+      ...this.tensionsHere(lv.key, f.file).map(e => ({ id: e.id, text: e.text, by: e.by, legacy: false, tasks: live.outcomes[e.id]?.tasks ?? [], decisions: (live.outcomes[e.id]?.decisions ?? []).map(d => d.text) })),
+      ...live.tensions.map(t => ({ id: t.id, text: t.text, by: t.by, legacy: true, tasks: t.tasks ?? [], decisions: (live.outcomes[t.id]?.decisions ?? []).map(d => d.text) })),
+    ]
+    const given = data['tensions'] ?? []
+    if (!Array.isArray(given)) return err(400, 'tensions is a list of {id, outcome, text?}')
+    const choices = new Map<string, { outcome: typeof OUTCOMES[number]; text: string | null }>()
+    for (const row of given as Record<string, unknown>[]) {
+      const t = list.find(x => x.id === row?.['id'])
+      if (!t || !(OUTCOMES as readonly unknown[]).includes(row['outcome'])) return err(400, `each tension is {id, outcome: ${OUTCOMES.join('|')}, text?} for a tension of this meeting`)
+      const raw = row['text']
+      const text = typeof raw === 'string' && raw.trim() ? raw.split(/\s+/).filter(Boolean).join(' ') : null
+      if (text && text.length > 500) return err(400, 'decision must be one line of 1-500 characters')
+      if (row['outcome'] === 'decision' && !text && !t.decisions.length) return err(400, `say the decision on “${t.text}”`)
+      choices.set(t.id, { outcome: row['outcome'] as typeof OUTCOMES[number], text })
+    }
+    const records: Line[] = []
+    const more: string[] = []
+    const legacy: Record<string, string> = {}
+    const ticks: [string, string][] = []
+    const carries: string[] = []
+    for (const t of list) {
+      const c = choices.get(t.id)
+      if (!c) continue
+      const words = c.outcome === 'decision' ? `decision: ${c.text ?? t.decisions.join('; ')}`
+        : c.outcome === 'tasks' ? (t.tasks.length ? `tasks: ${t.tasks.join(', ')}` : 'tasks') : c.outcome === 'info' ? 'information only' : null
+      if (c.outcome === 'decision' && c.text) more.push(c.text)
+      if (t.legacy) {
+        if (words) legacy[t.id] = words
+      } else if (words) {
+        records.push({ text: `${t.text}${t.by ? ` — @${t.by}` : ''} → ${words}` })
+        ticks.push([t.id, words])
+      } else carries.push(t.id)
+    }
     const notes = live.notes.map(n => `[${n.at.slice(11, 16)}] ${n.text} — @${n.by}`).filter(x => !f.notes.includes(x))
     const decisions = live.decisions.map(d => d.text).filter(x => !f.decisions.includes(x))
+    const extra = more.filter(x => !f.decisions.includes(x) && !decisions.includes(x))
     const actions = live.actions.map(a => ({ text: a.task ? `${a.text} (${a.task})` : a.text, done: !!a.task })).filter(a => !f.actions.some(x => x.text === a.text))
-    const tensions = live.tensions.map(t => ({ text: `${t.text} — @${t.by}` })).filter(t => !f.tensions.some(x => x.text === t.text))
-    const merged: MeetingFile = { ...f, notes: [...f.notes, ...notes], decisions: [...f.decisions, ...decisions], actions: [...f.actions, ...actions], tensions: [...f.tensions, ...tensions] }
+    const tensions = [
+      ...live.tensions.map(t => ({ text: `${t.text} — @${t.by}${t.tasks?.length ? ` (${t.tasks.join(', ')})` : ''}${legacy[t.id] ? ` → ${legacy[t.id]}` : ''}` })),
+      ...records,
+    ].filter(t => !f.tensions.some(x => x.text === t.text))
+    const merged: MeetingFile = { ...f, notes: [...f.notes, ...notes], decisions: [...f.decisions, ...decisions, ...extra], actions: [...f.actions, ...actions], tensions: [...f.tensions, ...tensions] }
     const n = this.numbered(merged)
     const created = this.state.created[`${lv.key}|${f.file}`] ?? []
     const items = n.actions.filter(a => !a.done).map(a => {
       const p = parseAction(a.text)
-      const level = p.level ?? 'project'
-      const column = p.column ?? 'inbox'
+      const level = p.level ?? lv.kind
+      const column = p.column ?? defaultColumn(lv.kind, p.owner)
       const key = level === 'hive' ? HIVE : level
       const slug = slugify(p.title)
       const exists = created.includes(`${level}:${slug}`)
-      const problem = !this.fx.boards[key] ? `${level} level not set up` : null
+      const problem = !this.fx.boards[key] ? `${level} level not set up`
+        : lv.kind === 'hive' && (level !== 'hive' || column !== 'inbox') ? 'a hive meeting\'s tasks go to the hive inbox: drop the annotation (the owner moves the task on)' : null
       return {
         line: a.line, text: a.text, title: p.title, level, column, owner: p.owner, due: p.due, slug, path: problem ? '' : `tasks/${column}/${slug}.md`,
         action: problem ? 'error' as const : exists ? 'exists' as const : 'create' as const, message: problem ?? (exists ? 'already created from this meeting' : ''),
@@ -689,8 +923,9 @@ export class MeetingsMock {
       })
     const errors = items.filter(i => i.action === 'error').length
     const result: CloseResult = {
-      level: lv.key, file: f.file, merge: { notes: notes.length, decisions: decisions.length, actions: actions.length, tensions: tensions.length },
+      level: lv.key, file: f.file, merge: { notes: notes.length, decisions: decisions.length, actions: actions.length, tensions: live.tensions.length },
       decisions: merged.decisions, written: false, can_log_decisions: !!this.fx.context.project, push: [], moves: [], logged: 0,
+      tensions: list, task_info: this.taskInfo(list.flatMap(t => t.tasks)),
       plan: {
         meeting: f.file, meeting_level: lv.kind, items, reported, created: [], linked_tasks: [], warnings: [],
         project: this.fx.context.project?.card ?? null, project_source: items.some(i => i.level !== 'project') ? 'card' : '', errors,
@@ -712,10 +947,22 @@ export class MeetingsMock {
       }
     }
     this.state.created[`${lv.key}|${f.file}`] = created
-    result.plan.linked_tasks = [...created, ...reported.filter(r => r.column).map(r => `${r.level}:${r.slug}`)]
+    // the tasks made live link to the meeting too
+    result.plan.linked_tasks = [...new Set([...created, ...reported.filter(r => r.column).map(r => `${r.level}:${r.slug}`), ...Object.values(live.made).flat()])]
     Object.assign(f, merged, { closed: this.host.today, linked: [...new Set([...f.linked, ...result.plan.linked_tasks])] })
+    // each tension's outcome in the one list, or on to the next meeting (of the series)
+    const when = (f.date ?? this.host.today).slice(0, 10)
+    for (const [id, words] of ticks) {
+      const e = this.state.tensions.find(t => t.id === id)
+      if (e && !e.done) Object.assign(e, { done: true, draft: false, outcome: `${words} (${when})` })
+    }
+    const series = this.state.series.some(x => x.level === lv.key && x.slug === f.template) ? f.template : null
+    for (const id of carries) {
+      const e = this.state.tensions.find(t => t.id === id)
+      if (e && !e.done) Object.assign(e, { meeting: null, series: series ?? e.series })
+    }
     if (lv.kind === 'hive') {
-      this.pending(lv.key, [`meetings/${f.file}`])
+      this.pending(lv.key, [`meetings/${f.file}`, ...(ticks.length || carries.length ? ['meetings/tensions.md'] : [])])
       push.add(lv.key)
     }
     const wanted = [...(data['done'] as string[] ?? []).map(r => [r, 'done'] as const), ...(data['back'] as string[] ?? []).map(r => [r, 'active'] as const)]
@@ -958,6 +1205,7 @@ export class MeetingsMock {
       case 'POST /api/meetings/live': return this.postLive(data, screen)
       case 'POST /api/meetings/task': return this.task(data, screen)
       case 'POST /api/meetings/close': return this.close(data, screen)
+      case 'POST /api/meetings/tension': return this.tension(data, screen)
       case 'POST /api/meetings/occurrence': return this.changeDate(data, screen)
       case 'POST /api/meetings/series': return this.define(data, screen)
       case 'GET /api/presence': return this.presence(q.get('level'), screen)

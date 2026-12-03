@@ -232,11 +232,37 @@ export function settingsOf(raw: unknown): Settings {
   }
 }
 
-/** A level key as people read it: `hive:example-lab` → the hive's name. */
+/** The emoji of each kind of level, so a row of level tabs reads the same for every level. A hive that names its own
+ *  (its name in hive.md starts or ends with one: `🧠 Example Lab`) keeps that one instead of the hive default. */
+export const LEVEL_EMOJI = { project: '🔬', flowie: '👤', hive: '🐝', repo: '📦', other: '📁' } as const
+
+// One emoji: a flag, a keycap, or a pictograph with its variation selector, skin tone and ZWJ joins (👩‍🔬).
+const EMOJI = /(?:\p{Regional_Indicator}{2}|[#*0-9]️?⃣|\p{Extended_Pictographic}️?\p{Emoji_Modifier}?(?:‍\p{Extended_Pictographic}️?\p{Emoji_Modifier}?)*)/u.source
+const LEADING_EMOJI = new RegExp(`^(${EMOJI})\\s*`, 'u')
+const TRAILING_EMOJI = new RegExp(`\\s*(${EMOJI})$`, 'u')
+
+/** A name split into the emoji it starts or ends with and the name without it; `emoji` is null when it has none. */
+export function splitEmoji(raw: string): { emoji: string | null; name: string } {
+  const text = raw.trim()
+  const match = LEADING_EMOJI.exec(text) ?? TRAILING_EMOJI.exec(text)
+  if (!match) return { emoji: null, name: text }
+  const name = (match.index === 0 ? text.slice(match[0].length) : text.slice(0, match.index)).trim()
+  return { emoji: match[1]!, name: name || text }
+}
+
+/** A level as people read it, in two parts: its emoji (its own, or its kind's) and its name, which is the label.
+ *  `name` overrides the name the level has here (a summary from the server names its hive itself). */
+export function levelParts(level: string, hives: { key: string; name: string }[] = [], name?: string): { emoji: string; name: string } {
+  const kind = level === 'project' ? 'project' : level === 'flowie' ? 'flowie'
+    : level === 'hive' || level.startsWith('hive:') ? 'hive' : level.startsWith('repo:') ? 'repo' : 'other'
+  const raw = name ?? (kind === 'project' ? 'Project' : kind === 'flowie' ? 'flowie'
+    : kind === 'hive' ? hives.find(h => `hive:${h.key}` === level)?.name ?? (level.startsWith('hive:') ? level.slice(5) : level)
+      : kind === 'repo' ? level.slice(5) : level)
+  const split = splitEmoji(raw)
+  return { emoji: split.emoji ?? LEVEL_EMOJI[kind], name: split.name }
+}
+
+/** A level key as people read it: `hive:example-lab` → the hive's name, without its emoji (LevelLabel draws that). */
 export function levelName(level: string, hives: { key: string; name: string }[] = []): string {
-  if (level === 'project') return 'Project'
-  if (level === 'flowie') return 'flowie'
-  if (level.startsWith('hive:')) return hives.find(h => `hive:${h.key}` === level)?.name ?? level.slice(5)
-  if (level.startsWith('repo:')) return level.slice(5)
-  return level
+  return levelParts(level, hives).name
 }

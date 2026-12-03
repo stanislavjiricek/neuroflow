@@ -1,7 +1,7 @@
 # neuroflow — project config
 
 **Project:** neuroflow Claude Code plugin
-**Plugin version:** 0.2.34
+**Plugin version:** 0.2.35
 **Phase:** active development
 **Repo:** https://github.com/stanislavjiricek/neuroflow
 

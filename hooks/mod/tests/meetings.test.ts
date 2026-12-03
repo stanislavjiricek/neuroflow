@@ -7,7 +7,8 @@ import type { NfSnapshot } from '../../../types'
 import { LIVE_POLL_MS, MEETING_PANE } from '../features/meeting'
 import { bandItems } from '../features/views'
 import { VIEW_KEYS } from '../lib/keys'
-import { countToReport, currentTension, elapsed, flowieHandle, itemState, openTensions, parseLiveMeeting, reportFrom, resolvedNote, sectionWindow } from '../lib/meetings'
+import type { TensionEntry } from '../lib/meetings'
+import { countToReport, currentTension, elapsed, flowieHandle, itemState, parseLiveMeeting, parseTension, reportFrom, resolvedNote, sectionWindow, tensionsFor } from '../lib/meetings'
 import { loadSnapshot } from '../lib/project'
 import { buttons, keyProblems, lines } from './drawn'
 import { fakeFs } from './fakefs'
@@ -35,13 +36,23 @@ const FILES: Record<string, string> = {
   [`${HOME}/.neuroflow/hives/lab-team/tasks/meeting/agenda.md`]: task('Agenda item', 'owner: me\nproject: oddball-eeg\n'),
   [`${HOME}/.neuroflow/hives/lab-team/tasks/meeting/other.md`]: task('Another project', 'owner: jana\nproject: other\n'),
   [`${HOME}/.neuroflow/hives/lab-team/meetings/2026-10-07-lab.md`]: meeting('Lab meeting', '2026-10-07T15:00'),
-  [`${HOME}/.neuroflow/hives/lab-team/meetings/tensions.md`]: '# Tensions\n\n- [ ] Average or mastoid reference? — @jana 2026-10-01\n- [x] Old one — @li 2026-09-01 → decision (2026-09-10)\n',
+  // The hive's one list of tensions: one for the next meeting, one left by a meeting closed without its outcome, one for
+  // a later meeting, a parked one and a done one (phase-meeting → Tensions: one list).
+  [`${HOME}/.neuroflow/hives/lab-team/meetings/tensions.md`]: [
+    '# Tensions',
+    '',
+    '- [ ] Average or mastoid reference? — @jana 2026-10-01',
+    '- [x] Old one — @li 2026-09-01 → decision (2026-09-10)',
+    '- [ ] Left at the last one — @li 2026-09-28 [meeting:2026-09-30-lab]',
+    '- [ ] For the week after — @li 2026-10-02 [meeting:2026-10-14-lab]',
+    '- [ ] Not yet — @li 2026-10-02 [draft]',
+    '',
+  ].join('\n'),
+  [`${HOME}/.neuroflow/hives/lab-team/meetings/2026-09-30-lab.md`]: '---\ntitle: Lab meeting\ndate: 2026-09-30T15:00\nclosed: 2026-09-30\n---\n',
 }
 
 describe('what waits to be reported', () => {
-  test('small readers: open tensions, a template\'s report_from, the handle', () => {
-    expect(openTensions('# Tensions\n- [ ] a — @x\n- [x] b\n- [ ] c\n')).toBe(2)
-    expect(openTensions(null)).toBe(0)
+  test('small readers: a template\'s report_from, the handle', () => {
     const config = JSON.stringify({ recurring: [{ slug: 'weekly-lab', report_from: ['hive', 'project'] }, { slug: 'one-on-one' }] })
     expect(reportFrom(config, 'weekly-lab')).toEqual(['hive', 'project'])
     expect(reportFrom(config, 'one-on-one')).toBe(null)
@@ -50,16 +61,57 @@ describe('what waits to be reported', () => {
     expect(flowieHandle(null)).toBe(null)
   })
 
+  test('a line of tensions.md, read as meeting_tensions.py writes it', () => {
+    expect(parseTension('- [ ] Average or mastoid? — @jana 2026-11-27 [project:oddball] [meeting:2026-12-03-lab]')).toEqual({
+      text: 'Average or mastoid?', by: 'jana', date: '2026-11-27', done: false, draft: false, meeting: '2026-12-03-lab', series: null,
+    })
+    expect(parseTension('- [x] Old one — @ben 2026-11-01 [series:weekly] → decision: yes (2026-11-05)')).toMatchObject({ text: 'Old one', done: true, series: 'weekly' })
+    expect(parseTension('- [ ] Not yet — @ben 2026-12-02 [draft]')).toMatchObject({ text: 'Not yet', draft: true })
+    expect(parseTension('- [ ] No author')).toMatchObject({ text: 'No author', by: null, date: null })
+    expect([parseTension('# Tensions'), parseTension('Some words.'), parseTension('- [ ] [draft]')]).toEqual([null, null, null])
+  })
+
+  test('which meeting a tension is for: named, its series, or the next one; parked and done ones are at none', () => {
+    const list = [
+      '# Tensions',
+      '',
+      '- [ ] Here — @a 2026-12-01 [meeting:2026-12-04-weekly]',
+      '- [ ] Elsewhere — @a 2026-12-01 [meeting:2026-12-03-test]',
+      '- [ ] The weekly — @a 2026-12-02 [series:weekly]',
+      '- [ ] Another series — @a 2026-12-02 [series:monthly]',
+      '- [ ] Whenever — @b 2026-12-02',
+      '- [ ] Raised after it — @b 2026-12-09',
+      '- [ ] Parked — @b 2026-12-02 [draft]',
+      '- [x] Done — @b 2026-12-01 → information only (2026-12-02)',
+      '- [ ] Left at last week — @c 2026-11-20 [meeting:2026-11-27-weekly]',
+      '- [ ] Left at the monthly — @c 2026-11-20 [meeting:2026-11-26-monthly]',
+      '- [ ] Left at a one-off — @c 2026-11-20 [meeting:2026-11-25-chat]',
+    ].join('\n')
+    const weekly = { slug: '2026-12-04-weekly', template: 'weekly', date: '2026-12-04T10:00' }
+    const left = new Map([
+      ['2026-11-27-weekly', { start: '2026-11-27T10:00', series: 'weekly' }],
+      ['2026-11-26-monthly', { start: '2026-11-26T10:00', series: 'monthly' }],
+      ['2026-11-25-chat', { start: '2026-11-25T10:00', series: null }],
+    ])
+    const texts = (entries: TensionEntry[]): string[] => entries.map(entry => entry.text)
+    // A meeting closed without an outcome passes its tensions on: to its series' next date, or (no series) the next one.
+    expect(texts(tensionsFor(list, weekly, left))).toEqual(['Here', 'The weekly', 'Whenever', 'Left at last week', 'Left at a one-off'])
+    // A named meeting still open, or not made yet, keeps its tensions.
+    expect(texts(tensionsFor(list, weekly, new Map()))).toEqual(['Here', 'The weekly', 'Whenever'])
+    expect(texts(tensionsFor(list, { slug: '2026-12-03-test', template: null, date: '2026-12-03T14:00' }, new Map()))).toEqual(['Elsewhere', 'Whenever'])
+    expect(tensionsFor(null, weekly, left)).toEqual([])
+  })
+
   test('the sources --prepare reads, per level of the meeting, plus its open tensions', async () => {
     const io = memIo(FILES, { home: HOME })
     const count = (level: 'project' | 'flowie' | 'hive', dir: string, template: string | null = null) =>
-      countToReport(io, ROOT, HOME, { level, hive: level === 'hive' ? 'lab-team' : null, template, slug: 'x', title: 'x', date: '', startsIn: 0, closed: false, openActions: 0 }, dir, NOW)
+      countToReport(io, ROOT, HOME, { level, hive: level === 'hive' ? 'lab-team' : null, template, slug: '2026-10-07-lab', title: 'x', date: '2026-10-07T15:00', startsIn: 0, closed: false, openActions: 0 }, dir, NOW)
     // Project meeting: the project's meeting column and the hive tasks of this project's card.
     expect(await count('project', `${ROOT}/.neuroflow/meetings`)).toBe(2)
     // Flowie (a 1:1): the flowie's column (the pointer once), and the person's own tasks in the hive and the project.
     expect(await count('flowie', `${HOME}/.neuroflow/flowie/meetings`)).toBe(3)
-    // Hive meeting: that hive's column, plus the open tension of its tensions.md.
-    expect(await count('hive', `${HOME}/.neuroflow/hives/lab-team/meetings`)).toBe(3)
+    // Hive meeting: that hive's column, plus its two tensions in tensions.md (not the parked one, not the week after's).
+    expect(await count('hive', `${HOME}/.neuroflow/hives/lab-team/meetings`)).toBe(4)
     // A template's report_from replaces the levels.
     const withTemplate = memIo({ ...FILES, [`${ROOT}/.neuroflow/meetings/config.json`]: JSON.stringify({ recurring: [{ slug: 'pi', report_from: ['flowie'] }] }) }, { home: HOME })
     expect(await countToReport(withTemplate, ROOT, HOME, { level: 'project', template: 'pi', slug: 'x', title: 'x', date: '', startsIn: 0, closed: false, openActions: 0 }, `${ROOT}/.neuroflow/meetings`, NOW)).toBe(2)
@@ -68,14 +120,19 @@ describe('what waits to be reported', () => {
   test('the band lists hive meetings and says how much waits: meeting "{title}" {when} · {N} to report', async () => {
     const snap = await loadSnapshot(memIo(FILES, { home: HOME, now: NOW }), ROOT)
     const lab = must(snap.meetings[0], 'the hive meeting')
-    expect([lab.level, lab.hive, lab.slug, lab.toReport]).toEqual(['hive', 'lab-team', '2026-10-07-lab', 3])
+    expect([lab.level, lab.hive, lab.slug, lab.toReport]).toEqual(['hive', 'lab-team', '2026-10-07-lab', 4])
     const item = must(bandItems(snap, true)[0], 'the band item')
-    expect(item.text).toBe('meeting "Lab meeting" today 15:00 · 3 to report')
+    expect(item.text).toBe('meeting "Lab meeting" today 15:00 · 4 to report')
     // The prepare and notes keys stay.
     expect(item.actions?.map(action => action.args)).toEqual(['--prepare 2026-10-07-lab', '--notes 2026-10-07-lab'])
     // Nothing waiting: the line as before.
     const none = { ...snap, meetings: [{ ...lab, toReport: 0 }] } as NfSnapshot
     expect(must(bandItems(none, true)[0], 'the band item').text).toBe('meeting "Lab meeting" today 15:00')
+    // A cancelled date is not the next meeting.
+    const cancelled = { ...FILES, [`${HOME}/.neuroflow/hives/lab-team/meetings/2026-10-07-lab.md`]: '---\ntitle: Lab meeting\ndate: 2026-10-07T15:00\ncancelled: "Lab retreat"\n---\n' }
+    const off = await loadSnapshot(memIo(cancelled, { home: HOME, now: NOW }), ROOT)
+    expect(off.meetings.map(item => [item.slug, item.closed])).toEqual([['2026-10-07-lab', true]])
+    expect(bandItems(off, true).some(band => band.text.startsWith('meeting'))).toBe(false)
   })
 })
 
@@ -119,6 +176,23 @@ describe('the live meeting, read from its file', () => {
     expect(currentTension(view)).toBe(null)
     expect(currentTension({ ...view, position: 2 })).toBe('Average or mastoid reference for the ERP? — @jana')
     expect(resolvedNote('Average or mastoid reference for the ERP? — @jana')).toBe('d: Average or mastoid reference for the ERP? — ')
+  })
+
+  test('the level\'s tensions for this meeting join the agenda\'s, each once; one raised on the meeting\'s day is new', () => {
+    const list = [
+      // In the agenda already, written there without its date.
+      '- [ ] Average or mastoid reference for the ERP? — @jana 2026-10-01',
+      '- [ ] Who pays the scanner hours? — @li 2026-10-05 [meeting:2026-10-07-lab]',
+      // The `t:` of the notes, which the script put in the list.
+      '- [ ] Do we need a second pilot? — @me 2026-10-07',
+    ].map(line => must(parseTension(line), line))
+    const view = parseLiveMeeting(meeting('Lab meeting', '2026-10-07T14:00', '', LIVE_BODY), '2026-10-07-lab', list)
+    expect(view.tensions).toEqual([
+      { text: 'Average or mastoid reference for the ERP? — @jana', isNew: false },
+      { text: '[project:blocked] Who books the scanner?', isNew: false },
+      { text: 'Who pays the scanner hours? — @li', isNew: false },
+      { text: 'Do we need a second pilot? — @me', isNew: true },
+    ])
   })
 
   test('marks, windows and the clock', () => {
@@ -204,6 +278,13 @@ describe('the live meeting pane', () => {
     expect(after).toContain('NEW TASKS 1')
     expect(after).toContain('· project:send-qc-table')
     expect(after).toContain('· Mastoid reference')
+    // A tension added to the level's list during the meeting shows (new); a parked one does not.
+    fs.files[`${ROOT}/.neuroflow/meetings/tensions.md`] = '# Tensions\n\n- [ ] Room for the retreat? — @li 2026-10-07\n- [ ] Some day — @li 2026-10-07 [draft]\n'
+    await clock.advance(LIVE_POLL_MS)
+    const listed = lines(await ui.drawn())
+    expect(listed).toContain('TENSIONS 4')
+    expect(listed).toContain('○ Room for the retreat? — @li (new)')
+    expect(listed.some(line => line.includes('Some day'))).toBe(false)
     await ui.unmount()
   })
 

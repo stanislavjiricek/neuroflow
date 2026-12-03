@@ -73,4 +73,18 @@ describe('the projector as one presentation of the whole agenda', () => {
     expect(slideForItem(slides, 't33')).toBe('r32-t33')
     expect(slideForItem(slides, 'r10')).toBe('r10')
   })
+
+  it('gives each tension of tensions.md its own slide, keyed by its id (#286)', () => {
+    const entry = (key: string, text: string, by: string): Block => ({ type: 'bullet', text, line: 0, private: false, depth: 0, key, tension: key, by, owner: null })
+    const rounds: Round[] = [{ id: 'r0', line: 0, heading: 'Tensions', kind: 'tension', minutes: null, people: [],
+      blocks: [entry('t-0000000a', 'Which reference?', 'ana'), entry('t-0000000b', 'Who books the room?', 'ben')] }]
+    const slides = slidesOf({ rounds, stops: [], items: [] }, true)
+    expect(slides.map(s => [s.id, s.title, s.owner ?? null])).toEqual([
+      ['r0', 'Tensions', null], ['r0-t-0000000a', 'Which reference?', 'ana'], ['r0-t-0000000b', 'Who books the room?', 'ben'],
+    ])
+    expect(new Set(slides.map(s => s.id)).size).toBe(slides.length)
+    for (const s of slides) expect(s.id).toMatch(/^(?:r\d{1,5}(?:-[a-z0-9][a-z0-9-]{0,60})?|actions(?:-\d{1,3})?)$/)
+    expect(slideForItem(slides, 't-0000000b')).toBe('r0-t-0000000b')
+    expect(roundRing(slides, rounds, 30, 'r0-t-0000000a').map(i => [i.title, i.state])).toEqual([['Tensions', 'now']])
+  })
 })

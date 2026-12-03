@@ -1,12 +1,13 @@
 // Claude on any object: the `data-ask` shape and its checks (the same as app_area_ai.py → ask_object),
-// reading it from the element in focus or under the pointer, the button's place, the body "Give a task"
-// sends, the words for where it went, and the mock's POST /api/ai/give routing as the contract says.
+// reading it from the element in focus or under the pointer, the button's place, what the Claude panel says it
+// does, the words for where a task went, the mock's POST /api/ai/request (one request: an answer, and the actions
+// the server would apply) and its POST /api/ai/give routing as the contract says.
 
 import { describe, expect, it } from 'vitest'
-import type { AgentQueue, GiveResult } from '../../api/ai'
+import type { AgentQueue, GiveResult, JobStart, Thread } from '../../api/ai'
 import type { Board } from '../../api/types'
 import { MockApi } from '../../mock/server'
-import { giveBody, giveWords } from './ai-model'
+import { answerOf, answerText, giveWords, requestNote } from './ai-model'
 import { placeAt } from './AskHere'
 import {
   ASK_KINDS, KIND_WORD, askAttr, boardObject, askObjectProblem, chipText, givesSlug, objectText, readAsk, type AskObject,
@@ -76,7 +77,7 @@ describe('the object a question is about', () => {
   })
 })
 
-describe('the button and Give a task', () => {
+describe('the button and the panel', () => {
   it('sits on the object\'s top edge at its right end, inside the window, and not for an object off screen', () => {
     const view = { w: 1000, h: 800 }
     expect(placeAt({ top: 100, right: 600, bottom: 140 }, { w: 80, h: 24 }, view)).toEqual({ top: 88, left: 512 })
@@ -86,25 +87,32 @@ describe('the button and Give a task', () => {
     expect(placeAt({ top: 900, right: 600, bottom: 940 }, { w: 80, h: 24 }, view)).toBeNull()
   })
 
-  it('gives a project task as itself, and anything else as a new task with the object as its note', () => {
+  it('knows a project task (handed over as itself) from a flowie or hive task (changed on its own board)', () => {
     const task: AskObject = { kind: 'task', id: 'plot-erps', title: 'Plot the ERPs', level: 'project', project: 'oddball-eeg' }
     expect(givesSlug(task)).toBe(true)
-    expect(giveBody('', task, { view: 'board' })).toEqual({ project: 'oddball-eeg', slug: 'plot-erps', to: 'auto' })
     const flowie: AskObject = { kind: 'task', id: 'teaching-slides', title: 'Slides', level: 'flowie' }
     expect(givesSlug(flowie)).toBe(false)
     expect(boardObject(flowie)).toBe(true)
     expect(boardObject({ ...flowie, level: 'hive:example-lab' })).toBe(true)
     expect(boardObject(task)).toBe(false)
-    // a flowie or hive task: the words are the request, changed on its own board (no project, no note)
-    expect(giveBody(' Move it  to the archive ', flowie, {})).toEqual({ title: 'Move it to the archive', object: flowie, to: 'auto' })
-    const stop: AskObject = { kind: 'stop', id: 'u12', title: 'Pilot update', level: 'hive:example-lab' }
-    expect(giveBody('  ', stop, {})).toBeNull()
-    expect(giveBody(' Summarise  this\nupdate ', stop, {})).toEqual({
-      title: 'Summarise this update', notes: objectText(stop), object: stop, to: 'auto',
-    })
-    expect(giveBody('Tidy the board', undefined, { view: 'board', level: 'project' })).toEqual({
-      title: 'Tidy the board', notes: 'Given from the board · project view of the neuroflow app.', to: 'auto',
-    })
+  })
+
+  it('says in one line what a request does, for the object it is about', () => {
+    const flowie: AskObject = { kind: 'task', id: 'teaching-slides', title: 'Slides', level: 'flowie' }
+    expect(requestNote(flowie)).toBe('Claude answers here, and changes this task on your flowie when you ask it to.')
+    expect(requestNote({ ...flowie, level: 'hive:example-lab' })).toContain('on its hive board')
+    const stop: AskObject = { kind: 'stop', id: 't12', title: 'Dirty coffee machines', level: 'hive:example-lab' }
+    expect(requestNote(stop, 'Example Lab')).toBe('Claude answers here; a task you ask for goes to the inbox of Example Lab, linked to this meeting.')
+    expect(requestNote(stop)).toContain('the inbox of example-lab')
+    for (const other of [undefined, { ...stop, level: 'project' }, { kind: 'figure', id: 'f', title: 'erp.png' } as AskObject]) {
+      expect(requestNote(other)).toBe('Claude answers here, and does what you ask: a task on a board, or work in the project.')
+    }
+  })
+
+  it('shows the answer without the actions the app applies', () => {
+    expect(answerText('Done.\n\n## Actions\n- move done\n')).toBe('Done.')
+    expect(answerText('Sure.\n\n## Board actions\n- archive\n\n## Sources\n- the wiki')).toBe('Sure.\n\n## Sources\n- the wiki')
+    expect(answerText('  Just an answer.\n')).toBe('Just an answer.')
   })
 
   it('says where the task went', () => {
@@ -115,6 +123,65 @@ describe('the button and Give a task', () => {
     expect(giveWords(r('machine', 'lab-workstation'), 'oddball-eeg')).toBe('sent to lab-workstation')
     expect(giveWords({ ...r('board'), level: 'flowie' }, '')).toBe('changing it on your flowie')
     expect(giveWords({ ...r('board'), level: 'hive:example-lab' }, '')).toBe('changing it on its hive board')
+  })
+})
+
+describe('the mock\'s POST /api/ai/request: one request, Claude decides', () => {
+  const ask = (m: MockApi, prompt: string, context: Record<string, unknown> = { view: 'board' }) => {
+    const answer = post(m, '/api/ai/request', { prompt, context })
+    expect(answer.status).toBe(200)
+    const started = json<JobStart>(answer)
+    expect(started.stream).toBe(`/api/jobs/${started.job}/stream`)
+    return { started, rows: json<Thread>(m.handle('GET', `/api/ai/thread?id=${started.thread}`)).rows }
+  }
+
+  it('answers a question and changes nothing', () => {
+    const m = mock()
+    const before = JSON.stringify(m.fixtures.boards)
+    const { started, rows } = ask(m, 'What is overdue?')
+    expect(rows.map(r => [r.role, r.kind])).toEqual([['user', 'request'], ['assistant', 'request']])
+    expect(rows[1]!.text).toContain('From the project memory: What is overdue?')
+    expect(answerOf(m.ai.stream(started.job)!.lines)).toBe(rows[1]!.text)
+    expect(JSON.stringify(m.fixtures.boards)).toBe(before)
+  })
+
+  it('changes a flowie task on the flowie, and nothing lands on the project board', () => {
+    const m = mock()
+    const projectCards = json<Board>(m.handle('GET', '/api/board?level=project')).cards.length
+    const object = { kind: 'task', id: 'qc-report', title: 'QC report to Alex', level: 'flowie' }
+    const { rows } = ask(m, 'mark it done', { view: 'board', object })
+    expect(json<Board>(m.handle('GET', '/api/board?level=flowie')).cards.find(c => c.slug === 'qc-report')?.column).toBe('done')
+    expect(rows[1]!.text).toBe('Done, as you asked.\n\nDone in the app:\n- move done: done')
+    expect(json<Board>(m.handle('GET', '/api/board?level=project')).cards).toHaveLength(projectCards)
+  })
+
+  it('puts a task asked for in a hive meeting in that hive, never on the project board', () => {
+    const m = mock()
+    const projectCards = json<Board>(m.handle('GET', '/api/board?level=project')).cards.length
+    const object = { kind: 'stop', id: 't12', title: 'The coffee machines are dirty', level: 'hive:example-lab' }
+    const { rows } = ask(m, 'give Alex a task to clean the coffee machines', { view: 'meeting', level: 'hive:example-lab', meeting: '2026-11-27-lab-meeting.md', object })
+    const made = json<Board>(m.handle('GET', '/api/board?level=hive:example-lab')).cards.find(c => c.slug === 'clean-the-coffee-machines')
+    expect([made?.column, made?.owner, made?.title]).toEqual(['inbox', 'alex', 'Clean the coffee machines'])
+    expect(rows[1]!.text).toContain('- add hive:example-lab Clean the coffee machines @alex: done (hive:clean-the-coffee-machines in inbox, linked to the meeting)')
+    expect(json<Board>(m.handle('GET', '/api/board?level=project')).cards).toHaveLength(projectCards)
+  })
+
+  it('hands real work to Claude in the project: a project task as itself', () => {
+    const m = mock()
+    const object = { kind: 'task', id: 'erp-plan', title: 'Draft the ERP analysis script from the frozen plan', level: 'project', project: 'oddball-eeg' }
+    const { rows } = ask(m, 'Do this one', { view: 'board', object })
+    expect(rows[1]!.text).toContain('- give Draft the ERP analysis script from the frozen plan: done (project task erp-plan, queued in the background)')
+    expect(json<AgentQueue>(m.handle('GET', '/api/ai/agent')).items.find(i => i.slug === 'erp-plan')?.state).toBe('review')
+    expect(m.fixtures.notes['erp-plan']).toContain('Asked in the neuroflow app: Do this one')
+  })
+
+  it('refuses what the server refuses', () => {
+    const m = mock()
+    expect(post(m, '/api/ai/request', { prompt: '' }).status).toBe(400)
+    expect(post(m, '/api/ai/request', { prompt: 'x', thread: '../x' }).status).toBe(400)
+    expect(post(m, '/api/ai/request', { prompt: 'x', context: { object: { kind: 'rule', id: 'x', title: 'x' } } }).status).toBe(400)
+    expect(post(m, '/api/ai/request', { prompt: 'x', context: { object: { kind: 'task', id: 'nope', title: 'x', level: 'flowie' } } }).status).toBe(404)
+    expect(m.handle('POST', '/api/ai/request?screen=1', JSON.stringify({ prompt: 'x' })).status).toBe(403)
   })
 })
 

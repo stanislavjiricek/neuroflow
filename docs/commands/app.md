@@ -66,8 +66,8 @@ Home gets a **Glias** section: a card per glia that says whether it is alive or 
 machine, what it does now, how many tasks wait in its inbox and how many results need you, with *Send a task*. The
 command centre shows each glia's running task, its inbox and its results as *glia glia-nightly on lab-server*: you
 reply to a question or a blocked task there, and a result ready for review names its branch `glia/{id}` in that
-project on that machine, where you review and merge it. *Give to Claude* on a board card and the Claude panel's
-*Give a task* offer *Send to glia {name}* too, and the glia view lists your glias before the project's rules.
+project on that machine, where you review and merge it. *Give to Claude* on a board card and the Claude panel offer
+*Send to glia {name}* too, and the glia view lists your glias before the project's rules.
 
 Everything goes through git, never ssh: the app keeps a clone of each glia's repository on this machine, fetches it
 every 30 seconds while a window is open, and a task you send is one new file in the glia's inbox, pushed at once —
@@ -127,8 +127,14 @@ Claude, and what Claude cannot settle comes to you as a conflict card; your work
 - **Board** cards show their tags, phase and meeting keys. The other repositories on the project's card appear as
   read-only boards: from a copy on this machine, or from a small cache the app refreshes while a window is open.
 - **The task drawer** shows the task's notes and the commits that touched it.
-- **Inbox** reads your flowie's `app/inbox.jsonl` (never on a shared screen) beside what it gathers from the boards,
-  the sync and finished runs.
+- **Notifications** (the Inbox until 0.2.35: `/inbox` and `g i` still open it) reads your flowie's `app/inbox.jsonl`
+  (never on a shared screen) beside what it gathers from the boards, the sync and finished runs. A task given to you
+  shows there while it waits in its board's `inbox` column; move it out (to `ready`) once you have seen it and the
+  notice goes. **Dismiss** (`e`) hides a notice and nothing else: the task stays where it is on its board. Below:
+  what this window noticed while it was open, and the notification settings.
+- **Level tabs** (Board, Wiki, Lounge, Team and the other rows of levels) show each level with its emoji: the
+  project, your flowie, and each hive — the emoji its name in `hive.md` starts or ends with, or the hive emoji when it
+  sets none. The name stays the label screen readers read.
 - **Health** lists the newest commits waiting to come in and to go out for each repository; its messages name the
   repository, never a folder on your disk.
 
@@ -186,17 +192,27 @@ the next one first and its countdown; the browser tab counts down too when a mee
 switches to a month calendar with the agenda ring of the meeting you pick.
 
 - **One meeting:** its Updates and Tensions (the `[level:slug]` lines `/meeting --prepare` writes, with each task's
-  column now), the open action items, notes and decisions. `j`/`k` walk the agenda; `t` makes a task from the current
-  item, with `meeting_item` and `meeting_note` when you want it back on the next agenda.
+  column now, and the tensions for this meeting from the level's one list, `meetings/tensions.md`), the open action
+  items, notes and decisions. `j`/`k` walk the agenda; `t` makes a task from the current item, with `meeting_item` and
+  `meeting_note` when you want it back on the next agenda.
+- **Tensions to bring:** add a tension to this meeting, or tick *Park it* to keep it for later; the level's parked
+  tensions are listed with *Bring here*, and until the close each tension on the agenda has *Park*.
+  A tension is for one meeting only ([`/meeting`](meeting.md) → Tensions: one list per level).
 - **Tasks out of a tension:** a tension is talked through by the group and can end in several tasks. Its *Make tasks*
-  button (on the agenda, on a live `t:` line and under the open tensions) opens the form with the tension as the
-  tasks' note; *Add, then another* keeps the form open for the next one, and the line lists every task made from it.
+  button opens the form with the tension as the tasks' note; *Add, then another* keeps the form open for the next one.
+  What a tension came to is listed right under it: its tasks (level, owner, column) and the decisions and actions said
+  while it was the one discussed. The owner is a list of the people (the hive's `members.md`), or someone else. A team
+  (hive) meeting's tasks all go to that hive's inbox; a project or flowie meeting's go to `ready` when they have an
+  owner, else `inbox`.
 - **Live, for team meetings:** join, then type lines as in `/meeting --live`: `a:` an action item, `d:` a decision,
-  `t:` a tension, `next`. Everyone writes their own file in the hive's `app/live/`; the app shows them merged. With
-  live sync on (your `app_live`) the lines leave on their own; otherwise they wait for a
-  push you confirm.
+  `t:` a tension, `next`; `@` and a name or handle completes from the people (Tab). An action with an owner
+  (`a: Check the coffee supply @dana`) becomes Dana's task at once; without one, the app asks who. Everyone writes
+  their own file in the hive's `app/live/`; the app shows them merged. With live sync on (your `app_live`) the lines
+  leave on their own; otherwise they wait for a push you confirm.
 - **Close** (`Shift+C`) shows the dry run of `meeting_close.py` first: the tasks it would write, the reported tasks to
-  mark done, the decisions to log. After you close, one push dialog lists everything the meeting wrote to the hive.
+  mark done, the decisions to log, and every tension of the meeting with what it came to. Each tension needs its
+  outcome before the close: a decision, its tasks, information only, or *stays open* (on to the next meeting). After
+  you close, one push dialog lists everything the meeting wrote to the hive.
 - **Projector** (`Shift+P`): one presentation of the whole meeting for the room, clicked through round by round.
   Every agenda round is a slide with everything under it (bullets, bold lines, text, tables); Updates show one slide
   per person with their name, Tensions one per tension, and what does not fit goes on the next slide. A round's time
@@ -227,14 +243,22 @@ shows on the projector within seconds of their push. The same script does this f
 - **Notifications:** press **Enable notifications** in the header or in Settings and allow them in the browser.
   You choose which kinds pop up: a card assigned to you, a mention, a meeting starting in ten minutes, a glia
   failure, a conflict that needs you, chat. They pop up while the app is in the background; the Notifications
-  page keeps them all. **Send a test notification** checks that they reach you; if the browser blocks them, the
+  page (`g i`) keeps them all, below what waits for you. **Send a test notification** checks that they reach you; if the browser blocks them, the
   page says how to allow them.
 
 ## Claude in the app
 
-- **Ask, anywhere:** the Ask button (or `a`) takes a question about what you are looking at. Claude answers either in
-  the background, streamed into the app, or in your live Claude Code session, where the request waits for you to
-  start it. Every question and answer is kept as a thread in your flowie; the AI view lists them.
+- **One Claude window, anywhere:** the Ask Claude button (or `a`) opens one field about what you are looking at.
+  Type a question or say what you want done, and *Send* (`ctrl+enter`): Claude answers in the background, streamed
+  into the app, and when you ask for it, does it. It changes the flowie or hive task you asked about (move, a field,
+  a note), makes a new task on a board of this window with an owner and a due date, or hands real work in the project
+  to Claude as a project task. The app makes each change itself, checked, and lists under the answer what it did and
+  what it could not do, and why. *Send to Claude Code* puts the request in your live Claude Code session instead,
+  where it waits for you to start it. Every request and answer is kept as a thread in your flowie; the AI view lists
+  them.
+- **From a team meeting:** a request about an agenda item of a hive meeting ("give Alex a task to book the room")
+  makes the task in that hive's inbox, with the owner taken from the hive's roster, and links it to the meeting; it
+  never lands on your project board.
 - **Fix this:** a finding on the project page or a sync conflict goes to your live session in one click.
 - **Triage and health drafts:** Claude suggests what to do with each inbox item, and drafts a short health update
   for the project. You decide what to apply or share.
@@ -245,7 +269,7 @@ shows on the projector within seconds of their push. The same script does this f
   and what your project's `ai_processing` allows. When it is done, the task waits in review with a summary, the diff
   and its open questions: accept (merged into your branch), ask for changes, or reject. A run can also end for the
   next meeting, with draft follow-up tasks in your inbox column, blocked (it says why, and runs again when you answer),
-  or with a question for you in the app's inbox; none of these leaves your computer on its own. See
+  or with a question for you on the app's Notifications page; none of these leaves your computer on its own. See
   [`/tasks`](tasks.md#claude-as-the-assignee).
 - **The command centre:** the Claude view shows every task Claude has on this computer, across your projects: what
   needs you (a review, a question, a blocked run), what runs now (its last steps, turns and cost against its limits),
@@ -255,7 +279,7 @@ shows on the projector within seconds of their push. The same script does this f
   of the wiki graph, a figure, a glia run or rule, a decision, a roster row, a notification, a finding on the project
   page) has a *Claude* button that appears when you rest the pointer on it or move the keyboard focus to it, and `a`
   on a focused object does the same (with nothing in focus, `a` still asks about the whole view). The panel shows
-  the object as a chip and does one of two things. *Ask* sends your question with the object attached, to the
-  background or to your live session. *Give a task* hands Claude the work: a task goes as itself, anything else
-  becomes a new project task with your words as its title and the object as its note. The panel then says where the
-  work went: to your Claude Code session in that project when one is open, otherwise queued in the background.
+  the object as a chip and sends it with your request. When Claude hands work over, a project task goes as itself
+  and anything else becomes a new project task with the object as its note; the answer says where the work went: to
+  your Claude Code session in that project when one is open, otherwise queued in the background. For a task on your
+  flowie or a hive board, *Mark done* and *Archive* need no Claude at all.

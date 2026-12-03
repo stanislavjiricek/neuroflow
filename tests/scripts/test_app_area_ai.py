@@ -45,6 +45,7 @@ class FakeClaude:
         self.report = REPORT  # what an agent run ends with
         self.writes = True  # whether an agent run changes a file
         self.board_report = BOARD_REPORT  # what a board run (the Claude button on a flowie or hive task) answers
+        self.request_report = "The ICA run comes first."  # what a request from the Claude panel answers
 
     def __call__(self, argv, cwd, on_line, stop) -> int:
         with self.lock:
@@ -67,6 +68,9 @@ class FakeClaude:
             return 0
         if "pressed the Claude button on one task" in prompt:
             on_line(json.dumps({"type": "result", "subtype": "success", "result": self.board_report}))
+            return 0
+        if "typed this request in the app's Claude panel" in prompt:
+            on_line(json.dumps({"type": "result", "subtype": "success", "result": self.request_report}))
             return 0
         if "triage this inbox" in prompt:
             text = json.dumps([{"id": "assign:project:plot-erps", "action": "agent", "why": "Claude can plot it"},
@@ -888,7 +892,211 @@ class BoardRunTest(AiBase):
         self.assertEqual(fx.git(self.project, "rev-parse", "HEAD").strip(), self.head, "nothing merged")
 
 
+HIVE = "hive:example-lab-hive"
+MEETING = "2026-12-03-lab.md"
+MEETING_TEXT = """---
+title: Lab meeting
+date: 2026-12-03T10:00:00
+level: hive
+linked_tasks: []
+---
+
+## Agenda
+
+### Tensions
+- The coffee machines are dirty — @ana
+
+## Action Items
+"""
+
+
+@unittest.skipUnless(shutil.which("git"), "needs git")
+class RequestTest(AiBase):
+    """The Claude panel's one request (POST /api/ai/request): a read-only run answers and, when asked, its `## Actions`
+    are applied through the app's own write paths — a flowie or hive task changed on its board, a new task (from a
+    hive meeting: in that hive, linked to the meeting), or work in the project for Claude."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        hive = self.world["hive"]
+        fx.write(hive / "members.md", "| handle | name |\n|---|---|\n| ana | Ana Example |\n| ben | Ben Example |\n"
+                                      "| dr-example | Dana Example |\n")
+        fx.write(hive / "meetings" / MEETING, MEETING_TEXT)
+        fx.git(hive, "add", "-A")
+        fx.git(hive, "commit", "-q", "-m", "meeting")
+
+    def ask(self, prompt: str, context: dict | None = None, thread: str | None = None) -> tuple[dict, list[dict]]:
+        body: dict = {"prompt": prompt, "context": context or {"view": "board"}}
+        if thread:
+            body["thread"] = thread
+        want = len(ai.thread_rows(self.home, thread)) + 2 if thread else 2
+        status, started = self.post("/api/ai/request", body)
+        self.assertEqual(status, 200, started)
+        self.assertEqual(set(started), {"job", "stream", "thread"})
+        rows = wait_for(lambda: (lambda r: r if len(r) >= want and r[-1]["role"] == "assistant" else None)(
+            self.get(f"/api/ai/thread?id={started['thread']}")[1].get("rows", [])))
+        return started, rows
+
+    def request_argv(self) -> list[str]:
+        return [a for a, _ in self.claude.calls if "typed this request in the app's Claude panel" in a[2]][-1]
+
+    def project_tasks(self) -> set[str]:
+        return {p.stem for p in (self.project / ".neuroflow" / "tasks").glob("*/*.md")}
+
+    def stop(self) -> dict:
+        return {"kind": "stop", "id": "t9", "title": "The coffee machines are dirty", "level": HIVE}
+
+    def test_a_question_is_answered_read_only_and_nothing_changes(self) -> None:
+        before = self.project_tasks()
+        started, rows = self.ask("What comes first?", {"view": "project"})
+        self.assertEqual([r["role"] for r in rows], ["user", "assistant"])
+        self.assertEqual((rows[0]["text"], rows[0]["kind"]), ("What comes first?", "request"))
+        self.assertEqual(rows[1]["text"], "The ICA run comes first.")
+        argv = self.request_argv()
+        self.assertEqual(argv[argv.index("--allowedTools") + 1:argv.index("--disallowedTools")], ai.READ_ONLY)
+        self.assertIn("Write", argv[argv.index("--disallowedTools") + 1:])
+        self.assertEqual(argv[argv.index("--max-turns") + 1], str(ai.REQUEST_TURNS))
+        self.assertNotIn("--resume", argv)
+        for words in ("What comes first?", f"`{HIVE}` (Example Lab)", "@ben (Ben Example)", "## Actions", "give <title>"):
+            self.assertIn(words, argv[2])
+        self.assertEqual(self.project_tasks(), before)
+        self.assertEqual(self.get("/api/ai/agent")[1]["items"], [], "no queue item")
+        # the same thread goes on, in the same Claude session
+        _, rows = self.ask("And then?", {"view": "project"}, started["thread"])
+        self.assertEqual([r["role"] for r in rows], ["user", "assistant", "user", "assistant"])
+        argv = self.request_argv()
+        self.assertEqual(argv[argv.index("--resume") + 1], "s-1")
+
+    def test_a_flowie_task_is_changed_on_the_flowie_and_a_bad_line_says_why(self) -> None:
+        self.claude.request_report = ("Done: archived, with a note.\n\n## Actions\n- archive\n- note The trip is booked\n"
+                                      "- set due=2026-12-24\n- set agent={}\n- move nowhere/x\n")
+        obj = {"kind": "task", "id": "write-intro", "level": "flowie", "title": "Write the intro"}
+        before = self.project_tasks()
+        _, rows = self.ask("archive it, the trip is booked", {"view": "board", "level": "flowie", "object": obj})
+        path = next((self.world["flowie"] / "tasks").glob("*/write-intro.md"))
+        self.assertEqual(path.parent.name, "archive")
+        text = path.read_text(encoding="utf-8")
+        self.assertIn("The trip is booked (Claude, ", text)
+        self.assertIn("due: 2026-12-24", text)
+        self.assertNotIn("agent:", text)
+        self.assertIn("Write the intro", self.request_argv()[2], "the task's file is in the prompt")
+        self.assertTrue(rows[1]["text"].startswith("Done: archived, with a note.\n\nDone in the app:"), rows[1]["text"])
+        self.assertNotIn("## Actions", rows[1]["text"])
+        for line in ("- move archive: done", "- note The trip is booked: done", "- set due 2026-12-24: done"):
+            self.assertIn(line, rows[1]["text"])
+        self.assertEqual(self.project_tasks(), before, "no project task")
+
+    def test_a_task_asked_for_in_a_hive_meeting_lands_in_that_hive_linked_to_the_meeting(self) -> None:
+        self.claude.request_report = ("Done.\n\n## Actions\n- add Clean the coffee machines @Dana due:2026-12-10\n"
+                                      "- add project Clean the coffee machines @ben\n- add flowie Buy descaler\n"
+                                      f"- add {HIVE} Order filters @zed\n- move done\n")
+        before = self.project_tasks()
+        context = {"view": "meeting", "level": HIVE, "meeting": MEETING, "object": self.stop()}
+        _, rows = self.ask("give Dana a task to clean the coffee machines", context)
+        hive = self.world["hive"]
+        made = hive / "tasks" / "inbox" / "clean-the-coffee-machines.md"
+        text = made.read_text(encoding="utf-8")
+        for line in ('title: "Clean the coffee machines"', "owner: dr-example", "due: 2026-12-10",
+                     f"source: hive:meetings/{MEETING}", 'project: "oddball-eeg"',
+                     'meeting_note: "from the tension: The coffee machines are dirty"'):
+            self.assertIn(line, text)
+        self.assertIn('From meeting "Lab meeting" (2026-12-03).', text)
+        self.assertIn("linked_tasks: [hive:clean-the-coffee-machines]", (hive / "meetings" / MEETING).read_text(encoding="utf-8"))
+        self.assertEqual(self.project_tasks(), before, "nothing from a hive meeting on the project board")
+        self.assertFalse(list((self.world["flowie"] / "tasks").glob("*/buy-descaler.md")))
+        self.assertFalse(list((hive / "tasks").glob("*/order-filters.md")), "an owner off the roster is refused")
+        answer = rows[1]["text"]
+        self.assertIn("- add Clean the coffee machines @Dana due:2026-12-10: done (hive:clean-the-coffee-machines in "
+                      "inbox on Example Lab, linked to the meeting)", answer)
+        self.assertIn("- add project Clean the coffee machines @ben: not done (a task from this meeting goes to the "
+                      "board of Example Lab, never to project)", answer)
+        self.assertIn("- add flowie Buy descaler: not done", answer)
+        self.assertIn("- add hive:example-lab-hive Order filters @zed: not done (@zed is not on the roster of Example Lab",
+                      answer)
+        self.assertIn("- move done: not done (this request is not about a task on the flowie or a hive board)", answer)
+        prompt = self.request_argv()[2]
+        self.assertIn("The request comes from the meeting 'Lab meeting' (2026-12-03)", prompt)
+        self.assertIn(f"a task it asks for goes to `{HIVE}`", prompt)
+        self.assertIn("@dr-example (Dana Example)", prompt)
+        # asked again: one task more, the meeting links each once
+        self.ask("one more, please", context)
+        self.assertTrue((hive / "tasks" / "inbox" / "clean-the-coffee-machines-2.md").is_file())
+        meeting = (hive / "meetings" / MEETING).read_text(encoding="utf-8")
+        self.assertIn("linked_tasks: [hive:clean-the-coffee-machines, hive:clean-the-coffee-machines-2]", meeting)
+
+    def test_during_a_live_meeting_the_task_is_linked_by_its_event_and_the_meeting_file_is_left_alone(self) -> None:
+        self.claude.request_report = "Done.\n\n## Actions\n- add Clean the coffee machines @Dana\n"
+        hive = self.world["hive"]
+        live = hive / "app" / "live" / Path(MEETING).stem
+        live.mkdir(parents=True)
+        before = (hive / "meetings" / MEETING).read_bytes()
+        context = {"view": "meeting", "level": HIVE, "meeting": MEETING, "object": self.stop()}
+        _, rows = self.ask("give Dana a task to clean the coffee machines", context)
+        self.assertIn("done (hive:clean-the-coffee-machines in inbox on Example Lab, linked to the meeting)", rows[1]["text"])
+        self.assertEqual((hive / "meetings" / MEETING).read_bytes(), before, "nobody writes the shared file while it runs")
+        events = [json.loads(line) for f in live.glob("*.jsonl") for line in f.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([(e["kind"], e["of"], e["ref"]) for e in events], [("task", "t9", "hive:clean-the-coffee-machines")],
+                         "the close links it through this event")
+
+    def test_work_for_claude_from_a_hive_meeting_is_a_project_task_and_not_a_meeting_task(self) -> None:
+        self.claude.request_report = "I will draft it.\n\n## Actions\n- give Draft the cleaning rota script\n"
+        context = {"view": "meeting", "level": HIVE, "meeting": MEETING, "object": self.stop()}
+        _, rows = self.ask("write a script that drafts the cleaning rota", context)
+        self.assertIn("- give Draft the cleaning rota script: done (project task draft-the-cleaning-rota-script, "
+                      "queued in the background)", rows[1]["text"])
+        text = self.task("draft-the-cleaning-rota-script").read_text(encoding="utf-8")
+        self.assertIn("owner: agent", text)
+        self.assertIn("Asked in the neuroflow app: write a script that drafts the cleaning rota", text)
+        for key in ("source:", "meeting_item:", "meeting_note:"):
+            self.assertNotIn(key, text, "not a meeting task")
+        self.assertIn("linked_tasks: []", (self.world["hive"] / "meetings" / MEETING).read_text(encoding="utf-8"))
+        self.assertFalse(list((self.world["hive"] / "tasks").glob("*/draft-the-cleaning-rota-script.md")))
+
+    def test_give_about_a_project_task_hands_over_that_task_and_new_tasks_go_where_they_are_named(self) -> None:
+        self.claude.request_report = ("On it.\n\n## Actions\n- give Plot them\n- add hive Book the EEG room @ben\n"
+                                      "- add project Check the triggers\n- give Second\n- give Third\n")
+        obj = {"kind": "task", "id": "plot-erps", "level": "project", "title": "Plot ERPs"}
+        _, rows = self.ask("do this one, and book the room for Ben", {"view": "board", "level": "project", "object": obj})
+        answer = rows[1]["text"]
+        self.assertIn("- give Plot them: done (project task plot-erps, queued in the background)", answer)
+        self.assertIn("Asked in the neuroflow app: do this one", self.task("plot-erps").read_text(encoding="utf-8"))
+        self.assertIn("- add hive Book the EEG room @ben: done (hive:book-the-eeg-room in inbox on Example Lab)", answer)
+        self.assertIn("owner: ben", (self.world["hive"] / "tasks" / "inbox" / "book-the-eeg-room.md").read_text(encoding="utf-8"))
+        self.assertIn("- add project Check the triggers: done (project:check-the-triggers in inbox", answer)
+        self.assertNotIn("owner:", self.task("check-the-triggers").read_text(encoding="utf-8"))
+        self.assertIn("- give Third: not done (at most 2 tasks for Claude from one request)", answer)
+
+    def test_bad_requests_are_refused(self) -> None:
+        self.assertEqual(self.post("/api/ai/request", {"prompt": ""})[0], 400)
+        self.assertEqual(self.post("/api/ai/request", {"prompt": "x" * (ai.MAX_PROMPT + 1)})[0], 400)
+        self.assertEqual(self.post("/api/ai/request", {"prompt": "x", "thread": "../x"})[0], 400)
+        self.assertEqual(self.post("/api/ai/request", {"prompt": "x", "context": {"object": {"kind": "rule", "id": "a", "title": "b"}}})[0], 400)
+        for obj in ({"kind": "task", "id": "nope", "level": "flowie", "title": "x"},
+                    {"kind": "stop", "id": "t9", "level": "hive:no-such", "title": "x"}):
+            self.assertEqual(self.post("/api/ai/request", {"prompt": "x", "context": {"object": obj}})[0], 404, obj)
+        self.assertEqual(self.post("/api/ai/request?screen=1", {"prompt": "x"})[0], 403)
+        self.assertEqual(self.claude.calls, [], "no run for a refused request")
+
+
 class ParseTest(unittest.TestCase):
+    def test_request_actions_are_read_from_their_section_and_the_answer_keeps_the_rest(self) -> None:
+        text = ("Sure.\n\n## Actions\n- add hive:lab Book the EEG room @ben due:2026-12-05\n* add Order caps\n"
+                "1. add project   \n- add flowie Ask @ana about caps @ben\n- give Draft the methods\n- give\n"
+                "- archive\n- move to review\n- set owner=ben\n- note Booked\n- explode\n- none\n\n## Sources\n- wiki")
+        self.assertEqual(ai.parse_actions(text), [
+            {"op": "add", "level": "hive:lab", "title": "Book the EEG room", "owner": "ben", "due": "2026-12-05"},
+            {"op": "add", "title": "Order caps"},
+            {"op": "add", "level": "flowie", "title": "Ask @ana about caps", "owner": "ben"},
+            {"op": "give", "title": "Draft the methods"},
+            {"op": "move", "value": "archive"}, {"op": "move", "value": "review"},
+            {"op": "set", "field": "owner", "value": "ben"}, {"op": "note", "value": "Booked"}])
+        self.assertEqual(ai.split_answer(text)[0], "Sure.\n\n## Sources\n- wiki")
+        self.assertEqual(ai.parse_actions("## Board actions\n- archive\n"), [{"op": "move", "value": "archive"}])
+        self.assertEqual(ai.parse_actions("Just an answer."), [])
+        self.assertEqual(ai.split_answer("Just an answer.\r\n"), ("Just an answer.", ""))
+        self.assertEqual(len(ai.parse_actions("## Actions\n" + "- give x\n" * 30)), ai.MAX_ACTIONS)
+        self.assertEqual(ai.action_words(ai.parse_actions(text)[0]), "add hive:lab Book the EEG room @ben due:2026-12-05")
+
     def test_board_actions_are_read_from_their_section_and_unknown_lines_are_dropped(self) -> None:
         text = ("Sure.\n\n## Summary\nDone it.\n\n## Board actions\n- archive\n* move to review\n1. set owner=ben\n"
                 "- unset due\n- unset title\n- note Booked on Monday\n- add Book the hotel\n- set agent={}\n"

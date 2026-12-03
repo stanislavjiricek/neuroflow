@@ -27,9 +27,9 @@ Claude writes scripts/analysis/erp_analysis.py
 
 ### Flowie git-sync
 
-**Trigger:** `PostToolUse` — whenever Claude uses the Edit or Write tool on a file inside `~/.neuroflow/flowie/`
+**Trigger:** `PostToolUse` — whenever Claude uses the Edit or Write tool on a file inside `~/.neuroflow/flowie/`, or runs a Bash command whose text names your flowie (`~/.neuroflow/flowie/…`, a `flowie/…` path)
 
-**What it does:** Commits only the file Claude just wrote (`git commit -- <file>`, never `git add -A`), pulls with rebase and `--autostash` (so uncommitted files in your flowie never stop the pull), then pushes to your private flowie repo. `integrations.json`, gitignored files, and repos in the middle of a rebase or merge are skipped.
+**What it does:** After Edit or Write, commits only the file Claude just wrote (`git commit -- <file>`, never `git add -A`); after a Bash command that names the flowie, commits each file git sees changed there, by path (a deleted or moved file included). Then it pulls with rebase and `--autostash` (so uncommitted files in your flowie never stop the pull) and pushes to your private flowie repo. `integrations.json`, gitignored files, and repos in the middle of a rebase or merge are skipped. Any other Bash command is let through untouched: the hook looks for the flowie in the command's text first and runs no git without it. The work is done by one script, `skills/phase-flowie/scripts/flowie_autosync.py`, for every case.
 
 - **Machine-local paths stay home.** Your flowie syncs to every machine you use and to its host, so a file that names a folder on this machine (`C:\Users\…`, `/home/…`) is held back: the hook checks the file with `skills/phase-flowie/scripts/local_paths.py` and leaves it for `/flowie --sync`, which offers to move each such path into `~/.neuroflow/local-projects.json`, a file that never syncs. A line marked `nf: local-path-ok` (in an HTML comment, for example) keeps its path and syncs as it is.
 - **Conflicts wait for you.** While git marks a file in your flowie as conflicted, the hook commits and pushes nothing. When its own `--autostash` pull cannot give your uncommitted changes back cleanly, it logs `autostash conflict` with the file names; `/flowie --sync` resolves them with you and never commits conflict markers.
@@ -57,7 +57,7 @@ It never blocks: a file it holds back stays uncommitted, a failed pull, commit o
 
 Hooks are defined in the plugin's `hooks/hooks.json` and are activated automatically when neuroflow is installed. You don't need to configure anything.
 
-Technically: each hook is a small POSIX shell command that receives the tool event as JSON on stdin; the file-edit hooks read the edited file path from `tool_input.file_path` (parsed with `jq` or `python`). All hooks fail silently by design — a hook that breaks never interrupts your session. Because a silent hook can also break silently, CI feeds the ruff and flowie hooks a simulated tool event on every pull request and checks that ruff ran and that the flowie change was committed and pushed without `integrations.json`.
+Technically: each hook is a small POSIX shell command that receives the tool event as JSON on stdin; the file-edit hooks read the edited file path from `tool_input.file_path` (parsed with `jq` or `python`), and the flowie hook hands the event to its Python script only when the event mentions `flowie`. All hooks fail silently by design — a hook that breaks never interrupts your session. Because a silent hook can also break silently, CI feeds the ruff and flowie hooks simulated tool events on every pull request and checks that ruff ran, that a flowie change made with Write or with Bash was committed and pushed without `integrations.json`, and that a Bash command that does not name the flowie ran no git.
 
 The same `hooks.json` also loads the optional neuroflow mod, a hooks module (`hooks/mod/neuroflow.ts`) named in its `modules` list, next to these shell hooks; see [The neuroflow mod](mods.md). The shell hooks work with or without it.
 

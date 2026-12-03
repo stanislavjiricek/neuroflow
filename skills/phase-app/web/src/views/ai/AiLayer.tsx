@@ -1,4 +1,4 @@
-// What the AI area adds to every view: the Ask bubble (A), the ask panel, the assign dialog, the
+// What the AI area adds to every view: the Ask bubble (A), the Claude panel, the assign dialog, the
 // board's Shift+A, which gives the focused project card to Claude, the card menu (right click, the context-menu
 // key or Shift+F10 on a project card), which says where the task goes, and Claude on any object: `a` on a
 // focused object (`data-ask`) or its "Claude" button opens the panel about that object. Hidden on a shared screen.
@@ -20,7 +20,7 @@ import { GiveMenu } from './GiveMenu'
 import { GliaSendDialog } from '../Glias'
 import { askOpen, assignOpen, giveMenuOpen } from './ai-store'
 
-/** Opens the ask panel about what is on the screen now, or about one object on it. */
+/** Opens the Claude panel about what is on the screen now, or about one object on it. */
 export function openAsk(draft?: string, object?: AskObject): void {
   const task = openTask.value
   const card = task ? api.board(task.level).data.value?.cards.find(c => c.slug === task.slug) : undefined

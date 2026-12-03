@@ -7,7 +7,10 @@ Reads the meeting's action-items section, parses each unchecked checkbox
 
 (the arrow may be "->" or the Unicode arrow; owner, due and the [level/column]
 annotation are optional; [level] or [column] alone also work) and plans one
-task file per item in the /tasks schema:
+task file per item in the /tasks schema. Without an annotation an item goes to
+the meeting's own level, into `ready` when it has an owner (the meeting decided
+who does it) and `inbox` when it has none. A hive meeting's items all go to the
+hive's `inbox`, whatever their owner: another level or column is a finding.
 
     <level root>/tasks/<column>/<slug>.md
 
@@ -356,7 +359,11 @@ def source_ref(meeting: Meeting) -> str:
 # --- planning ----------------------------------------------------------------
 
 
-def parse_item(item: Item, columns_of) -> None:
+def parse_item(item: Item, columns_of, meeting_level: str | None = None) -> None:
+    """One action item's title, owner, due date, level and column. Without an annotation the task goes to the
+    meeting's own level (the project when the level is not known); its column is `inbox`, or `ready` when it has an
+    owner, since the meeting already decided who does it. A hive meeting's tasks go to the hive's inbox and nowhere
+    else: the owner sees the task there and moves it on."""
     text = item.text
     level = column = None
     m = ANNOT_RE.search(text)
@@ -394,14 +401,25 @@ def parse_item(item: Item, columns_of) -> None:
         item.owner = owner_m.group(1)
         text = text[: owner_m.start()].rstrip()
     item.title = text.strip().rstrip(" -–—:;,").strip()
-    item.level = level or DEFAULT_LEVEL
+    item.level = level or (meeting_level if meeting_level in LEVELS else DEFAULT_LEVEL)
     if item.level not in LEVELS:
         item.action, item.message = (
             "error",
             f"unknown level '{item.level}' (use project, flowie or hive)",
         )
         return
-    item.column = column or DEFAULT_COLUMN
+    if meeting_level == "hive" and (item.level != "hive" or (column and column != DEFAULT_COLUMN)):
+        item.action, item.message = (
+            "error",
+            "a hive meeting's tasks go to the hive inbox: drop the annotation (the owner moves the task on)",
+        )
+        return
+    if column:
+        item.column = column
+    elif item.owner and meeting_level != "hive" and "ready" in columns_of(item.level):
+        item.column = "ready"
+    else:
+        item.column = DEFAULT_COLUMN
     if item.column not in columns_of(item.level):
         item.action = "error"
         item.message = f"unknown column '{item.column}' for {item.level} (use {', '.join(columns_of(item.level))})"
@@ -489,7 +507,7 @@ def build_plan(args: argparse.Namespace, meeting: Meeting) -> Plan:
                 )
                 continue
             item = Item(line=idx + 1, text=cb.group(2))
-            parse_item(item, columns_of)
+            parse_item(item, columns_of, meeting.level)
             plan.items.append(item)
             continue
         bullet = PLAIN_BULLET_RE.match(line)

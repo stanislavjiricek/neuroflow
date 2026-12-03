@@ -12,7 +12,7 @@ import { meetingsApi } from './views/meetings/data'
 import { teamRouteData } from './views/team/api'
 
 export type RouteName =
-  | 'home' | 'project' | 'board' | 'inbox' | 'news' | 'health' | 'settings'
+  | 'home' | 'project' | 'board' | 'news' | 'health' | 'settings'
   | 'meetings' | 'wiki' | 'search' | 'glia' | 'lounge' | 'lab'
   | 'decisions' | 'paper' | 'figures' | 'integrity' | 'finance' | 'release'
   | 'meeting' | 'projector'
@@ -25,6 +25,10 @@ export interface RouteInfo {
   label: string
   /** the navigation key sequence, shown beside the link */
   keys: string
+  /** earlier paths of this view (a bookmark of /inbox): they open it, and the address bar shows `path` */
+  aliases?: string[]
+  /** earlier key sequences of this view: they still work, unlisted */
+  oldKeys?: string[]
   /** later milestones: a placeholder until they ship */
   later?: string
   /** hidden on a shared screen */
@@ -44,7 +48,9 @@ export const ROUTES: RouteInfo[] = [
   { name: 'home', path: '/', label: 'Home', keys: 'g h', data: () => [api.home().url] },
   { name: 'project', path: '/project', label: 'Project', keys: 'g p', data: q => [api.project().url, ...(q.get('phase') ? [api.reasoning(q.get('phase')!).url] : [])] },
   { name: 'board', path: '/board', label: 'Board', keys: 'g b', data: q => [api.board(q.get('level') ?? 'project').url] },
-  { name: 'inbox', path: '/inbox', label: 'Inbox', keys: 'g i', private: true, data: () => [api.inbox().url, api.settings().url] },
+  // What waits for the person (assignments not yet triaged, mentions, jobs, conflicts, questions) and what this window
+  // noticed: one page. It was the Inbox (/inbox, G I) and the bell's page (G !); both still lead here.
+  { name: 'notifications', path: '/notifications', aliases: ['/inbox'], label: 'Notifications', keys: 'g i', oldKeys: ['g !'], private: true, data: () => [api.inbox().url, api.settings().url] },
   { name: 'ai', path: '/ai', label: 'Claude', keys: 'g q', private: true, data: () => [AI.threads, AI.agent] },
   { name: 'meetings', path: '/meetings', label: 'Meetings', keys: 'g m', data: () => [meetingsApi.all().url, meetingsApi.presence().url] },
   { name: 'meeting', path: '/meetings/view', label: 'Meeting', keys: '', hidden: true, data: q => meetingData(q) },
@@ -60,7 +66,6 @@ export const ROUTES: RouteInfo[] = [
   { name: 'release', path: '/release', label: 'Release', keys: 'g r', data: () => [kapi.release().url, kapi.optins().url] },
   { name: 'lounge', path: '/lounge', label: 'Lounge', keys: 'g l', data: q => teamRouteData('lounge', q) },
   { name: 'team', path: '/team', label: 'Team', keys: 'g u', data: q => teamRouteData('team', q) },
-  { name: 'notifications', path: '/notifications', label: 'Notifications', keys: 'g !', private: true },
   { name: 'lab', path: '/lab', label: 'Lab ops', keys: 'g o', data: q => ['/api/lab', ...(q.get('run') ? [`/api/lab/run?id=${encodeURIComponent(q.get('run')!)}`] : [])] },
   { name: 'news', path: '/news', label: 'News', keys: 'g n', data: () => [api.news().url] },
   { name: 'health', path: '/health', label: 'Health', keys: 'g y', data: () => [api.sync().url, api.glia().url] },
@@ -73,8 +78,15 @@ export interface Route {
 }
 
 export function routeFor(pathname: string, search: string): Route {
-  const found = ROUTES.find(r => r.path === pathname.replace(/\/+$/, '') || (r.path === '/' && pathname === '/'))
+  const path = pathname.replace(/\/+$/, '')
+  const found = ROUTES.find(r => r.path === path || r.aliases?.includes(path) || (r.path === '/' && pathname === '/'))
   return { name: found?.name ?? 'home', query: new URLSearchParams(search) }
+}
+
+/** The path a view has now, for an earlier one (`/inbox` → `/notifications`); any other path as it is. */
+export function canonicalPath(pathname: string): string {
+  const path = pathname.replace(/\/+$/, '')
+  return ROUTES.find(r => r.aliases?.includes(path))?.path ?? pathname
 }
 
 export const route = signal<Route>(routeFor(location.pathname, location.search))
@@ -98,6 +110,7 @@ export function routeInfo(name: RouteName): RouteInfo {
 
 export function navigate(to: string, options: { replace?: boolean } = {}): void {
   const url = new URL(to, location.origin)
+  url.pathname = canonicalPath(url.pathname)
   const target = `${url.pathname}${url.search}`
   if (target === `${location.pathname}${location.search}`) return
   const scrolls = { ...(history.state as { scroll?: number } | null), scroll: window.scrollY }
@@ -117,6 +130,9 @@ export function prefetchRoute(to: string): void {
 }
 
 export function startRouter(): void {
+  // an earlier path (a bookmark of /inbox) opens its view under the path it has now
+  const canonical = canonicalPath(location.pathname)
+  if (canonical !== location.pathname) history.replaceState(history.state, '', `${canonical}${location.search}${location.hash}`)
   window.addEventListener('popstate', () => {
     route.value = routeFor(location.pathname, location.search)
     const scroll = (history.state as { scroll?: number } | null)?.scroll

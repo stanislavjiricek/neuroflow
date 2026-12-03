@@ -4,7 +4,7 @@
 
 import type { ComponentChildren } from 'preact'
 import { useState } from 'preact/hooks'
-import { levelName } from '../../api/normalize'
+import { LevelLabel } from '../parts'
 import { Glyph, type GlyphName } from '../../design/Glyph'
 import { href } from '../../router'
 import { sendToClaude } from '../../shell/bridge'
@@ -39,12 +39,11 @@ export function useLevels(): string[] {
 }
 
 export function LevelTabs({ path, level, levels, label }: { path: string; level: string; levels: string[]; label: string }) {
-  const ctx = api.context().data.value
   return (
     <nav class="ap-tabs" aria-label={label}>
       {levels.map((l, i) => (
         <Link key={l} to={href(path, { level: l })} class={`ap-tab${l === level ? ' is-current' : ''}`} aria-current={l === level ? 'page' : undefined} peek={false}>
-          {levelName(l, ctx?.hives)} <Kbd keys={String(i + 1)} />
+          <LevelLabel level={l} /> <Kbd keys={String(i + 1)} />
         </Link>
       ))}
     </nav>

@@ -22,7 +22,7 @@ import { openAsk } from './AiLayer'
 import { askOpen, cancelAgent, draftHealth, retryAgent, setBudget, setParallel } from './ai-store'
 import { ThreadRows } from './AskPanel'
 
-const KIND_WORD: Record<string, string> = { ask: 'question', fix: 'fix this', health: 'health draft' }
+const KIND_WORD: Record<string, string> = { request: 'request', ask: 'question', board: 'board task', fix: 'fix this', health: 'health draft' }
 
 const domId = (key: string) => `ap-cc-${key.replace(/[^A-Za-z0-9-]/g, '-')}`
 

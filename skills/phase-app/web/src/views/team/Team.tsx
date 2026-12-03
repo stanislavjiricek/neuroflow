@@ -13,7 +13,7 @@ import { Link } from '../../shell/Link'
 import { api } from '../../store/data'
 import { asksForPush, requestPush } from '../../store/tasks'
 import { toast } from '../../store/toasts'
-import { Loading, PageHead, Section } from '../parts'
+import { LevelLabel, Loading, PageHead, Section } from '../parts'
 import { hiveLevels, pickHive, teamApi } from './api'
 import { CelebrationRing, PulseRing } from './rings'
 import { PULSE_WORD, STATUS, toCelebrate } from './team-model'
@@ -386,7 +386,7 @@ export function Team(_: { peek?: boolean }) {
       <PageHead title="Team" sub="How the team’s projects are doing and what happened, for the team as a whole." />
       {hives.length > 1 ? (
         <nav class="ap-tabs" aria-label="Hives">
-          {hives.map(h => <Link key={h.level} to={href('/team', { hive: h.level })} class={`ap-tab${h.level === level ? ' is-current' : ''}`} aria-current={h.level === level ? 'page' : undefined}>{h.name}</Link>)}
+          {hives.map(h => <Link key={h.level} to={href('/team', { hive: h.level })} class={`ap-tab${h.level === level ? ' is-current' : ''}`} aria-current={h.level === level ? 'page' : undefined}><LevelLabel level={h.level} /></Link>)}
           <HiveScope compact />
         </nav>
       ) : <div class="ap-team__scope"><HiveScope /></div>}
