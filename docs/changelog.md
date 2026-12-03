@@ -6,6 +6,22 @@ title: Changelog
 
 Every neuroflow release, newest first. The README on GitHub shows only the newest one.
 
+## 0.2.35
+
+**In short:** meetings keep their promises: every tension is one line of one list and comes up at the one meeting it is for, every task a team meeting makes lands in that team's hive with its owner picked from the team, and the app's Claude panel is a single field that answers or does what you asked.
+**Try:** `/neuroflow:app`, open a team meeting, join, and type `a: Check the coffee supply @dana`
+
+- **A meeting with colleagues goes to their hive** — [`/meeting --new`](commands/meeting.md) takes the level from who attends (someone in a hive's `members.md`, a linked hive task; people from several hives: it asks) and always says which level it chose and why; your flowie is for meetings with nobody else
+- **One list of tensions, each for one meeting** — every tension of a level is one line of its `meetings/tensions.md`, however it was added (`--tension`, a `t:` line, the app), for the meeting you name, a series' next date or the level's next meeting, and it shows only there; a tension can be parked and brought back, and two people adding one at once never conflict (`merge=union`, added by [`/migrate`](commands/migrate.md))
+- **Every tension gets its outcome at the close** — the app's close asks what each tension came to (a decision, its tasks, information only, or *stays open* for the next meeting) and records it in the list; a meeting closed without one passes it on to the next meeting
+- **Tasks land where the meeting decided** — every task of a team (hive) meeting goes to that hive's inbox, from an action, a tension, *Make a task* or `--close`, never to a project board; a project or flowie meeting's goes to `ready` when it has an owner; in the app the owner is a list of the team's people, or someone else
+- **An action is a task at once** — in the app's live meeting, `a: … @dana` becomes Dana's task as you send it (`@` completes names with Tab), linked to the meeting and never made twice at the close; without an owner the app asks who
+- **What a tension came to, under it** — the tasks made from a tension (board, column, owner) and the decisions and actions said while it was discussed are listed right under it, and the *Another task* label fits its button
+- **One Claude window** — the app's Claude panel has one field and one *Send*: Claude answers, or does what you asked (moves or edits the task, adds tasks for the people you name, hands project work to Claude Code); asked from a team meeting, the task goes to that hive, linked to the meeting
+- **Notifications instead of a second Inbox** — the app's Inbox view is now Notifications, *Dismiss* says what it does, and an assignment goes away once the task leaves `inbox`; every level tab shows its emoji, hives without their own get the hive one
+- **Flowie changes made through Bash are synced too** — the flowie auto-sync hook also follows a Bash command that names your flowie, by path and with the same guards; a script that writes the flowie on its own is followed by the flowie's Sync step
+- **The mod follows the same list** — the band's `· N to report` and the live meeting pane count only the tensions for that meeting (a tension added during the meeting shows as new), and a cancelled date is no longer named as the next meeting
+
 ## 0.2.34
 
 **In short:** the app's meeting projector (beta) is now one presentation of the whole meeting for the team: every round of the agenda with everything under it, each person's updates on their own slide with their name, and a Claude button to add tasks, decisions and tensions without leaving it.

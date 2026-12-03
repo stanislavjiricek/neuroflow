@@ -234,7 +234,7 @@ export function autoRoute(liveSession: boolean | undefined): 'session' | 'backgr
 export const TRIAGE_WORD: Record<TriageAction, string> = {
   now: 'start it today',
   snooze: 'snooze until tomorrow',
-  done: 'mark it done',
+  done: 'dismiss the notice',
   board: 'plan it on a board',
   agent: 'give it to Claude',
 }

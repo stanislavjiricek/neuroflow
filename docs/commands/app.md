@@ -192,17 +192,27 @@ the next one first and its countdown; the browser tab counts down too when a mee
 switches to a month calendar with the agenda ring of the meeting you pick.
 
 - **One meeting:** its Updates and Tensions (the `[level:slug]` lines `/meeting --prepare` writes, with each task's
-  column now), the open action items, notes and decisions. `j`/`k` walk the agenda; `t` makes a task from the current
-  item, with `meeting_item` and `meeting_note` when you want it back on the next agenda.
+  column now, and the tensions for this meeting from the level's one list, `meetings/tensions.md`), the open action
+  items, notes and decisions. `j`/`k` walk the agenda; `t` makes a task from the current item, with `meeting_item` and
+  `meeting_note` when you want it back on the next agenda.
+- **Tensions to bring:** add a tension to this meeting, or tick *Park it* to keep it for later; the level's parked
+  tensions are listed with *Bring here*, and until the close each tension on the agenda has *Park*.
+  A tension is for one meeting only ([`/meeting`](meeting.md) → Tensions: one list per level).
 - **Tasks out of a tension:** a tension is talked through by the group and can end in several tasks. Its *Make tasks*
-  button (on the agenda, on a live `t:` line and under the open tensions) opens the form with the tension as the
-  tasks' note; *Add, then another* keeps the form open for the next one, and the line lists every task made from it.
+  button opens the form with the tension as the tasks' note; *Add, then another* keeps the form open for the next one.
+  What a tension came to is listed right under it: its tasks (level, owner, column) and the decisions and actions said
+  while it was the one discussed. The owner is a list of the people (the hive's `members.md`), or someone else. A team
+  (hive) meeting's tasks all go to that hive's inbox; a project or flowie meeting's go to `ready` when they have an
+  owner, else `inbox`.
 - **Live, for team meetings:** join, then type lines as in `/meeting --live`: `a:` an action item, `d:` a decision,
-  `t:` a tension, `next`. Everyone writes their own file in the hive's `app/live/`; the app shows them merged. With
-  live sync on (your `app_live`) the lines leave on their own; otherwise they wait for a
-  push you confirm.
+  `t:` a tension, `next`; `@` and a name or handle completes from the people (Tab). An action with an owner
+  (`a: Check the coffee supply @dana`) becomes Dana's task at once; without one, the app asks who. Everyone writes
+  their own file in the hive's `app/live/`; the app shows them merged. With live sync on (your `app_live`) the lines
+  leave on their own; otherwise they wait for a push you confirm.
 - **Close** (`Shift+C`) shows the dry run of `meeting_close.py` first: the tasks it would write, the reported tasks to
-  mark done, the decisions to log. After you close, one push dialog lists everything the meeting wrote to the hive.
+  mark done, the decisions to log, and every tension of the meeting with what it came to. Each tension needs its
+  outcome before the close: a decision, its tasks, information only, or *stays open* (on to the next meeting). After
+  you close, one push dialog lists everything the meeting wrote to the hive.
 - **Projector** (`Shift+P`): one presentation of the whole meeting for the room, clicked through round by round.
   Every agenda round is a slide with everything under it (bullets, bold lines, text, tables); Updates show one slide
   per person with their name, Tensions one per tension, and what does not fit goes on the next slide. A round's time

@@ -171,6 +171,13 @@ test('a tension talked through in the group ends in several tasks, listed under 
   await expect(outcomes.first()).toContainText('Example Lab · inbox · @alex')
   await expect(outcomes.last()).toContainText('@sam')
   await expect(stop.getByRole('button', { name: 'Another task' })).toBeVisible()
+  // its label fits inside the button (#288), here and on a phone
+  const fits = () => stop.getByRole('button', { name: 'Another task' }).evaluate(b => b.scrollWidth <= b.clientWidth && b.getBoundingClientRect().right <= document.documentElement.clientWidth)
+  expect(await fits()).toBe(true)
+  const size = app.viewportSize()!
+  await app.setViewportSize({ width: 390, height: 844 })
+  expect(await fits()).toBe(true)
+  await app.setViewportSize(size)
   // a decision said while the tension is the current item is listed under it too
   await stop.locator('.ap-stop__pick').click()
   await field.fill('d: Alex keeps the list')

@@ -47,7 +47,7 @@ Each level root (`.neuroflow/`, `~/.neuroflow/flowie/`, `~/.neuroflow/hives/{org
 
 The level is always said back before the file is written, with why: *"Level: hive Example Lab (Ana and Ben are members)"*. It is never picked silently.
 
-**Files outside the project are synced whatever tool wrote them.** The flowie auto-sync hook sees only Write and Edit. After any change under `~/.neuroflow/flowie/` made another way (a script such as `meeting_close.py` or `meeting_tensions.py`, `git mv`, a shell command), run the flowie Sync step for those paths at once; never leave a flowie change uncommitted or unpushed. Hive files follow EGRESS-CONFIRM: a commit by path, a push after the person's yes.
+**Files outside the project are synced whatever tool wrote them.** Write a flowie meeting file (notes, decisions, `closed:`) with Write or Edit: the flowie auto-sync hook commits and pushes it. The hook also follows a Bash command that names the flowie, but not a script that writes it on its own (`meeting_close.py`, `meeting_tensions.py`): after any change under `~/.neuroflow/flowie/` made another way, run the flowie Sync step for those paths in the same turn and tell the person whether the push went through; never leave a flowie change uncommitted or unpushed. Hive files follow EGRESS-CONFIRM: a commit by path, a push after the person's yes.
 
 ---
 

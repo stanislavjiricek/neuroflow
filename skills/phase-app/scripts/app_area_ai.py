@@ -2029,16 +2029,20 @@ def request_add(app, ctx, scope: dict, action: dict) -> str:
         fields["owner"] = roster_handle(lv, mt.roster(lv.root), owner) if lv.kind == "hive" else owner
     if action.get("due"):
         fields["due"] = action["due"]
-    column = "inbox" if "inbox" in tk.columns_of(lv.root / "tasks") else None
     if meeting is not None and meeting["path"] is not None and lv.key == meeting["lv"].key:
-        body = {"level": lv.key, "file": meeting["path"].name, "task_level": lv.key, "column": column, **fields}
+        # The meeting's own path picks the column: a hive meeting's inbox; elsewhere ready with an owner (#282).
+        body = {"level": lv.key, "file": meeting["path"].name, "task_level": lv.key, **fields}
         if meeting["item"]:
             body["item"] = meeting["item"]
             if mt.STOP_RE.match(meeting["item"]) and meeting["item"][0] == "t":  # an outcome of a tension (Meeting.tsx)
                 body["meeting_note"] = f"from the tension: {scope['object']['title']}"[:300]
         made = mt.task_from_item(app, ctx, {}, body)
-        mt.link_task(app, lv, meeting["path"], made["ref"])
+        # A live meeting links it at its close, through the `task` event make_task wrote, so nobody writes the shared
+        # meeting file while it runs; otherwise it is linked now.
+        if not (meeting["item"] and lv.kind == "hive" and mt.live_folder(lv, meeting["path"]).is_dir()):
+            mt.link_task(app, lv, meeting["path"], made["ref"])
         return f"{made['ref']} in {made.get('column')} on {lv.name}, linked to the meeting"
+    column = "inbox" if "inbox" in tk.columns_of(lv.root / "tasks") else None
     notes = (f"Split from {task['slug']} by Claude, on the person's request." if task is not None and task["lv"].key == lv.key
              else "Made by Claude in the neuroflow app, on the person's request.")
     made = server_module().task_write(app, ctx, "add", {"level": lv.key, "column": column, "notes": notes, **fields})

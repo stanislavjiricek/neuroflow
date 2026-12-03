@@ -1024,6 +1024,20 @@ class RequestTest(AiBase):
         meeting = (hive / "meetings" / MEETING).read_text(encoding="utf-8")
         self.assertIn("linked_tasks: [hive:clean-the-coffee-machines, hive:clean-the-coffee-machines-2]", meeting)
 
+    def test_during_a_live_meeting_the_task_is_linked_by_its_event_and_the_meeting_file_is_left_alone(self) -> None:
+        self.claude.request_report = "Done.\n\n## Actions\n- add Clean the coffee machines @Dana\n"
+        hive = self.world["hive"]
+        live = hive / "app" / "live" / Path(MEETING).stem
+        live.mkdir(parents=True)
+        before = (hive / "meetings" / MEETING).read_bytes()
+        context = {"view": "meeting", "level": HIVE, "meeting": MEETING, "object": self.stop()}
+        _, rows = self.ask("give Dana a task to clean the coffee machines", context)
+        self.assertIn("done (hive:clean-the-coffee-machines in inbox on Example Lab, linked to the meeting)", rows[1]["text"])
+        self.assertEqual((hive / "meetings" / MEETING).read_bytes(), before, "nobody writes the shared file while it runs")
+        events = [json.loads(line) for f in live.glob("*.jsonl") for line in f.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([(e["kind"], e["of"], e["ref"]) for e in events], [("task", "t9", "hive:clean-the-coffee-machines")],
+                         "the close links it through this event")
+
     def test_work_for_claude_from_a_hive_meeting_is_a_project_task_and_not_a_meeting_task(self) -> None:
         self.claude.request_report = "I will draft it.\n\n## Actions\n- give Draft the cleaning rota script\n"
         context = {"view": "meeting", "level": HIVE, "meeting": MEETING, "object": self.stop()}
