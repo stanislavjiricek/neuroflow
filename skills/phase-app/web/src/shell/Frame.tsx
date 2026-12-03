@@ -77,8 +77,8 @@ export function Header() {
 
 /** The navigation's sections, in order: your work first, then the team, knowledge, the lab and neuroflow itself. */
 export const NAV_SECTIONS: { label: string | null; names: string[] }[] = [
-  { label: null, names: ['home', 'project', 'board', 'inbox', 'ai'] },
-  { label: 'Together', names: ['meetings', 'lounge', 'team', 'notifications'] },
+  { label: null, names: ['home', 'project', 'board', 'notifications', 'ai'] },
+  { label: 'Together', names: ['meetings', 'lounge', 'team'] },
   { label: 'Knowledge', names: ['wiki', 'search', 'decisions', 'paper', 'figures', 'integrity', 'release', 'finance', 'glia'] },
   { label: 'Lab', names: ['lab'] },
   { label: 'neuroflow', names: ['news', 'health', 'settings'] },
@@ -106,7 +106,7 @@ export function Nav() {
         aria-keyshortcuts={r.keys.replace(' ', ' ')}
       >
         <span class="ap-nav__label">{r.label}</span>
-        {r.name === 'inbox' && inbox > 0 && <span class="ap-count" aria-label={`${inbox} waiting`}>{inbox}</span>}
+        {r.name === 'notifications' && inbox > 0 && <span class="ap-count" aria-label={`${inbox} waiting`}>{inbox}</span>}
         <Kbd keys={r.keys} />
       </Link>
     </li>

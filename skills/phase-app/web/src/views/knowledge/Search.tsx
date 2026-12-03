@@ -7,7 +7,7 @@ import { levelName } from '../../api/normalize'
 import { href, navigate, route } from '../../router'
 import { Kbd } from '../../shell/Link'
 import { api } from '../../store/data'
-import { PageHead } from '../parts'
+import { LevelLabel, PageHead } from '../parts'
 import { kapi, type Hit, type SearchResult } from './data'
 import { hitLevel, marks, stillMatching, wikiPathOf } from './model'
 import { Ask, State } from './parts'
@@ -99,7 +99,7 @@ export function Search(_: { peek?: boolean }) {
       <div class={`kn-hits${waiting ? ' is-stale' : ''}`}>
         {groups.map(g => (
           <section key={g} aria-label={levelName(g, ctx?.hives)}>
-            <h2 class="ap-label">{levelName(g, ctx?.hives)}</h2>
+            <h2 class="ap-label"><LevelLabel level={g} /></h2>
             <ol class="kn-hitlist">
               {hits.filter(h => hitLevel(h) === g).map(h => {
                 const page = wikiPathOf(h)

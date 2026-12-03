@@ -22,7 +22,7 @@ import {
   type BoardFilter, type GroupBy,
 } from './board-model'
 import { HiveScope } from './HiveScope'
-import { Due, Loading, PageHead } from './parts'
+import { Due, LevelLabel, Loading, PageHead } from './parts'
 
 function CardView({ card, level, ctx, board, today, focused, onFocus }: {
   card: Card; level: string; ctx: Context | undefined; board: BoardData; today: string; focused: boolean; onFocus: () => void
@@ -207,7 +207,7 @@ export function Board({ peek = false }: { peek?: boolean }) {
       <nav class="ap-tabs" aria-label="Board level">
         {levels.map((l, i) => (
           <Link key={l} to={href('/board', { level: l })} class={`ap-tab${l === level ? ' is-current' : ''}`} aria-current={l === level ? 'page' : undefined} peek={false}>
-            {levelName(l, ctx?.hives)} <Kbd keys={String(i + 1)} />
+            <LevelLabel level={l} /> <Kbd keys={String(i + 1)} />
           </Link>
         ))}
         <HiveScope compact />

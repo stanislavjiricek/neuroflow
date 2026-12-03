@@ -2,7 +2,7 @@
 // git history, beside the board. Each field saves on its own (Enter or leaving the field) with Undo.
 
 import type { Card } from '../api/types'
-import { columnsOf, levelName } from '../api/normalize'
+import { columnsOf } from '../api/normalize'
 import { Glyph } from '../design/Glyph'
 import { PHASE_IDS } from '../design/phases'
 import { when } from '../lib/dates'
@@ -12,6 +12,7 @@ import { api } from '../store/data'
 import { editTask, moveCard, openTask, takeTask, type EditableField } from '../store/tasks'
 import { runLatestAction } from '../store/toasts'
 import { AgentPanel } from './ai/parts'
+import { LevelLabel } from './parts'
 
 function TextField({ label, value, field, onSave, type = 'text', placeholder }: {
   label: string; value: string; field: EditableField; onSave: (field: EditableField, value: string) => void; type?: string; placeholder?: string
@@ -50,7 +51,7 @@ function DrawerBody({ level, card }: { level: string; card: Card }) {
   return (
     <div class="ap-drawer">
       <div class="ap-drawer__bar">
-        <span class="ap-label">{levelName(level, ctx?.hives)} · <span class="ap-mono">{card.slug}</span></span>
+        <span class="ap-label"><LevelLabel level={level} /> · <span class="ap-mono">{card.slug}</span></span>
         <button type="button" class="ap-btn is-quiet" onClick={() => (openTask.value = null)}>Close <Kbd keys="escape" /></button>
       </div>
       <label class="ap-field ap-drawer__title">

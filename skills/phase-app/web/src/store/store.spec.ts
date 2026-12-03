@@ -1,8 +1,10 @@
 // The store: queries cache and dedupe, optimistic writes roll back with Retry, SSE events apply in
-// place, the board's pure helpers, the inbox model and the key registry.
+// place, the board's pure helpers, the notifications model, level labels, the router's earlier paths and the key
+// registry.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { boardOf, columnsOf, syncOf } from '../api/normalize'
+import { boardOf, columnsOf, LEVEL_EMOJI, levelName, levelParts, splitEmoji, syncOf } from '../api/normalize'
+import { canonicalPath, routeFor, ROUTES } from '../router'
 import type { Board, Card, InboxItem } from '../api/types'
 import { assignments, conflicts, isPriority, visible } from '../views/inbox-model'
 import { dueForArchive, filterCards, groups, moveFocus, neighbourColumn, shownColumns } from '../views/board-model'
@@ -125,10 +127,10 @@ describe('board edits and events', () => {
   })
 })
 
-describe('inbox to zero', () => {
+describe('notifications: what waits for the person', () => {
   const today = '2026-11-27'
   it('derives assignments and conflicts and splits out the priority', () => {
-    const boards = { 'hive:lab': { level: 'hive:lab', columns: [], cards: [card({ slug: 's', column: 'ready', owner: 'jana', due: '2026-11-28' }), card({ slug: 't', column: 'active', owner: 'jana' })] } }
+    const boards = { 'hive:lab': { level: 'hive:lab', columns: [], cards: [card({ slug: 's', column: 'inbox', owner: 'jana', due: '2026-11-28' }), card({ slug: 't', column: 'active', owner: 'jana' })] } }
     const items = assignments(boards, 'jana', today)
     expect(items.map(i => i.id)).toEqual(['assign:hive:lab:s'])
     expect(isPriority(items[0]!, today)).toBe(true)
@@ -137,11 +139,74 @@ describe('inbox to zero', () => {
     expect(isPriority(c[0]!, today)).toBe(true)
   })
 
-  it('hides what is done and what is snoozed until later', () => {
+  it('an assignment is a task nobody triaged yet: owned, on a shared board, in inbox; moved out, its notice goes', () => {
+    const lab = (column: string, owner = 'jana', slug = 'x') => ({ level: 'hive:lab', columns: [], cards: [card({ slug, column, owner })] })
+    expect(assignments({ 'hive:lab': lab('inbox') }, 'jana', today).map(i => i.id)).toEqual(['assign:hive:lab:x'])
+    for (const column of ['ready', 'active', 'meeting', 'review', 'done']) {
+      expect(assignments({ 'hive:lab': lab(column) }, 'jana', today), column).toEqual([])
+    }
+    expect(assignments({ 'hive:lab': lab('inbox', 'alex') }, 'jana', today)).toEqual([])
+    expect(assignments({ project: { ...lab('inbox'), level: 'project' } }, 'jana', today).map(i => i.level)).toEqual(['project'])
+    // the flowie board is all the person's own: nothing there is given to them
+    expect(assignments({ flowie: { ...lab('inbox'), level: 'flowie' } }, 'jana', today)).toEqual([])
+    expect(assignments({ 'hive:lab': lab('inbox') }, 'jana', today)[0]!.detail).toMatch(/move it on its board/)
+  })
+
+  it('hides what is dismissed and what is snoozed until later', () => {
     const items: InboxItem[] = [{ id: 'a', kind: 'mention', title: 'a', at: '' }, { id: 'b', kind: 'job', title: 'b', at: '' }, { id: 'c', kind: 'job', title: 'c', at: '' }]
     const now = new Date('2026-11-27T10:00:00Z')
     const state = { done: ['a'], snoozed: { b: '2026-11-28T08:00:00Z', c: '2026-11-27T09:00:00Z' } }
     expect(visible(items, state, now).map(i => i.id)).toEqual(['c'])
+  })
+})
+
+describe('level labels: one emoji for every level', () => {
+  const hives = [
+    { key: 'example-lab', name: 'Example Lab' },
+    { key: 'methods-club', name: '🧠 Methods Club' },
+    { key: 'reading', name: 'Reading group 📚' },
+    { key: 'site-b', name: '👩‍🔬 Site B' },
+  ]
+  it('gives project, flowie, a hive and another repository the default of their kind', () => {
+    expect(levelParts('project', hives)).toEqual({ emoji: LEVEL_EMOJI.project, name: 'Project' })
+    expect(levelParts('flowie', hives)).toEqual({ emoji: LEVEL_EMOJI.flowie, name: 'flowie' })
+    expect(levelParts('hive:example-lab', hives)).toEqual({ emoji: LEVEL_EMOJI.hive, name: 'Example Lab' })
+    expect(levelParts('hive:unknown', hives)).toEqual({ emoji: LEVEL_EMOJI.hive, name: 'unknown' })
+    expect(levelParts('repo:example-lab/stimuli', hives)).toEqual({ emoji: LEVEL_EMOJI.repo, name: 'example-lab/stimuli' })
+  })
+
+  it('keeps the emoji a hive sets in its name, first or last, and the name without it is the label', () => {
+    expect(levelParts('hive:methods-club', hives)).toEqual({ emoji: '🧠', name: 'Methods Club' })
+    expect(levelParts('hive:reading', hives)).toEqual({ emoji: '📚', name: 'Reading group' })
+    expect(levelParts('hive:site-b', hives)).toEqual({ emoji: '👩‍🔬', name: 'Site B' })
+    expect(levelName('hive:methods-club', hives)).toBe('Methods Club')
+    // a name from the server (a summary of the hive) is split the same way
+    expect(levelParts('hive:methods-club', [], '🧠 Methods Club')).toEqual({ emoji: '🧠', name: 'Methods Club' })
+  })
+
+  it('reads only a real emoji as one', () => {
+    expect(splitEmoji('Lab 2')).toEqual({ emoji: null, name: 'Lab 2' })
+    expect(splitEmoji('C-3 lab')).toEqual({ emoji: null, name: 'C-3 lab' })
+    expect(splitEmoji('🇨🇿 Lab')).toEqual({ emoji: '🇨🇿', name: 'Lab' })
+    expect(splitEmoji('❤️ Sleep lab')).toEqual({ emoji: '❤️', name: 'Sleep lab' })
+    expect(splitEmoji('🐝')).toEqual({ emoji: '🐝', name: '🐝' })
+  })
+})
+
+describe('router: earlier paths', () => {
+  it('opens the Notifications page at /inbox and at /notifications, under the path it has now', () => {
+    expect(routeFor('/inbox', '').name).toBe('notifications')
+    expect(routeFor('/inbox/', '').name).toBe('notifications')
+    expect(routeFor('/notifications', '').name).toBe('notifications')
+    expect(canonicalPath('/inbox')).toBe('/notifications')
+    expect(canonicalPath('/board')).toBe('/board')
+  })
+
+  it('keeps G I and G ! for it, and names one page Notifications', () => {
+    const page = ROUTES.find(r => r.name === 'notifications')!
+    expect([page.label, page.keys, page.oldKeys]).toEqual(['Notifications', 'g i', ['g !']])
+    expect(ROUTES.filter(r => r.label === 'Notifications')).toHaveLength(1)
+    expect(ROUTES.some(r => r.path === '/inbox' || r.label === 'Inbox')).toBe(false)
   })
 })
 

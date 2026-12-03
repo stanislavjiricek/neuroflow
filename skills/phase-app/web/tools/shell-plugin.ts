@@ -24,7 +24,7 @@ export function manifest(css: string): string {
   return `${JSON.stringify({
     name: 'neuroflow',
     short_name: 'neuroflow',
-    description: 'Your neuroflow projects, boards and inbox, beside Claude Code.',
+    description: 'Your neuroflow projects, boards and notifications, beside Claude Code.',
     start_url: '/',
     scope: '/',
     display: 'standalone',

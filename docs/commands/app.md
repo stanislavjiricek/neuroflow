@@ -127,8 +127,14 @@ Claude, and what Claude cannot settle comes to you as a conflict card; your work
 - **Board** cards show their tags, phase and meeting keys. The other repositories on the project's card appear as
   read-only boards: from a copy on this machine, or from a small cache the app refreshes while a window is open.
 - **The task drawer** shows the task's notes and the commits that touched it.
-- **Inbox** reads your flowie's `app/inbox.jsonl` (never on a shared screen) beside what it gathers from the boards,
-  the sync and finished runs.
+- **Notifications** (the Inbox until 0.2.35: `/inbox` and `g i` still open it) reads your flowie's `app/inbox.jsonl`
+  (never on a shared screen) beside what it gathers from the boards, the sync and finished runs. A task given to you
+  shows there while it waits in its board's `inbox` column; move it out (to `ready`) once you have seen it and the
+  notice goes. **Dismiss** (`e`) hides a notice and nothing else: the task stays where it is on its board. Below:
+  what this window noticed while it was open, and the notification settings.
+- **Level tabs** (Board, Wiki, Lounge, Team and the other rows of levels) show each level with its emoji: the
+  project, your flowie, and each hive — the emoji its name in `hive.md` starts or ends with, or the hive emoji when it
+  sets none. The name stays the label screen readers read.
 - **Health** lists the newest commits waiting to come in and to go out for each repository; its messages name the
   repository, never a folder on your disk.
 
@@ -227,7 +233,7 @@ shows on the projector within seconds of their push. The same script does this f
 - **Notifications:** press **Enable notifications** in the header or in Settings and allow them in the browser.
   You choose which kinds pop up: a card assigned to you, a mention, a meeting starting in ten minutes, a glia
   failure, a conflict that needs you, chat. They pop up while the app is in the background; the Notifications
-  page keeps them all. **Send a test notification** checks that they reach you; if the browser blocks them, the
+  page (`g i`) keeps them all, below what waits for you. **Send a test notification** checks that they reach you; if the browser blocks them, the
   page says how to allow them.
 
 ## Claude in the app
@@ -245,7 +251,7 @@ shows on the projector within seconds of their push. The same script does this f
   and what your project's `ai_processing` allows. When it is done, the task waits in review with a summary, the diff
   and its open questions: accept (merged into your branch), ask for changes, or reject. A run can also end for the
   next meeting, with draft follow-up tasks in your inbox column, blocked (it says why, and runs again when you answer),
-  or with a question for you in the app's inbox; none of these leaves your computer on its own. See
+  or with a question for you on the app's Notifications page; none of these leaves your computer on its own. See
   [`/tasks`](tasks.md#claude-as-the-assignee).
 - **The command centre:** the Claude view shows every task Claude has on this computer, across your projects: what
   needs you (a review, a question, a blocked run), what runs now (its last steps, turns and cost against its limits),
