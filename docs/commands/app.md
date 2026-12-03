@@ -66,8 +66,8 @@ Home gets a **Glias** section: a card per glia that says whether it is alive or 
 machine, what it does now, how many tasks wait in its inbox and how many results need you, with *Send a task*. The
 command centre shows each glia's running task, its inbox and its results as *glia glia-nightly on lab-server*: you
 reply to a question or a blocked task there, and a result ready for review names its branch `glia/{id}` in that
-project on that machine, where you review and merge it. *Give to Claude* on a board card and the Claude panel's
-*Give a task* offer *Send to glia {name}* too, and the glia view lists your glias before the project's rules.
+project on that machine, where you review and merge it. *Give to Claude* on a board card and the Claude panel offer
+*Send to glia {name}* too, and the glia view lists your glias before the project's rules.
 
 Everything goes through git, never ssh: the app keeps a clone of each glia's repository on this machine, fetches it
 every 30 seconds while a window is open, and a task you send is one new file in the glia's inbox, pushed at once —
@@ -238,9 +238,17 @@ shows on the projector within seconds of their push. The same script does this f
 
 ## Claude in the app
 
-- **Ask, anywhere:** the Ask button (or `a`) takes a question about what you are looking at. Claude answers either in
-  the background, streamed into the app, or in your live Claude Code session, where the request waits for you to
-  start it. Every question and answer is kept as a thread in your flowie; the AI view lists them.
+- **One Claude window, anywhere:** the Ask Claude button (or `a`) opens one field about what you are looking at.
+  Type a question or say what you want done, and *Send* (`ctrl+enter`): Claude answers in the background, streamed
+  into the app, and when you ask for it, does it. It changes the flowie or hive task you asked about (move, a field,
+  a note), makes a new task on a board of this window with an owner and a due date, or hands real work in the project
+  to Claude as a project task. The app makes each change itself, checked, and lists under the answer what it did and
+  what it could not do, and why. *Send to Claude Code* puts the request in your live Claude Code session instead,
+  where it waits for you to start it. Every request and answer is kept as a thread in your flowie; the AI view lists
+  them.
+- **From a team meeting:** a request about an agenda item of a hive meeting ("give Alex a task to book the room")
+  makes the task in that hive's inbox, with the owner taken from the hive's roster, and links it to the meeting; it
+  never lands on your project board.
 - **Fix this:** a finding on the project page or a sync conflict goes to your live session in one click.
 - **Triage and health drafts:** Claude suggests what to do with each inbox item, and drafts a short health update
   for the project. You decide what to apply or share.
@@ -261,7 +269,7 @@ shows on the projector within seconds of their push. The same script does this f
   of the wiki graph, a figure, a glia run or rule, a decision, a roster row, a notification, a finding on the project
   page) has a *Claude* button that appears when you rest the pointer on it or move the keyboard focus to it, and `a`
   on a focused object does the same (with nothing in focus, `a` still asks about the whole view). The panel shows
-  the object as a chip and does one of two things. *Ask* sends your question with the object attached, to the
-  background or to your live session. *Give a task* hands Claude the work: a task goes as itself, anything else
-  becomes a new project task with your words as its title and the object as its note. The panel then says where the
-  work went: to your Claude Code session in that project when one is open, otherwise queued in the background.
+  the object as a chip and sends it with your request. When Claude hands work over, a project task goes as itself
+  and anything else becomes a new project task with the object as its note; the answer says where the work went: to
+  your Claude Code session in that project when one is open, otherwise queued in the background. For a task on your
+  flowie or a hive board, *Mark done* and *Archive* need no Claude at all.

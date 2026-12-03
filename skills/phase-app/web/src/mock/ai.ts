@@ -53,6 +53,14 @@ function objectRefused(context: unknown): MockAnswer | null {
   return problem ? err(400, problem) : null
 }
 
+/** A new task's slug from its title, as tasks.py makes it: `-2`, `-3` … when the board has it already. */
+function slugOf(title: string, cards: Card[]): string {
+  const base = title.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/, '') || 'task'
+  let slug = base
+  for (let i = 2; cards.some(c => c.slug === slug); i++) slug = `${base}-${i}`
+  return slug
+}
+
 /** The lines `claude -p --output-format stream-json` prints for one answer. */
 export function streamLines(text: string, tool?: string): Record<string, unknown>[] {
   const content: Record<string, unknown>[] = [{ type: 'text', text: text.split('\n')[0] }]
@@ -250,6 +258,8 @@ export class AiMock {
         return ok(this.sessions)
       case 'POST /api/ai/give':
         return this.give(data)
+      case 'POST /api/ai/request':
+        return this.request(data)
       case 'POST /api/ai/agent/assign':
         return this.assign(data)
       case 'POST /api/ai/agent/settings': {
@@ -351,6 +361,70 @@ export class AiMock {
     return ok({ route, slug, project, item: item ? this.view(item) : null })
   }
 
+  /**
+   * POST /api/ai/request (app_area_ai.py → post_request): the mock Claude answers and acts the way the server applies
+   * a run's `## Actions`. About a flowie or hive task, words with done, archive or move move it (to done, else the
+   * archive); "give {name} a task to …" adds a task for that person, in the inbox of the hive whose meeting the agenda
+   * item is from (never on the project board), of the task's own board, or of the project; words that start with
+   * draft, write, plot, check, fix, run, make, do, work on or take hand the work to Claude in the project (the give
+   * path: a project task as itself); anything else is answered. The thread keeps the answer and what was done.
+   */
+  private request(data: Record<string, unknown>): MockAnswer {
+    const prompt = data['prompt']
+    if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 20000) return err(400, 'prompt must be 1-20000 characters')
+    const given = data['thread']
+    if (given !== undefined && (typeof given !== 'string' || !THREAD_RE.test(given))) return err(400, 'thread must be a thread id (a-z, 0-9, -)')
+    const bad = objectRefused(data['context'])
+    if (bad) return bad
+    const context = (data['context'] && typeof data['context'] === 'object' ? data['context'] : {}) as Record<string, unknown>
+    const obj = context['object'] as Record<string, unknown> | undefined
+    const level = String(obj?.['level'] ?? '')
+    const words = prompt.replace(/\s+/g, ' ').trim()
+    const onBoard = obj?.['kind'] === 'task' && /^(flowie|hive:[A-Za-z0-9][A-Za-z0-9._-]{0,99})$/.test(level)
+    const card = onBoard ? this.fx().boards[level]?.cards.find(c => c.slug === obj['id']) : undefined
+    if (onBoard && !card) return err(404, `no task ${String(obj['id'])} on ${level}`)
+    const meeting = obj?.['kind'] === 'stop' && level.startsWith('hive:')
+    if (meeting && !this.fx().boards[level]) return err(404, `no level '${level}' here`)
+    const done: { action: string; ok: boolean; where?: string; why?: string }[] = []
+    const person = /^(?:please\s+)?(?:give|ask)\s+@?([A-Za-z][\w-]*)\s+(?:a\s+)?task\s+(?:to\s+)?(.+)$/i.exec(words)
+    if (card && /\b(done|archive|move)\b/i.test(words)) {
+      const to = /\bdone\b/i.test(words) ? 'done' : 'archive'
+      card.column = to
+      card.folder = to
+      this.emit({ type: 'board', level, changed: [card.slug], removed: [] })
+      done.push({ action: `move ${to}`, ok: true })
+    } else if (person) {
+      const target = meeting || onBoard ? level : 'project'
+      const cards = this.fx().boards[target]!.cards
+      const title = `${person[2]!.charAt(0).toUpperCase()}${person[2]!.slice(1)}`.replace(/[.!]+$/, '').slice(0, 200)
+      const owner = person[1]!.toLowerCase()
+      const slug = slugOf(title, cards)
+      cards.push({ slug, folder: 'inbox', column: 'inbox', title, owner, due: null, project: target === 'project' ? null : HERE.project, tags: [] })
+      this.emit({ type: 'board', level: target, changed: [slug], removed: [] })
+      done.push({ action: `add ${target} ${title} @${owner}`, ok: true, where: `${target.split(':')[0]}:${slug} in inbox${meeting ? ', linked to the meeting' : ''}` })
+    } else if (/^(?:please\s+)?(?:draft|write|plot|check|fix|run|make|do|work on|take)\b/i.test(words)) {
+      const own = obj?.['kind'] === 'task' && (!obj['level'] || obj['level'] === 'project')
+      const title = own ? String(obj['title']) : words.slice(0, 200)
+      const answer = this.give({
+        ...(own ? { slug: obj['id'] } : { title }), ...(obj?.['project'] ? { project: obj['project'] } : {}), to: 'auto', notes: `Asked in the neuroflow app: ${words}`,
+      })
+      const result = answer.json as { route?: string; slug?: string; error?: string }
+      done.push(answer.status === 200
+        ? { action: `give ${title}`, ok: true, where: `project task ${result.slug}, ${result.route === 'session' ? 'to your Claude Code session' : 'queued in the background'}` }
+        : { action: `give ${title}`, ok: false, why: result.error ?? 'refused' })
+    }
+    const said = done.length ? 'Done, as you asked.' : `From the project memory: ${words.slice(0, 60)} — the board and the sessions say the ICA run comes first.`
+    const streamed = done.length ? `${said}\n\n## Actions\n${done.map(d => `- ${d.action}`).join('\n')}` : said
+    const thread = (given as string | undefined) ?? this.threadId()
+    const job = this.job(streamLines(streamed, '.neuroflow/tasks/active/ica-remaining.md'), thread)
+    const report = done.map(d => `- ${d.action}: ${d.ok ? `done${d.where ? ` (${d.where})` : ''}` : `not done (${d.why ?? ''})`}`)
+    const rows = this.threads.get(thread) ?? []
+    rows.push({ at: new Date().toISOString(), role: 'user', text: prompt, via: 'background', job, kind: 'request', context: data['context'] })
+    rows.push({ at: new Date().toISOString(), role: 'assistant', text: report.length ? `${said}\n\nDone in the app:\n${report.join('\n')}` : said, via: 'background', job, code: 0, kind: 'request' })
+    this.threads.set(thread, rows)
+    return ok({ job, thread, stream: `/api/jobs/${job}/stream` })
+  }
+
   /** A board run (POST /api/ai/give about a flowie or hive task): the mock Claude archives the task, or marks it done
    *  when the words say so, and notes the request; the thread keeps what it did. */
   private boardRun(obj: Record<string, unknown>, words: unknown): MockAnswer {
@@ -405,8 +479,7 @@ export class AiMock {
     } else {
       const title = data['title']
       if (typeof title !== 'string' || !title.trim()) return err(400, 'title must be 1-200 characters')
-      let slug = title.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'task'
-      for (let i = 2; cards.some(c => c.slug === slug); i++) slug = `${slug.replace(/-\d+$/, '')}-${i}`
+      const slug = slugOf(title, cards)
       card = { slug, folder: 'inbox', column: 'inbox', title: title.trim(), owner: null, due: typeof data['due'] === 'string' ? data['due'] : null, project: null, tags: Array.isArray(data['tags']) ? (data['tags'] as string[]) : [] }
       cards.push(card)
     }

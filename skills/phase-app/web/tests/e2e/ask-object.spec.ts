@@ -1,7 +1,8 @@
-// Claude on any object: every kind of object opens the ask panel with its chip, from its "Claude" button;
-// `a` on a focused object asks about it (and about the view with nothing in focus); Ask sends
-// context.object; Give a task goes through POST /api/ai/give and says where the work went; axe on the
-// button and the panel; nothing of it on a shared screen.
+// Claude on any object: every kind of object opens the Claude panel with its chip, from its "Claude" button;
+// `a` on a focused object asks about it (and about the view with nothing in focus); one request (POST
+// /api/ai/request) carries context.object, and Claude answers and does what it asks: hands a project task over,
+// changes a flowie task on the flowie, puts a task asked for in a hive meeting in that hive; axe on the button and
+// the panel; nothing of it on a shared screen.
 
 import AxeBuilder from '@axe-core/playwright'
 import type { Locator, Page } from '@playwright/test'
@@ -88,9 +89,9 @@ test('a on a focused object asks about it; with nothing in focus, about the view
   await expect(panel).toBeVisible()
   await expect(panel.locator('.ap-askobj')).toContainText('task')
   await expect(panel.locator('.ap-askobj')).toContainText('Draft the ERP analysis script')
-  await expect(panel.getByRole('textbox', { name: 'Your question' })).toBeFocused()
-  await panel.getByRole('textbox', { name: 'Your question' }).fill('What is missing here?')
-  const sent = app.waitForRequest(r => r.url().endsWith('/api/claude/ask'))
+  await expect(panel.getByRole('textbox', { name: 'Your request' })).toBeFocused()
+  await panel.getByRole('textbox', { name: 'Your request' }).fill('What is missing here?')
+  const sent = app.waitForRequest(r => r.url().endsWith('/api/ai/request'))
   await keys(app, 'Control+Enter')
   expect((await sent).postDataJSON()).toMatchObject({
     prompt: 'What is missing here?',
@@ -118,62 +119,62 @@ test('a on a focused object asks about it; with nothing in focus, about the view
   await expect(panel.locator('.ap-askobj')).toHaveCount(0)
 })
 
-test('Ask in Claude Code carries the object through the bridge', async ({ app }) => {
+test('Send to Claude Code carries the object through the bridge', async ({ app }) => {
   await open(app, '/decisions')
   const item = app.locator('.ap-decisions li[data-ask]').first()
   const obj = await objectOf(item)
   await item.focus()
   await keys(app, 'a')
   const panel = app.getByRole('dialog', { name: 'Ask Claude' })
-  await panel.getByRole('textbox', { name: 'Your question' }).fill('Why was this decided?')
+  await panel.getByRole('textbox', { name: 'Your request' }).fill('Why was this decided?')
   const sent = app.waitForRequest(r => r.url().endsWith('/api/ai/session'))
-  await panel.getByRole('button', { name: 'Ask in Claude Code' }).click()
+  await panel.getByRole('button', { name: 'Send to Claude Code' }).click()
   expect((await sent).postDataJSON()).toMatchObject({ prompt: 'Why was this decided?', context: { view: 'decisions', object: obj } })
   await expect(panel).toContainText('Waiting in Claude Code')
 })
 
-test('Give a task: a task goes as its slug, to the background, or to the live session when one is open', async ({ app }) => {
+test('one request about a project task: Claude hands that task over, to the background or the live session', async ({ app }) => {
   await open(app, '/board?level=project')
   await keys(app, 'j', 'a')
   const panel = app.getByRole('dialog', { name: 'Ask Claude' })
   await expect(panel).toBeVisible()
-  await panel.getByLabel('Give a task').check()
-  await expect(panel).toContainText('Claude takes this task as it stands')
-  await axe(app, 'give a task about a task')
-  const sent = app.waitForRequest(r => r.url().endsWith('/api/ai/give'))
-  await panel.getByRole('button', { name: 'Give this task to Claude' }).click()
-  expect((await sent).postDataJSON()).toEqual({ project: 'oddball-eeg', slug: 'erp-plan', to: 'auto' })
-  await expect(panel.getByRole('status')).toHaveText('Given to Claude: queued in the background.')
-  await expect(app.locator('.ap-toast').last()).toContainText('Given to Claude: queued in the background')
+  const field = panel.getByRole('textbox', { name: 'Your request' })
+  await expect(panel.getByRole('button', { name: 'Send', exact: true })).toBeDisabled()
+  await field.fill('Do this one')
+  await axe(app, 'a request about a task')
+  const sent = app.waitForRequest(r => r.url().endsWith('/api/ai/request'))
+  await panel.getByRole('button', { name: 'Send', exact: true }).click()
+  expect((await sent).postDataJSON()).toMatchObject({
+    prompt: 'Do this one', context: { view: 'board', object: { kind: 'task', id: 'erp-plan', level: 'project', project: 'oddball-eeg' } },
+  })
+  await expect(panel.locator('.ap-thread')).toContainText('- give Draft the ERP analysis script from the frozen plan: done (project task erp-plan, queued in the background)')
+  await expect(field).toHaveValue('')
   await keys(app, 'Escape')
   await expect(app.locator('[data-col="review"] [data-card="erp-plan"]')).toContainText('@agent')
 
   await app.request.post('/__mock/session', { data: { project: 'oddball-eeg', live: true } })
   await app.locator('[data-card="line-noise"]').focus()
   await keys(app, 'a')
-  await panel.getByLabel('Give a task').check()
-  await panel.getByRole('button', { name: 'Give this task to Claude' }).click()
-  await expect(panel.getByRole('status')).toHaveText('Given to Claude: to your Claude Code session in oddball-eeg.')
+  await field.fill('Take it')
+  await keys(app, 'Control+Enter')
+  await expect(panel.locator('.ap-thread')).toContainText('project task line-noise, to your Claude Code session')
 })
 
-test('Give a task about another object makes a new task with the object as its note', async ({ app }) => {
+test('one request about another object: a question is answered, nothing is made', async ({ app }) => {
   await open(app, '/figures')
   const row = app.locator('tr[data-figure]').first()
   const obj = await objectOf(row)
   await row.focus()
   await keys(app, 'a')
   const panel = app.getByRole('dialog', { name: 'Ask Claude' })
-  await panel.getByLabel('Give a task').check()
-  const field = panel.getByRole('textbox', { name: 'What Claude should do' })
-  await expect(panel.getByRole('button', { name: /Give the task to Claude/ })).toBeDisabled()
-  await field.fill('Check the baseline of this figure')
-  await axe(app, 'give a task about a figure')
-  const sent = app.waitForRequest(r => r.url().endsWith('/api/ai/give'))
+  const field = panel.getByRole('textbox', { name: 'Your request' })
+  await field.fill('Is the baseline of this figure right?')
+  await axe(app, 'a request about a figure')
+  const sent = app.waitForRequest(r => r.url().endsWith('/api/ai/request'))
   await keys(app, 'Control+Enter')
-  const body = (await sent).postDataJSON() as { title: string; notes: string; object: Obj; to: string }
-  expect(body).toMatchObject({ title: 'Check the baseline of this figure', object: obj, to: 'auto' })
-  expect(body.notes).toContain(`“${obj.title}”`)
-  await expect(panel.getByRole('status')).toHaveText('Given to Claude: queued in the background.')
+  expect((await sent).postDataJSON()).toMatchObject({ prompt: 'Is the baseline of this figure right?', context: { object: obj } })
+  await expect(panel.locator('.ap-thread__row.is-assistant').last()).toContainText('From the project memory: Is the baseline')
+  await expect(panel.locator('.ap-thread')).not.toContainText('Done in the app')
   await expect(field).toHaveValue('')
 })
 
@@ -225,22 +226,21 @@ test('a shared screen shows no Claude button and a asks nothing', async ({ app }
   await expect(app.getByRole('dialog', { name: 'Ask Claude' })).toHaveCount(0)
 })
 
-test('Give a task about a flowie task changes it on the flowie: no project task, and Mark done needs no Claude', async ({ app }) => {
+test('one request about a flowie task changes it on the flowie: no project task, and Mark done needs no Claude', async ({ app }) => {
   await open(app, '/board?level=flowie')
   await app.locator('[data-card="qc-report"]').focus()
   await keys(app, 'a')
   const panel = app.getByRole('dialog', { name: 'Ask Claude' })
-  await panel.getByLabel('Give a task').check()
-  await expect(panel).toContainText('Claude changes this task on your flowie')
-  await axe(app, 'give a task about a flowie task')
-  await panel.getByRole('textbox', { name: 'What Claude should do' }).fill('move it to the archive')
-  const sent = app.waitForRequest(r => r.url().endsWith('/api/ai/give'))
-  await panel.getByRole('button', { name: /Ask Claude to do it/ }).click()
-  const body = (await sent).postDataJSON() as { title: string; object: Obj; project?: string; notes?: string; to: string }
-  expect(body).toMatchObject({ title: 'move it to the archive', object: { kind: 'task', id: 'qc-report', level: 'flowie' }, to: 'auto' })
-  expect(body.project).toBeUndefined()
-  await expect(panel.getByRole('status')).toHaveText('Claude is changing it on your flowie.')
-  await expect(panel.locator('.ap-thread')).toContainText('On the board:')
+  await expect(panel).toContainText('Claude answers here, and changes this task on your flowie when you ask it to.')
+  await axe(app, 'a request about a flowie task')
+  await panel.getByRole('textbox', { name: 'Your request' }).fill('move it to the archive')
+  const sent = app.waitForRequest(r => r.url().endsWith('/api/ai/request'))
+  await panel.getByRole('button', { name: 'Send', exact: true }).click()
+  const body = (await sent).postDataJSON() as { prompt: string; context: { object: Obj } }
+  expect(body).toMatchObject({ prompt: 'move it to the archive', context: { object: { kind: 'task', id: 'qc-report', level: 'flowie' } } })
+  await expect(panel.locator('.ap-thread')).toContainText('Done in the app:')
+  await expect(panel.locator('.ap-thread')).toContainText('- move archive: done')
+  await expect(panel.locator('.ap-thread')).not.toContainText('## Actions')
   await keys(app, 'Escape')
   await expect(app.locator('[data-col="active"] [data-card="qc-report"]')).toHaveCount(0)
   await open(app, '/board?level=project')
@@ -249,9 +249,32 @@ test('Give a task about a flowie task changes it on the flowie: no project task,
   await open(app, '/board?level=flowie')
   await app.locator('[data-card="review-manuscript"]').focus()
   await keys(app, 'a')
-  await panel.getByLabel('Give a task').check()
   const moved = app.waitForRequest(r => r.url().endsWith('/api/tasks/move'))
   await panel.getByRole('button', { name: 'Mark done' }).click()
   expect((await moved).postDataJSON()).toEqual({ level: 'flowie', slug: 'review-manuscript', to: 'done' })
   await expect(panel.getByRole('status')).toHaveText('Moved to done.')
+})
+
+test('a task asked for at a hive meeting\'s agenda item lands in that hive, linked to the meeting, never on the project board', async ({ app }) => {
+  await open(app, MEETING)
+  const stop = app.locator('.ap-stop[data-ask]').first()
+  const obj = await objectOf(stop)
+  expect(obj).toMatchObject({ kind: 'stop', level: 'hive:example-lab' })
+  await stop.hover()
+  await app.getByRole('button', { name: /^Claude/ }).click()
+  const panel = app.getByRole('dialog', { name: 'Ask Claude' })
+  await expect(panel.locator('.ap-askobj')).toContainText(obj.title)
+  await expect(panel).toContainText('a task you ask for goes to the inbox of Example Lab, linked to this meeting.')
+  await panel.getByRole('textbox', { name: 'Your request' }).fill('give Alex a task to clean the coffee machines')
+  const sent = app.waitForRequest(r => r.url().endsWith('/api/ai/request'))
+  await keys(app, 'Control+Enter')
+  expect((await sent).postDataJSON()).toMatchObject({
+    context: { view: 'meeting', level: 'hive:example-lab', meeting: '2026-11-27-lab-meeting.md', object: obj },
+  })
+  await expect(panel.locator('.ap-thread')).toContainText('done (hive:clean-the-coffee-machines in inbox, linked to the meeting)')
+  await keys(app, 'Escape')
+  await open(app, '/board?level=hive:example-lab')
+  await expect(app.locator('[data-col="inbox"] [data-card="clean-the-coffee-machines"]')).toContainText('@alex')
+  await open(app, '/board?level=project')
+  await expect(app.locator('[data-card*="coffee"]')).toHaveCount(0)
 })
