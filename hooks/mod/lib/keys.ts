@@ -19,7 +19,7 @@ import type { NfDashboardTab } from '../../../types'
 export type Meaning =
   | 'left' | 'down' | 'up' | 'right' | 'reread' | 'close' | 'yes' | 'no' | 'cancel'
   | 'dashboard' | 'prepare' | 'notes' | 'close meeting' | 'migrate' | 'review' | 'sync'
-  | 'go to phase' | 'boards' | 'verify' | 'pick' | 'news' | 'take'
+  | 'go to phase' | 'boards' | 'verify' | 'pick' | 'news' | 'take' | 'update'
 
 /**
  * Moving, wherever a view offers it: h/l the previous or next tab, column or target; j/k the next or previous row,
@@ -42,6 +42,11 @@ export const BAND = {
   sync: 's',
   /** what's new after an update: runs /neuroflow:news */
   news: 'i',
+  /**
+   * a newer neuroflow is published: update it after a yes (Claude Code installs it, the plugins reload, then
+   * /neuroflow:migrate runs); once it is installed and waits for a reload, it puts /reload-plugins in the prompt
+   */
+  update: 'u',
   keep: 'y',
   drop: 'n',
   /** hide today, not today, stop driving, stop the note capture, dismiss a request from the app */
@@ -89,6 +94,7 @@ export const VIEW_KEYS: Readonly<Record<View, Readonly<Record<string, Meaning>>>
     [BAND.review]: 'review',
     [BAND.sync]: 'sync',
     [BAND.news]: 'news',
+    [BAND.update]: 'update',
     [BAND.keep]: 'yes',
     [BAND.drop]: 'no',
     [BAND.dismiss]: 'cancel',
