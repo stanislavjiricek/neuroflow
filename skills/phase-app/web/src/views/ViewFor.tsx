@@ -47,7 +47,6 @@ const AREA: Partial<Record<RouteName, [Loader, string]>> = {
   projector: [MEETINGS, 'Projector'],
   lounge: [TEAM, 'Lounge'],
   team: [TEAM, 'Team'],
-  notifications: [TEAM, 'Notifications'],
 }
 
 const AREA_VIEWS = new Map(Object.entries(AREA).map(([name, [loader, exported]]) => {
@@ -84,7 +83,7 @@ export function ViewFor({ route, peek = false }: { route: Route; peek?: boolean 
     case 'home': return <Home peek={peek} />
     case 'project': return <Project peek={peek} />
     case 'board': return <Board peek={peek} />
-    case 'inbox': return <Inbox peek={peek} />
+    case 'notifications': return <Inbox peek={peek} />
     case 'news': return <News peek={peek} />
     case 'health': return <Health peek={peek} />
     case 'settings': return <Settings peek={peek} />

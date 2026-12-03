@@ -4,7 +4,7 @@
 import { expect, keys, open, test } from './fixtures'
 
 const VIEWS: [string, string][] = [
-  ['/', 'Home'], ['/project', 'oddball-eeg'], ['/board', 'Board'], ['/inbox', 'Inbox'],
+  ['/', 'Home'], ['/project', 'oddball-eeg'], ['/board', 'Board'], ['/notifications', 'Notifications'],
   ['/news', 'News'], ['/health', 'Health'], ['/settings', 'Settings'], ['/wiki', 'Wiki'],
 ]
 
@@ -25,7 +25,7 @@ test('every view opens with its data', async ({ app }) => {
 
 test('the keyboard reaches every view: g then a letter', async ({ app }) => {
   await open(app)
-  const go: [string, string][] = [['p', 'oddball-eeg'], ['b', 'Board'], ['i', 'Inbox'], ['n', 'News'], ['y', 'Health'], ['s', 'Settings'], ['m', 'Meetings'], ['h', 'Home']]
+  const go: [string, string][] = [['p', 'oddball-eeg'], ['b', 'Board'], ['i', 'Notifications'], ['n', 'News'], ['y', 'Health'], ['s', 'Settings'], ['m', 'Meetings'], ['h', 'Home']]
   for (const [key, title] of go) {
     await keys(app, 'g', key)
     await expect(app.locator('#ap-main h1')).toHaveText(title)
@@ -115,10 +115,10 @@ test('Peek opens a view over the page and Esc returns to the exact place', async
   expect(await app.evaluate(() => window.scrollY)).toBe(scroll)
 })
 
-test('a shared screen hides the flowie and the inbox', async ({ app }) => {
+test('a shared screen hides the flowie and the notifications', async ({ app }) => {
   await open(app, '/?screen=1')
   await expect(app.locator('.ap-chip.is-screen')).toBeVisible()
-  await expect(app.locator('.ap-nav').getByText('Inbox')).toHaveCount(0)
+  await expect(app.locator('.ap-nav').getByText('Notifications')).toHaveCount(0)
   await app.locator('.ap-nav').getByText('Board').click()
   await expect(app).toHaveURL(/screen=1/)
   await expect(app.locator('.ap-tab', { hasText: 'flowie' })).toHaveCount(0)

@@ -313,7 +313,7 @@ export interface AppSettings {
   density?: Density
   /** quick-capture and palette aliases: `ica` → a title prefix or a command */
   aliases?: Record<string, string>
-  /** Inbox to zero: what is done and what is snoozed until when (ISO) */
+  /** The Notifications page: what is dismissed (`done`, the saved name) and what is snoozed until when (ISO) */
   inbox?: { done: string[]; snoozed: Record<string, string> }
   /** the Team area's notification switches (views/team/types.ts NotifySettings) */
   notifications?: { enabled?: boolean; kinds?: Partial<Record<'assigned' | 'mention' | 'meeting' | 'glia' | 'conflict' | 'chat', boolean>> }

@@ -1,10 +1,12 @@
-// Inbox to zero: assignments, mentions, finished jobs and conflicts, the priority ones first. j/k
-// move, E marks done, H snoozes until tomorrow morning, Enter opens. Both are saved to the flowie's
-// app settings, so the inbox is the same in every window and on every machine.
+// The Notifications page (the Inbox before 0.2.35, at /inbox and G I, which still lead here). What waits for the
+// person first: tasks given to them that nobody triaged yet, mentions, finished jobs, conflicts and Claude's
+// questions, the priority ones first. j/k move, E dismisses (the notice only: a task stays where it is on its
+// board), H snoozes until tomorrow morning, Enter opens. Both are saved to the flowie's app settings, so the page is
+// the same in every window and on every machine. Below: what this window noticed while it was open, and the
+// notification settings (both from the team chunk).
 
 import { useEffect, useRef, useState } from 'preact/hooks'
 import type { InboxItem, InboxKind } from '../api/types'
-import { levelName } from '../api/normalize'
 import { Glyph } from '../design/Glyph'
 import { todayIso, when } from '../lib/dates'
 import { VirtualList } from '../lib/VirtualList'
@@ -17,20 +19,23 @@ import { appSettings, saveApp } from '../store/settings'
 import { openTask } from '../store/tasks'
 import { toast } from '../store/toasts'
 import { inboxItems, isPriority, snoozeUntil } from './inbox-model'
-import { Due, PageHead, Section } from './parts'
+import { Due, LevelLabel, PageHead, Section } from './parts'
 import { TriageBar } from './ai/parts'
 import { askAttr } from './ai/ask-object'
+import { NotificationSettings, RecentNotifications } from './team/parts'
 
 const KIND_WORD: Record<InboxKind, string> = { assignment: 'assigned', mention: 'mention', job: 'job', conflict: 'conflict', question: 'Claude asks' }
 
 function state() {
+  // `done` holds the dismissed ids (the saved name, kept so nothing dismissed comes back)
   return appSettings.value.inbox ?? { done: [], snoozed: {} }
 }
 
-export function markDone(item: InboxItem): void {
+/** Hides the notice, nothing else: a task it names stays where it is on its board. */
+export function dismiss(item: InboxItem): void {
   const before = state()
   void saveApp({ inbox: { ...before, done: [...before.done, item.id] } })
-  toast(`Done: ${item.title}`, { action: { label: 'Undo', key: 'Ctrl+Z', run: () => void saveApp({ inbox: { ...state(), done: state().done.filter(id => id !== item.id) } }) } })
+  toast(`Dismissed: ${item.title}`, { action: { label: 'Undo', key: 'Ctrl+Z', run: () => void saveApp({ inbox: { ...state(), done: state().done.filter(id => id !== item.id) } }) } })
 }
 
 export function snooze(item: InboxItem): void {
@@ -51,7 +56,6 @@ function openItem(item: InboxItem): void {
 }
 
 function Row({ item, active, onFocus }: { item: InboxItem; active: boolean; onFocus: () => void }) {
-  const ctx = api.context().data.value
   return (
     <div class={`ap-irow${active ? ' is-active' : ''}`} data-item={item.id}
       data-ask={item.kind === 'assignment' && item.ref ? askAttr({ kind: 'task', id: item.ref, title: item.title, level: item.level })
@@ -62,13 +66,14 @@ function Row({ item, active, onFocus }: { item: InboxItem; active: boolean; onFo
         <span class="ap-irow__meta">
           {item.due && <Due date={item.due} withWord />}
           {item.from && <span>@{item.from}</span>}
-          {item.level && <span>{levelName(item.level, ctx?.hives)}</span>}
+          {item.level && <span><LevelLabel level={item.level} /></span>}
           {item.at && <span>{when(item.at)}</span>}
         </span>
         {item.detail && <span class="ap-irow__detail">{item.detail}</span>}
       </button>
       <span class="ap-irow__acts">
-        <button type="button" class="ap-btn is-small is-quiet" onClick={() => markDone(item)} aria-describedby={`ap-it-${item.id}`}>Done <Kbd keys="e" /></button>
+        <button type="button" class="ap-btn is-small is-quiet" onClick={() => dismiss(item)} aria-describedby={`ap-it-${item.id}`}
+          title="Hide this notice. A task stays where it is on its board.">Dismiss <Kbd keys="e" /></button>
         <button type="button" class="ap-btn is-small is-quiet" onClick={() => snooze(item)} aria-describedby={`ap-it-${item.id}`}>Snooze <Kbd keys="h" /></button>
       </span>
     </div>
@@ -93,13 +98,13 @@ export function Inbox(_: { peek?: boolean }) {
     for (const level of boardLevels(ctx, project)) void api.board(level).load()
   }, [ctx?.handle])
 
-  // The keys read the inbox as it is now (the signal and a ref), so keys pressed faster than a
+  // The keys read the list as it is now (the signal and a ref), so keys pressed faster than a
   // render still act on the right item.
   const activeRef = useRef<string | null>(null)
   activeRef.current = active?.id ?? null
 
   useEffect(() => {
-    const on = () => !dialogOpen.value && route.value.name === 'inbox'
+    const on = () => !dialogOpen.value && route.value.name === 'notifications'
     const now = () => {
       const t = todayIso()
       const all = inboxItems.value
@@ -131,15 +136,15 @@ export function Inbox(_: { peek?: boolean }) {
       return true
     }
     return register([
-      { id: 'inbox.j', keys: 'j', label: 'Next item', group: 'Inbox', when: on, run: move(1) },
-      { id: 'inbox.k', keys: 'k', label: 'Previous item', group: 'Inbox', when: on, run: move(-1) },
-      { id: 'inbox.e', keys: 'e', label: 'Done', group: 'Inbox', when: on, run: act(markDone) },
-      { id: 'inbox.h', keys: 'h', label: 'Snooze until tomorrow 08:00', group: 'Inbox', when: on, run: act(snooze) },
+      { id: 'notifications.j', keys: 'j', label: 'Next notice', group: 'Notifications', when: on, run: move(1) },
+      { id: 'notifications.k', keys: 'k', label: 'Previous notice', group: 'Notifications', when: on, run: move(-1) },
+      { id: 'notifications.e', keys: 'e', label: 'Dismiss the notice (a task stays on its board)', group: 'Notifications', when: on, run: act(dismiss) },
+      { id: 'notifications.h', keys: 'h', label: 'Snooze until tomorrow 08:00', group: 'Notifications', when: on, run: act(snooze) },
     ])
   }, [])
 
   if (ctx?.screen) {
-    return <div class="ap-view"><PageHead title="Inbox" /><p class="ap-empty">The inbox is private: it stays hidden on a shared screen.</p></div>
+    return <div class="ap-view"><PageHead title="Notifications" /><p class="ap-empty">Notifications are private: they stay hidden on a shared screen.</p></div>
   }
 
   const list = (rows: InboxItem[], label: string) => (
@@ -149,25 +154,29 @@ export function Inbox(_: { peek?: boolean }) {
 
   return (
     <div class="ap-view ap-inbox">
-      <PageHead title="Inbox" sub={items.length ? `${items.length} waiting · ${priority.length} priority` : undefined} />
+      <PageHead title="Notifications" sub={items.length ? `${items.length} waiting · ${priority.length} priority` : undefined} />
       {items.length === 0 ? (
         <div class="ap-zero">
           <Glyph name="visited" />
-          <p class="ap-zero__title">Inbox zero</p>
-          <p class="ap-quiet">Nothing waits for you. New assignments, mentions, finished jobs and conflicts arrive here.</p>
+          <p class="ap-zero__title">All caught up</p>
+          <p class="ap-quiet">Nothing waits for you. Tasks given to you that are still in a board's inbox, mentions, finished jobs and conflicts arrive here.</p>
         </div>
       ) : (
         <>
-          <TriageBar items={ordered} onDone={markDone} onSnooze={snooze} onOpen={openItem} />
+          <TriageBar items={ordered} onDone={dismiss} onSnooze={snooze} onOpen={openItem} />
           <Section label="Priority" aside={<span class="ap-num">{priority.length}</span>}>
             {priority.length ? list(priority, 'Priority') : <p class="ap-quiet">Nothing urgent.</p>}
           </Section>
           <Section label="Everything else" aside={<span class="ap-num">{rest.length}</span>}>
             {rest.length ? list(rest, 'Everything else') : <p class="ap-quiet">Nothing else.</p>}
           </Section>
-          <p class="ap-legend"><Kbd keys="j" /><Kbd keys="k" /> move · <Kbd keys="e" /> done · <Kbd keys="h" /> snooze · <Kbd keys="enter" /> open</p>
+          <p class="ap-legend"><Kbd keys="j" /><Kbd keys="k" /> move · <Kbd keys="e" /> dismiss · <Kbd keys="h" /> snooze · <Kbd keys="enter" /> open · a task you were given leaves this list once you move it out of inbox on its board</p>
         </>
       )}
+      <RecentNotifications />
+      <Section label="Settings" id="ap-notify-settings">
+        <NotificationSettings />
+      </Section>
     </div>
   )
 }

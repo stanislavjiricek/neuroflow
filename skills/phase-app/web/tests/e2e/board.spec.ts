@@ -176,6 +176,18 @@ test('the level tabs answer their digits', async ({ app }) => {
   await expect(app.locator('[data-card="ethics-amendment"]')).toContainText('Ethics amendment for the second site')
 })
 
+test('every level tab carries its emoji, hidden from a screen reader, and the name stays the label', async ({ app }) => {
+  await open(app, '/board?level=project')
+  const tabs = app.getByRole('navigation', { name: 'Board level' }).locator('.ap-tab')
+  await expect(tabs).toHaveCount(3)
+  await expect(tabs.locator('.ap-level__emoji[aria-hidden="true"]')).toHaveText(['🔬', '👤', '🐝'])
+  const nav = app.getByRole('navigation', { name: 'Board level' })
+  for (const name of ['Project', 'flowie', 'Example Lab']) await expect(nav.getByRole('link', { name, exact: true })).toHaveCount(1)
+  // the wiki's level tabs come from the same helper
+  await open(app, '/wiki')
+  await expect(app.getByRole('navigation', { name: 'Wiki level' }).locator('.ap-level__emoji[aria-hidden="true"]')).toHaveText(['🔬', '👤', '🐝'])
+})
+
 test('a live event rereads the board: another person\'s task appears, a removed one goes', async ({ app }) => {
   await open(app, '/board?level=project')
   await expect.poll(async () => (await (await app.request.get('/__mock/clients')).json() as { clients: number }).clients).toBeGreaterThan(0)

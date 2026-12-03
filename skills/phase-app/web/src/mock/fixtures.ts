@@ -208,6 +208,9 @@ export function makeFixtures(today: string, commands: CommandInfo[] = SAMPLE_COM
         card({ slug: 'ethics-amendment', title: 'Ethics amendment for the second site', column: 'meeting', owner: 'alex', due: day(10), meeting_item: 'tension', meeting_note: 'The second site needs its own consent form' }),
         card({ slug: 'preproc-review', title: 'Preprocessing review for oddball-eeg', column: 'meeting', owner: 'jana' }),
         card({ slug: 'onboarding-wiki', title: 'Onboarding page for new students', column: 'inbox', owner: null, project: null }),
+        // made in the lab meeting: in the hive's inbox with its owner, who has not triaged it yet, so the Notifications
+        // page shows it (share-channel-map, in ready, was triaged: no notice)
+        card({ slug: 'cap-fitting-notes', title: 'Write up the cap fitting notes', column: 'inbox', owner: 'jana', due: day(2), project: null }),
         card({ slug: 'room-booking', title: 'Book the EEG room for January', column: 'done', owner: 'alex', project: null }),
       ],
     },

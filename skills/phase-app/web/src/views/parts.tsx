@@ -1,11 +1,13 @@
-// Pieces every view uses: a section with its label, a due date with its legend glyph, and the states
-// of a query (the spiking ring only while nothing is cached yet, an error that says what to do).
+// Pieces every view uses: a section with its label, a level with its emoji, a due date with its legend glyph, and
+// the states of a query (the spiking ring only while nothing is cached yet, an error that says what to do).
 
 import type { ComponentChildren } from 'preact'
 import { useEffect } from 'preact/hooks'
+import { levelParts } from '../api/normalize'
 import { Glyph } from '../design/Glyph'
 import { Spiking } from '../design/rings'
 import { relativeDay, todayIso, urgency, urgencyGlyph } from '../lib/dates'
+import { api } from '../store/data'
 import type { Query } from '../store/query'
 
 export function Section({ label, children, id, aside, class: cls }: { label: string; children: ComponentChildren; id?: string; aside?: ComponentChildren; class?: string }) {
@@ -19,6 +21,14 @@ export function Section({ label, children, id, aside, class: cls }: { label: str
       {children}
     </section>
   )
+}
+
+/** A level (project, flowie, a hive, another repository) as every tab row and level label shows it: its emoji — the
+ *  hive's own, or the default of its kind — hidden from screen readers, then its name, which stays the label. `name`
+ *  overrides the name the window's context gives it (a summary from the server names its hive itself). */
+export function LevelLabel({ level, name }: { level: string; name?: string }) {
+  const parts = levelParts(level, api.context().data.value?.hives, name)
+  return <span class="ap-level"><span class="ap-level__emoji" aria-hidden="true">{parts.emoji}</span>{parts.name}</span>
 }
 
 const URGENCY_WORD = { overdue: 'overdue', soon: 'due soon', near: 'due within two weeks', far: '' } as const

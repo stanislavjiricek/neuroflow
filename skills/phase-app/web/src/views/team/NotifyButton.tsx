@@ -14,7 +14,7 @@ export function NotifyButton() {
   if (p === 'granted' && on) {
     const word = n ? `${n} new` : 'on'
     return (
-      <Link to="/notifications" class="ap-bell is-on" aria-label={`Notifications: ${n ? `${n} new` : 'nothing new'}. Open the notifications`} title="Notifications (G then !)">
+      <Link to="/notifications" class="ap-bell is-on" aria-label={`Notifications: ${n ? `${n} new` : 'nothing new'}. Open the notifications`} title="Notifications (G then I)">
         <Glyph name={n ? 'current' : 'visited'} />
         <span class="ap-bell__word">{word}</span>
       </Link>

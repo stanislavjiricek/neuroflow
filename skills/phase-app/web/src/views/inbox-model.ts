@@ -1,7 +1,9 @@
-// Inbox to zero: what waits for the person, from four sources. Assignments are open tasks of theirs
-// that have not started (inbox or ready) on the shared boards; mentions come from the flowie's
-// app/inbox.jsonl; finished jobs from live events; conflicts from the sync engine's "needs you".
-// Done and snoozed state lives in flowie app/settings.json (`inbox`), so it follows the person.
+// What the Notifications page lists as waiting for the person, from four sources. Assignments are tasks of
+// theirs on the shared boards that nobody triaged yet: in the `inbox` column (a task made in a hive meeting lands
+// there with its owner). Once the owner moves it out of inbox (to ready, say) it was seen, and its notice goes.
+// Mentions come from the flowie's app/inbox.jsonl; finished jobs from live events; conflicts from the sync engine's
+// "needs you". Dismissed and snoozed notices live in flowie app/settings.json (`inbox`: `done` holds the dismissed
+// ids), so they follow the person.
 
 import { computed } from '@preact/signals'
 import type { Board, InboxItem, RepoSync } from '../api/types'
@@ -10,16 +12,19 @@ import { api, boardLevels } from '../store/data'
 import { jobItems } from '../store/events'
 import { appSettings } from '../store/settings'
 
+/** The column a task waits in until its owner triages it. */
+export const UNTRIAGED = 'inbox'
+
 export function assignments(boards: Record<string, Board | undefined>, handle: string, today: string): InboxItem[] {
   const out: InboxItem[] = []
   for (const [level, board] of Object.entries(boards)) {
     if (!board || level === 'flowie') continue
     for (const card of board.cards) {
-      if (card.owner !== handle || !['inbox', 'ready'].includes(card.column)) continue
+      if (card.owner !== handle || card.column !== UNTRIAGED) continue
       out.push({
         id: `assign:${level}:${card.slug}`, kind: 'assignment', title: card.title, level, ref: card.slug,
         at: card.updated ?? today, due: card.due,
-        detail: card.due ? undefined : `waiting in ${card.column}`,
+        detail: 'in inbox: move it on its board (to ready) once you have seen it',
       })
     }
   }

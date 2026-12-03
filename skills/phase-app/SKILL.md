@@ -70,6 +70,12 @@ The folder `/app` is opened in decides it (neuroflow-core → **Finding the proj
 A window carries its context id (`?ctx=…`); the page sends it as the `X-NF-Context` header (or `ctx=`) on every call.
 A shared screen's id ends in `-s`; `screen=1` on a call only ever narrows, never widens.
 
+Every level the window shows is drawn with an emoji (`levelParts` in `web/src/api/normalize.ts`, drawn by `LevelLabel`
+in `web/src/views/parts.tsx`: one helper for every row of level tabs and every level label): the project, the
+flowie, and each hive — the emoji its name (in
+`hive.md`: `name:` or the first heading) starts or ends with, else the hive default. The emoji is `aria-hidden`; the
+name without it is the label.
+
 ## The API
 
 JSON; errors are `{error, finding?}` with a 4xx or 5xx status. Levels are `project`, `flowie` and `hive:{folder}`.
@@ -223,12 +229,12 @@ app reaches a glia only through git — no ssh, no open port.
 
 ## Core views: what the server adds beyond contract v1
 
-The core views (Home, Project, Board, Inbox, the task drawer, Health) read a few things contract v1 does not list.
-The mock API (`web/src/mock/`) answers them the same way.
+The core views (Home, Project, Board, Notifications, the task drawer, Health) read a few things contract v1 does not
+list. The mock API (`web/src/mock/`) answers them the same way.
 
 | Route or field | What |
 |---|---|
-| `GET /api/inbox` | `{items}` from the flowie's `app/inbox.jsonl` and the machine-local `~/.neuroflow/app/inbox.jsonl` (the agent's questions): one item per `id`, its last line wins, `status: done \| dismissed \| archived` closes it, newest first; `kind` is `assignment`, `mention`, `job`, `conflict` or `question` (anything else reads as a mention). Never on a shared screen. The views add the items they derive (assignments from the boards, conflicts from `/api/sync`, finished jobs from the events) and keep done and snoozed in `flowie/app/settings.json` |
+| `GET /api/inbox` | `{items}` from the flowie's `app/inbox.jsonl` and the machine-local `~/.neuroflow/app/inbox.jsonl` (the agent's questions): one item per `id`, its last line wins, `status: done \| dismissed \| archived` closes it, newest first; `kind` is `assignment`, `mention`, `job`, `conflict` or `question` (anything else reads as a mention). Never on a shared screen. The Notifications page adds the items it derives (an assignment is a task the person owns on the project's or a hive's board that still waits in the `inbox` column, untriaged: once its owner moves it out its notice goes; conflicts from `/api/sync`; finished jobs from the events) and keeps the dismissed (saved as `done`) and snoozed ones in `flowie/app/settings.json`. Dismiss hides a notice and never moves a task |
 | `GET /api/task?level=&slug=` | `{level, card, notes, history}`: the board card, the notes below the task's frontmatter, and the last 20 commits that touched the task file in any column (`{sha, at, author, subject}`; empty without git). The slug is checked; the file is the board's, never a path parameter |
 | `visited` on each `GET /api/home` project | the phases worked on, in pipeline order: a `.neuroflow/{phase}/` folder (as `/phase` reads it), the card's `visited_phases` (names or `{phase, entered}`), and the phase of a session line |
 | task fields on board cards | `tags` and `blocked_by` (always lists), and when the task file has them `phase`, `meeting_item` (`update` \| `tension`), `meeting_note`, `created`, `updated`; a pointer card shows its hive task's fields and `team_state` |
@@ -352,7 +358,8 @@ top like the current phase, the last day's runs counter-clockwise and the next d
 ## Team (area A6)
 
 `scripts/app_area_team.py` and `web/src/views/team/`: the lounge (`/lounge`), the Team view (`/team`) and
-notifications (`/notifications`, the header's "Enable notifications", a section in Settings).
+notifications (the header's "Enable notifications", a section in Settings, and the Notifications page's *In this
+window* and *Settings* sections below what waits for the person).
 
 | Route | What |
 |---|---|

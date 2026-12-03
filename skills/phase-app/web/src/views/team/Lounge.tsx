@@ -12,7 +12,7 @@ import { api } from '../../store/data'
 import { onEvent } from '../../store/events'
 import { requestPush } from '../../store/tasks'
 import { toast } from '../../store/toasts'
-import { Loading, PageHead, Section } from '../parts'
+import { LevelLabel, Loading, PageHead, Section } from '../parts'
 import { pickHive, pickRoom, teamApi, hiveLevels } from './api'
 import {
   chatLines, completeMention, mentionAt, mentionOptions, mentionsIn, mentionsMe, mergeMessages, segments,
@@ -209,8 +209,8 @@ export function Lounge(_: { peek?: boolean }) {
       <PageHead title="Lounge" sub="Your team’s chat. Each message is a line in your own file in the hive, so nothing you write can clash with anyone else’s." />
       {hives.length > 1 && (
         <nav class="ap-tabs" aria-label="Hives">
-          {hiveLevels(ctx).map((h, i) => (
-            <Link key={h} to={href('/lounge', { hive: h })} class={`ap-tab${h === level ? ' is-current' : ''}`} aria-current={h === level ? 'page' : undefined}>{hives[i]!.name}</Link>
+          {hiveLevels(ctx).map(h => (
+            <Link key={h} to={href('/lounge', { hive: h })} class={`ap-tab${h === level ? ' is-current' : ''}`} aria-current={h === level ? 'page' : undefined}><LevelLabel level={h} /></Link>
           ))}
         </nav>
       )}
