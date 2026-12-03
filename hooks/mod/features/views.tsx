@@ -61,12 +61,12 @@ import {
 import { isNextMeeting } from '../lib/meetings'
 import { appendLine, isoDate, sessionLine, sessionLogPath } from '../lib/memory'
 import type { NfOptions } from '../lib/options'
-import { join, resolveFrom, toSlash } from '../lib/paths'
+import { fold, join, resolveFrom, toSlash } from '../lib/paths'
 import { PHASES, PHASE_GLYPH, isPhase, nextPhase, phaseLegend, phaseMap, phaseNodes, phaseStateMark, phaseSummary, pickerOrder, travelledTo } from '../lib/phases'
 import { KNOWN_SCHEMA, loadSnapshot, versionNotice } from '../lib/project'
 import { parseJson, runScript } from '../lib/scripts'
 import { MINE, TEAM, levelArgs, levelCardLine, levelSummary, loadTaskView, moveCommand, moveTargets, openColumnsOf, openingLevel, takeCommand, takenKeys, topCards } from '../lib/tasks'
-import { APPLY_TIMEOUT_MS, MIGRATE_COMMAND, RELOAD_COMMAND, UPDATE_PENDING, UPDATE_SCRIPT, UPDATE_TOAST, applyStep, asPending, updateQuestion, updateText } from '../lib/update'
+import { APPLY_TIMEOUT_MS, MIGRATE_COMMAND, RELOAD_COMMAND, UPDATE_PENDING, UPDATE_SCRIPT, UPDATE_TOAST, UPDATE_UNAVAILABLE, applyStep, asPending, updateQuestion, updateText } from '../lib/update'
 import type { UpdateApply } from '../lib/update'
 import { markRequest, offeredRequest, requestText } from '../lib/app'
 import { TURN_ENDS } from '../lib/matchers'
@@ -1055,26 +1055,27 @@ const runKey = async ($: EngineInterface, command: string, args: string, ask?: A
 const runAsk = (command: string, args: string): Ask => ({ question: runQuestion(command, args), yes: 'Run it', header: 'neuroflow' })
 
 /**
- * /neuroflow:migrate right after an update that needs no reload (the newest version already runs): the toast says why,
- * then it runs as a key's command does (runKey); a run the engine refuses goes into the prompt for the person to send.
+ * /neuroflow:migrate right after an update that needs no reload (the newest version already runs): the toast says
+ * why, then it runs. The install's end is no press, so a run the engine refuses is left to the person with a toast:
+ * nothing goes into the prompt box, where they may be typing.
  */
 const migrateNow = async ($: EngineInterface, toast: string): Promise<void> => {
   $.ui.toast(toast)
-  const ran = await runKey($, MIGRATE_COMMAND, '').catch(() => false)
-  if (ran) return
-  const filled = await $.prompt.fill({ text: `/${MIGRATE_COMMAND}` }).then(
-    result => result.isFilled,
+  const ran = await $.command.run({ command: MIGRATE_COMMAND, args: '' }).then(
+    () => true,
     () => false,
   )
-  $.ui.toast(UPDATE_TOAST.migrateFallback(filled))
+  if (!ran) $.ui.toast(UPDATE_TOAST.migrateFallback)
 }
 
 /**
  * The install the person said yes to (startUpdate), queued from the press: plugin_update.py --apply runs Claude Code's
  * `claude plugin update`. Not run: the pending update is forgotten, the notice comes back, a toast says why. Installed
  * and newer than the running version: the pending update waits for the reload (status.ts starts /neuroflow:migrate
- * once the new version runs), and the plugins reload — or /reload-plugins goes into the prompt. Nothing newer to
- * load: /neuroflow:migrate starts now. Never throws.
+ * once the new version runs, in the project where the person said yes), and the plugins reload — or a toast says
+ * how (`u` on the band puts /reload-plugins in the prompt). The version not offered by the marketplace Claude Code
+ * installs from: nothing was installed, the notice for that version is not shown again, no migrate. Nothing newer
+ * to load: /neuroflow:migrate starts now. Never throws.
  */
 const applyUpdate = async ($: EngineInterface): Promise<void> => {
   const pending = asPending(await $.store.get(UPDATE_PENDING))
@@ -1090,31 +1091,33 @@ const applyUpdate = async ($: EngineInterface): Promise<void> => {
     return
   }
   if (step.kind === 'reload') {
-    await $.store.set(UPDATE_PENDING, { step: 'reload', from: pending.from, to: step.to, at: await $.clock.now() })
+    const root = pending.root === undefined ? {} : { root: pending.root }
+    await $.store.set(UPDATE_PENDING, { step: 'reload', from: pending.from, to: step.to, at: await $.clock.now(), ...root })
     await update($, updateAtom, () => ({ step: 'installed' as const, running, to: step.to }))
     const reloaded = await $.command.run({ command: RELOAD_COMMAND, args: '' }).then(
       () => true,
       () => false,
     )
-    if (reloaded) return
-    const filled = await $.prompt.fill({ text: `/${RELOAD_COMMAND}` }).then(
-      result => result.isFilled,
-      () => false,
-    )
-    $.ui.toast(UPDATE_TOAST.reload(step.to, filled))
+    if (!reloaded) $.ui.toast(UPDATE_TOAST.reload(step.to))
     return
   }
   await $.store.set(UPDATE_PENDING, null)
   await update($, updateAtom, () => null)
+  if (step.kind === 'unavailable') {
+    await $.store.set(UPDATE_UNAVAILABLE, step.to)
+    $.ui.toast(UPDATE_TOAST.unavailable(step.to))
+    return
+  }
   await migrateNow($, UPDATE_TOAST.current(running))
 }
 
 /**
  * `u` on the band, or Enter on the now tab's update row (after the pane's guard, `pane`). The notice: after the
- * person's yes — the safe answer first — the pending update is stored and the install queued before anything
- * redraws: the press's closure may stop once the band redraws without its key (see saveWellbeing), so the work runs
- * from $.clock.after (applyUpdate), which turns the band to `updating` first. Installed and waiting for a reload:
- * /reload-plugins goes into the prompt for the person to send. While it installs: nothing.
+ * person's yes — the safe answer first — the pending update is stored, with the project it is for, and the install
+ * queued before anything redraws: the press's closure may stop once the band redraws without its key (see
+ * saveWellbeing), so the work runs from $.clock.after (applyUpdate), which turns the band to `updating` first.
+ * Installed and waiting for a reload: /reload-plugins goes into the prompt for the person to send (this press asked
+ * for it). While it installs: nothing.
  */
 const startUpdate = async ($: EngineInterface, pane?: PaneRef): Promise<void> => {
   const current = await read($, updateAtom)
@@ -1128,7 +1131,9 @@ const startUpdate = async ($: EngineInterface, pane?: PaneRef): Promise<void> =>
     return
   }
   if (!(await confirm($, updateQuestion(current.running, current.to), 'Not now', 'Update', 'neuroflow', pane))) return
-  await $.store.set(UPDATE_PENDING, { step: 'apply', from: current.running, to: current.to, at: await $.clock.now() })
+  const where = (await read($, scopeAtom))?.root
+  const root = where === null || where === undefined ? {} : { root: fold(where) }
+  await $.store.set(UPDATE_PENDING, { step: 'apply', from: current.running, to: current.to, at: await $.clock.now(), ...root })
   // Nothing after this: applyUpdate sets `updating` as it starts, so no later write of this closure can race it.
   $.clock.after(0, () => {
     void applyUpdate($).catch(() => undefined)

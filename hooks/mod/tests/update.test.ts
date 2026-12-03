@@ -10,15 +10,20 @@ import type { Engine } from 'claude-code/testing'
 import type { NfSnapshot, NfUpdate } from '../../../types'
 import { bandActions, bandItems, nowRows, updateBandItem } from '../features/views'
 import { BAND, VIEW_KEYS } from '../lib/keys'
+import { fold } from '../lib/paths'
 import {
   AFTER_START_MS,
   APPLY_STALE_MS,
+  APPLY_TIMEOUT_MS,
   PENDING_STALE_MS,
   UPDATE_PENDING,
+  UPDATE_UNAVAILABLE,
   applyStep,
   asPending,
   pendingAction,
+  pendingIn,
   projectBehind,
+  shownNotice,
   updateFromCheck,
   updateQuestion,
   userKeyOn,
@@ -29,12 +34,15 @@ import { buttons, keyProblems, lines } from './drawn'
 import { fakeFs, fsKey } from './fakefs'
 import type { FakeFs } from './fakefs'
 import { memIo } from './memio'
-import { must, pause } from './strict'
+import { must, pause, typed } from './strict'
 
 const NOW = new Date(2026, 11, 3, 10, 0).getTime()
 const MIN = 60_000
 const HOME = '/home/me'
 const PROJECT = '/work/proj'
+/** The project as a pending update names it (folded, as the scope root is). */
+const ROOT = fold(PROJECT)
+const OTHER = '/work/other'
 const NOTICE: NfUpdate = { step: 'notice', running: '0.2.36', to: '0.2.37' }
 const NOTICE_LINE = 'neuroflow 0.2.37 is out — you run 0.2.36'
 const NEWER = { state: 'newer', running: '0.2.36', published: '0.2.37', line: 'neuroflow 0.2.37 is out; you run 0.2.36 — /neuroflow:migrate --update installs it, then reload and migrate.', why: null }
@@ -102,7 +110,15 @@ describe('the notice from plugin_update.py', () => {
     // Claude Code's own auto-update installed it already: up to date, and still a reload to load it.
     expect(applyStep({ outcome: 'up_to_date', running: '0.2.36', installed: '0.2.38', reload_needed: true }, '', '0.2.37')).toEqual({ kind: 'reload', to: '0.2.38' })
     expect(applyStep({ outcome: 'updated', running: '0.2.36', installed: null, reload_needed: true }, '', '0.2.37')).toEqual({ kind: 'reload', to: '0.2.37' })
-    expect(applyStep({ outcome: 'up_to_date', running: '0.2.36', installed: '0.2.36', reload_needed: false }, '', '0.2.37')).toEqual({ kind: 'current' })
+    // Nothing newer installed, and the offered version still not reached: the marketplace does not offer it yet.
+    expect(applyStep({ outcome: 'up_to_date', running: '0.2.36', installed: '0.2.36', reload_needed: false }, '', '0.2.37')).toEqual({ kind: 'unavailable', to: '0.2.37' })
+    expect(applyStep({ outcome: 'up_to_date', running: '0.2.36', installed: null, reload_needed: false }, '', '0.2.37')).toEqual({ kind: 'unavailable', to: '0.2.37' })
+    expect(applyStep({ outcome: 'updated', running: '0.2.9', installed: '0.2.9', reload_needed: false }, '', '0.2.10')).toEqual({ kind: 'unavailable', to: '0.2.10' })
+    // Something newer was installed, if not the offered version: it is loaded (the notice comes back for the rest).
+    expect(applyStep({ outcome: 'updated', running: '0.2.36', installed: '0.2.37', reload_needed: true }, '', '0.2.38')).toEqual({ kind: 'reload', to: '0.2.37' })
+    // The offered version is the one there: migrate now.
+    expect(applyStep({ outcome: 'up_to_date', running: '0.2.37', installed: '0.2.37', reload_needed: false }, '', '0.2.37')).toEqual({ kind: 'current' })
+    expect(applyStep({ outcome: 'up_to_date', running: '0.2.37', installed: null, reload_needed: false }, '', '0.2.37')).toEqual({ kind: 'current' })
     const long = 'x'.repeat(400)
     const failed = applyStep({ outcome: 'failed', why: long }, '', '0.2.37')
     expect(failed.kind === 'failed' ? failed.why.length : 0).toBe(160)
@@ -125,16 +141,56 @@ describe('the notice from plugin_update.py', () => {
     const apply = { ...reload, step: 'apply' as const }
     expect(pendingAction(apply, '0.2.36', NOW)).toBe('keep')
     expect(pendingAction({ ...apply, at: NOW - APPLY_STALE_MS - 1 }, '0.2.36', NOW)).toBe('clear')
+    // An install whose module was dropped before it stored the reload, and the version it installed runs now.
+    expect(pendingAction(apply, '0.2.37', NOW)).toBe('migrate')
+    expect(pendingAction({ ...apply, at: NOW - APPLY_STALE_MS - 1 }, '0.2.38', NOW)).toBe('migrate')
+    expect(pendingAction({ ...apply, at: NOW - PENDING_STALE_MS - 1 }, '0.2.37', NOW)).toBe('clear')
+    expect(pendingAction(apply, null, NOW)).toBe('keep')
+  })
+
+  test('a pending update names the project where the person said yes; one stored without belongs to any project', () => {
+    const pending = { step: 'reload' as const, from: '0.2.36', to: '0.2.37', at: NOW, root: PROJECT }
+    expect(asPending(pending)).toEqual(pending)
+    // An older value, with no root, still parses; a root that is no string is dropped.
+    expect(asPending({ ...pending, root: undefined })).toEqual({ step: 'reload', from: '0.2.36', to: '0.2.37', at: NOW })
+    expect(asPending({ ...pending, root: 7 })).toEqual({ step: 'reload', from: '0.2.36', to: '0.2.37', at: NOW })
+    expect(pendingIn(must(asPending(pending)), PROJECT)).toBe(true)
+    expect(pendingIn(must(asPending(pending)), '/work/other')).toBe(false)
+    expect(pendingIn(must(asPending({ ...pending, root: undefined })), '/work/other')).toBe(true)
+    expect(pendingIn(null, PROJECT)).toBe(false)
+    // Folded as the scope root is: a Windows path compares without case.
+    expect(pendingIn({ ...pending, root: 'c:/work/proj' }, 'C:\\Work\\Proj')).toBe(true)
+  })
+
+  test('a version the marketplace did not offer is not offered again; a newer one is', () => {
+    expect(shownNotice(NOTICE, '0.2.37')).toBe(null)
+    expect(shownNotice(NOTICE, '0.2.36')).toEqual(NOTICE)
+    expect(shownNotice(NOTICE, undefined)).toEqual(NOTICE)
+    expect(shownNotice(null, '0.2.37')).toBe(null)
   })
 
   test('auto_migrate and update_check read from user.yaml: on, yes or true, quoted or not, CRLF or LF; anything else is off', () => {
-    for (const text of ['auto_migrate: on\n', 'auto_migrate: "on"  # start it\n', "auto_migrate: 'yes'\r\nname: x\r\n", 'name: x\r\nauto_migrate: TRUE\r\n', '﻿auto_migrate: on']) {
+    for (const text of ['auto_migrate: on\n', 'auto_migrate: "on"  # start it\n', "auto_migrate: 'yes'\r\nname: x\r\n", 'name: x\r\nauto_migrate: TRUE\r\n', '\uFEFFauto_migrate: on', '\uFEFFauto_migrate: on\r\nname: x\r\n']) {
       expect(userKeyOn(text, 'auto_migrate'), JSON.stringify(text)).toBe(true)
     }
     for (const text of [null, '', 'auto_migrate: off\n', 'auto_migrate:\n', 'auto_migrate: maybe\n', 'prefs:\n  auto_migrate: on\n', 'auto_migrate_later: on\n', '# auto_migrate: on\n', 'update_check: on\n']) {
       expect(userKeyOn(text, 'auto_migrate'), JSON.stringify(text)).toBe(false)
     }
     expect(userKeyOn('update_check: off\r\n', 'update_check')).toBe(false)
+  })
+
+  test('user.yaml is read with news.py\'s grammar, as the app and plugin_update.py read it', () => {
+    // No space before the colon, and a space (or the line's end) after it: news.py's read_user sees no key here.
+    for (const text of ['auto_migrate : on\n', 'auto_migrate\t: on\n', 'auto_migrate:on\n']) {
+      expect(userKeyOn(text, 'auto_migrate'), JSON.stringify(text)).toBe(false)
+    }
+    // The last line of a key wins — the line the app or `plugin_update.py --set` appended after a hand-written one.
+    expect(userKeyOn('auto_migrate: on\nname: x\nauto_migrate: off\n', 'auto_migrate')).toBe(false)
+    expect(userKeyOn('auto_migrate: off\r\nauto_migrate: on\r\n', 'auto_migrate')).toBe(true)
+    expect(userKeyOn('auto_migrate : on\nauto_migrate: off\n', 'auto_migrate')).toBe(false)
+    // A comment needs a space before its #; quotes come off after it.
+    expect(userKeyOn('auto_migrate: on#later\n', 'auto_migrate')).toBe(false)
+    expect(userKeyOn("auto_migrate: 'on' # start it\n", 'auto_migrate')).toBe(true)
   })
 
   test('a project is behind when its plugin_version is older than the running one, or names none', async () => {
@@ -202,6 +258,8 @@ type Options = {
   check?: unknown
   /** What plugin_update.py --apply --json prints. */
   apply?: Answer
+  /** The install never ends: the engine stops it at its time limit (the call rejects once the clock passes it). */
+  applyHangs?: boolean
   /** The running version (the plugin's plugin.json). */
   running?: string
   /** The project's plugin_version. */
@@ -264,6 +322,10 @@ const setUp = (on: On, options: Options = {}): Seen => {
     if (!isUpdate(argv)) return { value: none }
     if (argv.includes('--apply')) {
       seen.applies.push(argv)
+      if (seen.options.applyHangs === true) {
+        await seen.clock.sleep(APPLY_TIMEOUT_MS)
+        throw new Error('the command was still running at its time limit')
+      }
       // An install that takes its time: it answers once the test opens the gate.
       if (seen.gate !== null) await seen.gate
       const apply = seen.options.apply ?? { exitCode: 2, stdout: '' }
@@ -377,7 +439,8 @@ describe('u: update, reload, migrate', () => {
     const ui = await $.ui.mount(BAND_PROPS as never)
     await ui.press({ key: 'nf-update' })
     await ui.unmount()
-    expect(seen.store.get(UPDATE_PENDING)).toEqual({ step: 'apply', from: '0.2.36', to: '0.2.37', at: NOW })
+    // With the project where the person said yes: /neuroflow:migrate starts there after the reload.
+    expect(seen.store.get(UPDATE_PENDING)).toEqual({ step: 'apply', from: '0.2.36', to: '0.2.37', at: NOW, root: ROOT })
     await seen.clock.settle()
     await pause(20)
     expect(seen.applies.length).toBe(1)
@@ -387,7 +450,7 @@ describe('u: update, reload, migrate', () => {
     open()
     await pause(20)
     expect(seen.commands).toEqual(['reload-plugins'])
-    expect(seen.store.get(UPDATE_PENDING)).toEqual({ step: 'reload', from: '0.2.36', to: '0.2.37', at: NOW })
+    expect(seen.store.get(UPDATE_PENDING)).toEqual({ step: 'reload', from: '0.2.36', to: '0.2.37', at: NOW, root: ROOT })
     const band = await drawnBand($)
     expect(band.rows).toContain('↑ neuroflow 0.2.37 is installed')
     expect(band.keys[0]).toBe('u: reload')
@@ -395,24 +458,91 @@ describe('u: update, reload, migrate', () => {
     expect(seen.commands).not.toContain('neuroflow:migrate')
   })
 
-  test('the reload refused from code: /reload-plugins goes into the prompt with a toast; u puts it there again', { options: { runtime: 'observe', band: 'quiet' } }, async ($, on) => {
+  test('the reload refused from code: a toast says how, nothing goes into the prompt; u (a press) puts /reload-plugins there', { options: { runtime: 'observe', band: 'quiet' } }, async ($, on) => {
     const seen = setUp(on, { check: NEWER, answer: 'Update', refuse: ['reload-plugins'], apply: { exitCode: 0, stdout: JSON.stringify({ outcome: 'updated', running: '0.2.36', installed: '0.2.37', reload_needed: true, plugin: 'neuroflow@neuroflow', why: null }) } })
     await start($, seen)
     await pressUpdate($, seen)
-    expect(seen.filled).toEqual(['/reload-plugins'])
-    expect(seen.toasts).toContain('neuroflow 0.2.37 is installed — Enter on /reload-plugins loads it (or restart Claude Code); /neuroflow:migrate then starts')
+    // The install ended minutes after the press: the person may be typing, so the box is left alone.
+    expect(seen.filled).toEqual([])
+    expect(seen.toasts).toContain('neuroflow 0.2.37 is installed — u on the band puts /reload-plugins in the prompt (or type it, or restart Claude Code); /neuroflow:migrate then starts')
     await pressUpdate($, seen)
-    expect(seen.filled).toEqual(['/reload-plugins', '/reload-plugins'])
+    expect(seen.filled).toEqual(['/reload-plugins'])
+    expect(seen.toasts).toContain('neuroflow: /reload-plugins is in the prompt — Esc, then Enter loads neuroflow 0.2.37; /neuroflow:migrate then starts')
     expect(seen.applies.length).toBe(1)
   })
 
-  test('nothing newer to load: /neuroflow:migrate starts now', { options: { runtime: 'observe', band: 'quiet' } }, async ($, on) => {
-    const seen = setUp(on, { check: NEWER, answer: 'Update', apply: { exitCode: 0, stdout: JSON.stringify({ outcome: 'up_to_date', running: '0.2.36', installed: '0.2.36', reload_needed: false, plugin: 'neuroflow@neuroflow', why: null }) } })
+  test('the install stopped at its time limit: it ran once, no other Python runs it again, and the toast says it did not finish', { options: { runtime: 'observe', band: 'quiet' } }, async ($, on) => {
+    const seen = setUp(on, { check: NEWER, answer: 'Update', applyHangs: true })
+    await start($, seen)
+    await pressUpdate($, seen)
+    expect(seen.applies.length).toBe(1)
+    await seen.clock.advance(APPLY_TIMEOUT_MS)
+    await pause(20)
+    expect(seen.applies.length).toBe(1)
+    expect(must(seen.applies[0], 'the install')[0]).toBe('python')
+    expect(seen.toasts).toContain('neuroflow: the update did not run — plugin_update.py did not finish within 330 s')
+    expect(seen.toasts.join('\n')).not.toContain('no Python interpreter found')
+    expect(seen.store.get(UPDATE_PENDING)).toBe(null)
+    expect((await drawnBand($)).rows).toContain(`↑ ${NOTICE_LINE}`)
+  })
+
+  test('the marketplace does not offer it yet: nothing installed, no migrate, and the notice for that version stays away', { options: { runtime: 'observe', band: 'quiet' } }, async ($, on) => {
+    const seen = setUp(on, { check: NEWER, answer: 'Update', apply: { exitCode: 0, stdout: JSON.stringify({ outcome: 'up_to_date', running: '0.2.36', installed: '0.2.36', reload_needed: false, plugin: 'neuroflow@lab', why: null }) } })
+    await start($, seen)
+    await pressUpdate($, seen)
+    expect(seen.commands).toEqual([])
+    expect(seen.toasts).toContain('neuroflow 0.2.37 is published, but the marketplace Claude Code installs neuroflow from does not offer it yet — nothing was installed')
+    expect(seen.store.get(UPDATE_PENDING)).toBe(null)
+    expect(seen.store.get(UPDATE_UNAVAILABLE)).toBe('0.2.37')
+    expect(JSON.stringify((await drawnBand($)).tree)).not.toContain('is out')
+    // The next session: the check still says 0.2.37, and the band does not offer it again.
+    await start($, seen)
+    expect(seen.checks.length).toBe(2)
+    expect(JSON.stringify((await drawnBand($)).tree)).not.toContain('is out')
+    await seen.clock.advance(AFTER_START_MS)
+    await pause(20)
+    expect(seen.commands).toEqual([])
+    // A still newer version is offered.
+    seen.options.check = { ...NEWER, published: '0.2.38' }
+    await start($, seen)
+    expect((await drawnBand($)).rows).toContain('↑ neuroflow 0.2.38 is out — you run 0.2.36')
+  })
+
+  test('a fresh load of the module while it installs: the line is built again, never a stuck ↻', { options: { runtime: 'observe', band: 'quiet' } }, async ($, on) => {
+    const seen = setUp(on, { check: NEWER, answer: 'Update', apply: { exitCode: 2, stdout: JSON.stringify({ outcome: 'failed', running: '0.2.36', installed: null, reload_needed: false, plugin: 'neuroflow@neuroflow', why: NOT_ON_PATH }) } })
+    await start($, seen)
+    let open = (): void => undefined
+    seen.gate = new Promise<void>(resolve => {
+      open = resolve
+    })
+    await pressUpdate($, seen)
+    expect((await drawnBand($)).rows).toContain('↻ updating neuroflow to 0.2.37…')
+    // A reload or a worker respawn: the install of the earlier load can no longer end, so its line goes.
+    await start($, seen)
+    const band = await drawnBand($)
+    expect(band.rows).not.toContain('↻ updating neuroflow to 0.2.37…')
+    expect(band.rows).toContain(`↑ ${NOTICE_LINE}`)
+    expect(band.keys[0]).toBe('u: update')
+    open()
+    await pause(20)
+  })
+
+  test('nothing newer to load, the offered version already there: /neuroflow:migrate starts now', { options: { runtime: 'observe', band: 'quiet' } }, async ($, on) => {
+    const seen = setUp(on, { check: NEWER, answer: 'Update', apply: { exitCode: 0, stdout: JSON.stringify({ outcome: 'up_to_date', running: '0.2.37', installed: '0.2.37', reload_needed: false, plugin: 'neuroflow@neuroflow', why: null }) } })
     await start($, seen)
     await pressUpdate($, seen)
     expect(seen.commands).toEqual(['neuroflow:migrate'])
     expect(seen.store.get(UPDATE_PENDING)).toBe(null)
     expect(JSON.stringify((await drawnBand($)).tree)).not.toContain('is out')
+  })
+
+  test('that migrate refused from code: a toast says to type it, nothing goes into the prompt', { options: { runtime: 'observe', band: 'quiet' } }, async ($, on) => {
+    const seen = setUp(on, { check: NEWER, answer: 'Update', refuse: ['neuroflow:migrate'], apply: { exitCode: 0, stdout: JSON.stringify({ outcome: 'up_to_date', running: '0.2.37', installed: '0.2.37', reload_needed: false, plugin: 'neuroflow@neuroflow', why: null }) } })
+    await start($, seen)
+    await pressUpdate($, seen)
+    expect(seen.commands).toEqual([])
+    expect(seen.filled).toEqual([])
+    expect(seen.toasts).toContain('neuroflow: type /neuroflow:migrate to bring the project up to date')
   })
 })
 
@@ -453,8 +583,10 @@ describe('after the reload, or a restart', () => {
   test('a cut-off install or a day-old pending update is forgotten', { options: { runtime: 'observe', band: 'quiet' } }, async ($, on) => {
     const seen = setUp(on, { check: CURRENT, running: '0.2.37' })
     const stale = [
-      { step: 'apply', from: '0.2.36', to: '0.2.37', at: NOW - APPLY_STALE_MS - MIN },
+      // An install of 0.2.38 cut off before it landed (0.2.37 still runs).
+      { step: 'apply', from: '0.2.37', to: '0.2.38', at: NOW - APPLY_STALE_MS - MIN },
       { step: 'reload', from: '0.2.36', to: '0.2.37', at: NOW - PENDING_STALE_MS - MIN },
+      { step: 'apply', from: '0.2.36', to: '0.2.37', at: NOW - PENDING_STALE_MS - MIN },
     ]
     for (const pending of stale) {
       seen.store.set(UPDATE_PENDING, pending)
@@ -465,19 +597,74 @@ describe('after the reload, or a restart', () => {
       expect(seen.commands).toEqual([])
     }
     // An install under ten minutes old may still be under way: kept.
-    const fresh = { step: 'apply', from: '0.2.36', to: '0.2.37', at: NOW - MIN }
+    const fresh = { step: 'apply', from: '0.2.37', to: '0.2.38', at: NOW - MIN }
     seen.store.set(UPDATE_PENDING, fresh)
     await start($, seen)
     expect(seen.store.get(UPDATE_PENDING)).toEqual(fresh)
   })
 
-  test('a migrate refused from code goes into the prompt with a toast', { options: { runtime: 'observe', band: 'quiet' } }, async ($, on) => {
+  test('an install whose module was dropped before it stored the reload: once its version runs, /neuroflow:migrate starts, once', { options: { runtime: 'observe', band: 'quiet' } }, async ($, on) => {
+    const apply = { step: 'apply', from: '0.2.36', to: '0.2.37', at: NOW - APPLY_STALE_MS - MIN, root: ROOT }
+    const seen = setUp(on, { check: { ...CURRENT, running: '0.2.37', published: '0.2.37' }, running: '0.2.37', stored: { [UPDATE_PENDING]: apply } })
+    await start($, seen)
+    expect(seen.commands).toEqual([])
+    await seen.clock.advance(AFTER_START_MS)
+    await pause(20)
+    expect(seen.commands).toEqual(['neuroflow:migrate'])
+    expect(seen.toasts).toContain('neuroflow 0.2.37 is loaded — /neuroflow:migrate starts; it shows its plan first')
+    expect(seen.store.get(UPDATE_PENDING)).toBe(null)
+    await start($, seen)
+    await seen.clock.advance(AFTER_START_MS)
+    await pause(20)
+    expect(seen.commands).toEqual(['neuroflow:migrate'])
+  })
+
+  test('a migrate refused from code: a toast says to type it, nothing goes into the prompt', { options: { runtime: 'observe', band: 'quiet' } }, async ($, on) => {
     const seen = setUp(on, { check: CURRENT, running: '0.2.37', stored: reload(), refuse: ['neuroflow:migrate'] })
     await start($, seen)
     await seen.clock.advance(AFTER_START_MS)
     await pause(20)
-    expect(seen.filled).toEqual(['/neuroflow:migrate'])
-    expect(seen.toasts).toContain('neuroflow: /neuroflow:migrate is in the prompt — Enter runs it')
+    expect(seen.filled).toEqual([])
+    expect(seen.toasts).toContain('neuroflow: type /neuroflow:migrate to bring the project up to date')
+  })
+
+  test('an update said yes to in another project: left for that project, which migrates when it opens', { options: { runtime: 'observe', band: 'quiet' } }, async ($, on) => {
+    const installed = JSON.stringify({ outcome: 'updated', running: '0.2.36', installed: '0.2.37', reload_needed: true, plugin: 'neuroflow@neuroflow', why: null })
+    const seen = setUp(on, { check: NEWER, answer: 'Update', refuse: ['reload-plugins'], apply: { exitCode: 0, stdout: installed } })
+    seen.fs.files[fsKey(`${OTHER}/.neuroflow/project_config.md`)] = config('0.2.36')
+    // The yes is given in the other project; the reload has not happened yet.
+    await start($, seen, OTHER)
+    await pressUpdate($, seen)
+    const pending = must(asPending(seen.store.get(UPDATE_PENDING)), 'the pending update')
+    expect([pending.step, pending.root === undefined ? undefined : pending.root.replace(/^[a-z]:/, '')]).toEqual(['reload', OTHER])
+    // This project, the old version still running: the installed item shows here too, u fills /reload-plugins.
+    await start($, seen)
+    expect((await drawnBand($)).rows).toContain('↑ neuroflow 0.2.37 is installed')
+    // The new version loads here: no migrate in this project, the pending update stays for the other one.
+    seen.fs.files[fsKey('*/.claude-plugin/plugin.json')] = JSON.stringify({ name: 'neuroflow-fixture', version: '0.2.37' })
+    seen.options.check = { ...CURRENT, running: '0.2.37', published: '0.2.37' }
+    await start($, seen)
+    await seen.clock.advance(AFTER_START_MS)
+    await pause(20)
+    expect(seen.commands).toEqual([])
+    expect(seen.store.get(UPDATE_PENDING)).toEqual(pending)
+    // The project where the person said yes: /neuroflow:migrate starts there.
+    await start($, seen, OTHER)
+    await seen.clock.advance(AFTER_START_MS)
+    await pause(20)
+    expect(seen.commands).toEqual(['neuroflow:migrate'])
+    expect(seen.store.get(UPDATE_PENDING)).toBe(null)
+  })
+
+  test('with the update left for another project, auto_migrate still decides here', { options: { runtime: 'observe', band: 'quiet' } }, async ($, on) => {
+    const elsewhere = { step: 'reload', from: '0.2.36', to: '0.2.37', at: NOW - MIN, root: fold(OTHER) }
+    const seen = setUp(on, { check: { ...CURRENT, running: '0.2.37', published: '0.2.37' }, running: '0.2.37', project: '0.2.36', userYaml: 'auto_migrate: on\n', stored: { [UPDATE_PENDING]: elsewhere } })
+    await start($, seen)
+    await seen.clock.advance(AFTER_START_MS)
+    await pause(20)
+    expect(seen.commands).toEqual(['neuroflow:migrate'])
+    expect(seen.toasts).toContain('neuroflow: auto_migrate is on — /neuroflow:migrate starts; it shows its plan first')
+    expect(seen.store.get(UPDATE_PENDING)).toEqual(elsewhere)
   })
 })
 
@@ -522,6 +709,35 @@ describe('auto_migrate', () => {
     await pause(20)
     expect(seen.commands).toEqual([])
     expect(asPending(seen.store.get(UPDATE_PENDING))?.step).toBe('reload')
+  })
+
+  test('a neuroflow command already running at that moment runs Automatic migrate by its own prose: the mod starts none, nor after a reload', { options: { runtime: 'observe', band: 'quiet' } }, async ($, on) => {
+    const seen = setUp(on, { check: CURRENT, project: '0.2.35', userYaml: 'auto_migrate: on\n' })
+    await start($, seen)
+    // `claude "/neuroflow:data-analyze"`: a full-lifecycle command, before the delayed check.
+    await $.command.run({ command: 'neuroflow:data-analyze', args: '', ...typed } as never)
+    await seen.clock.advance(AFTER_START_MS)
+    await pause(20)
+    expect(seen.commands).toEqual(['neuroflow:data-analyze'])
+    expect(seen.toasts.join('\n')).not.toContain('auto_migrate is on')
+    // The plugins reload later in the session, the project still behind (the plan was declined): still none.
+    await start($, seen)
+    await seen.clock.advance(AFTER_START_MS)
+    await pause(20)
+    expect(seen.commands).toEqual(['neuroflow:data-analyze'])
+  })
+
+  test('a /neuroflow:migrate the person ran counts for the session: a later reload with auto_migrate on starts none', { options: { runtime: 'observe', band: 'quiet' } }, async ($, on) => {
+    const seen = setUp(on, { check: CURRENT, project: '0.2.35', userYaml: 'auto_migrate: off\n' })
+    await start($, seen)
+    await $.command.run({ command: 'neuroflow:migrate', args: '--update', ...typed } as never)
+    expect(seen.commands).toEqual(['neuroflow:migrate --update'])
+    // auto_migrate is turned on, and the plugins reload (as /migrate --update asks) with the project still behind.
+    seen.fs.files[fsKey(USER_YAML)] = 'auto_migrate: on\n'
+    await start($, seen)
+    await seen.clock.advance(AFTER_START_MS)
+    await pause(20)
+    expect(seen.commands).toEqual(['neuroflow:migrate --update'])
   })
 
   test('with an update pending too, /neuroflow:migrate starts once', { options: { runtime: 'observe', band: 'quiet' } }, async ($, on) => {

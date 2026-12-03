@@ -5,13 +5,14 @@
 // skills/neuroflow-core/scripts/plugin_update.py; the mod only reads its JSON.
 //
 // The chain across a reload: a yes on `u` stores `update.pending` ($.store, kept across reloads and sessions) as
-// `apply`; once Claude Code installed the newer version it becomes `reload`; the module that loads after the reload
-// (or a restart) finds it, and with the new version running starts /neuroflow:migrate, once.
+// `apply`, with the project where the person said yes; once Claude Code installed the newer version it becomes
+// `reload`; the module that loads after the reload (or a restart) finds it, and with the new version running starts
+// /neuroflow:migrate in that project, once.
 import type { NfUpdate } from '../../../types'
 import { manifestVersion } from './config'
 import { asString, parseLegacyConfig, parseYamlSubset, splitFrontmatter } from './frontmatter'
 import type { NfIo } from './io'
-import { join, toSlash } from './paths'
+import { fold, join, toSlash } from './paths'
 import { compareVersions, versionNotice } from './project'
 
 export const UPDATE_SCRIPT = 'skills/neuroflow-core/scripts/plugin_update.py'
@@ -20,6 +21,11 @@ export const MIGRATE_COMMAND = 'neuroflow:migrate'
 export const RELOAD_COMMAND = 'reload-plugins'
 /** `$.store` key: the update the person said yes to, until /neuroflow:migrate has started with the new version. */
 export const UPDATE_PENDING = 'update.pending'
+/**
+ * `$.store` key: the published version the marketplace Claude Code installs neuroflow from did not offer when the
+ * person said yes to it; the notice for that version is not shown again (a still newer one is).
+ */
+export const UPDATE_UNAVAILABLE = 'update.unavailable'
 
 /** How long the session-start check may take (one GET, 4 s by default, plus Python's start). */
 export const CHECK_TIMEOUT_MS = 15_000
@@ -46,11 +52,21 @@ export const updateFromCheck = (check: UpdateCheck | null): NfUpdate | null => {
   return { step: 'notice', running, to: published }
 }
 
+/**
+ * The notice, unless its version is the one the marketplace did not offer when the person said yes to it
+ * (`unavailable`, the value stored under UPDATE_UNAVAILABLE): a still newer version shows again.
+ */
+export const shownNotice = (notice: NfUpdate | null, unavailable: unknown): NfUpdate | null =>
+  notice !== null && notice.step === 'notice' && notice.to === unavailable ? null : notice
+
 /** What `plugin_update.py --apply --json` prints (outcome, running, installed, reload_needed, plugin, why). */
 export type UpdateApply = { outcome?: unknown; running?: unknown; installed?: unknown; reload_needed?: unknown; plugin?: unknown; why?: unknown }
 
-/** What the mod does once the install ran: say why it did not, reload for the installed version, or migrate now. */
-export type ApplyStep = { kind: 'failed'; why: string } | { kind: 'reload'; to: string } | { kind: 'current' }
+/**
+ * What the mod does once the install ran: say why it did not, reload for the installed version, say that the
+ * marketplace does not offer the version yet (nothing was installed), or migrate now.
+ */
+export type ApplyStep = { kind: 'failed'; why: string } | { kind: 'reload'; to: string } | { kind: 'unavailable'; to: string } | { kind: 'current' }
 
 const lastLine = (text: string): string =>
   text
@@ -62,59 +78,84 @@ const lastLine = (text: string): string =>
 const clip = (text: string, max = 160): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
 
 /**
- * The install's result: `failed` (with plugin_update.py's `why`, else its last error line), `reload` when the
- * installed version is newer than the running one (`fallbackTo` when the script names none), else `current`.
+ * The install's result: `failed` (with plugin_update.py's `why`, else its last error line); `reload` when the
+ * installed version is newer than the running one (`offered`, the version the notice offered, when the script names
+ * none); `unavailable` when nothing newer was installed and the installed version (or the running one, when the
+ * script names no installed one) is still older than `offered` — the marketplace Claude Code installs neuroflow from
+ * does not offer it yet; else `current`.
  */
-export const applyStep = (result: UpdateApply | null, stderr: string, fallbackTo: string): ApplyStep => {
+export const applyStep = (result: UpdateApply | null, stderr: string, offered: string): ApplyStep => {
   if (result === null || typeof result !== 'object') return { kind: 'failed', why: clip(lastLine(stderr) || 'plugin_update.py gave no answer') }
   if (result.outcome !== 'updated' && result.outcome !== 'up_to_date') {
     const why = typeof result.why === 'string' && result.why.trim() !== '' ? result.why.trim() : lastLine(stderr) || 'Claude Code could not update it'
     return { kind: 'failed', why: clip(why) }
   }
-  if (result.reload_needed === true) return { kind: 'reload', to: isVersion(result.installed) ? result.installed : fallbackTo }
+  if (result.reload_needed === true) return { kind: 'reload', to: isVersion(result.installed) ? result.installed : offered }
+  const has = isVersion(result.installed) ? result.installed : isVersion(result.running) ? result.running : null
+  if (has !== null && compareVersions(has, offered) < 0) return { kind: 'unavailable', to: offered }
   return { kind: 'current' }
 }
 
-/** The update the person said yes to, as `$.store` keeps it under UPDATE_PENDING. */
-export type UpdatePending = { step: 'apply' | 'reload'; from: string; to: string; at: number }
+/**
+ * The update the person said yes to, as `$.store` keeps it under UPDATE_PENDING. `root`: the project (folded) where
+ * the yes was given — /neuroflow:migrate starts there only; a value stored without one belongs to any project.
+ */
+export type UpdatePending = { step: 'apply' | 'reload'; from: string; to: string; at: number; root?: string }
 
 /** The stored pending update, or null when there is none or the value is not one (an older shape, a hand edit). */
 export const asPending = (value: unknown): UpdatePending | null => {
   if (value === null || typeof value !== 'object') return null
-  const item = value as { step?: unknown; from?: unknown; to?: unknown; at?: unknown }
+  const item = value as { step?: unknown; from?: unknown; to?: unknown; at?: unknown; root?: unknown }
   if ((item.step !== 'apply' && item.step !== 'reload') || !isVersion(item.from) || !isVersion(item.to)) return null
   if (typeof item.at !== 'number' || !Number.isFinite(item.at)) return null
-  return { step: item.step, from: item.from, to: item.to, at: item.at }
+  const pending: UpdatePending = { step: item.step, from: item.from, to: item.to, at: item.at }
+  if (typeof item.root === 'string' && item.root !== '') pending.root = item.root
+  return pending
 }
 
+/** Whether a pending update belongs to the project at `root`: the one where the person said yes (or any, for one stored without). */
+export const pendingIn = (pending: UpdatePending | null, root: string): boolean => pending !== null && (pending.root === undefined || pending.root === fold(root))
+
 /**
- * What a session start does with a pending update: `migrate` once the version it installed runs (a `reload`, the
- * running version at or past `to`); `keep` while it waits (a `reload` before the new version loaded: the band offers
- * `u` for /reload-plugins; an `apply` under ten minutes old); `clear` for an `apply` cut off, anything a day old or
- * dated in the future by more than that; `none` without one.
+ * What a session start does with a pending update: `migrate` once the version it installs runs (the running version
+ * at or past `to` — after the reload, or for an `apply` whose install landed before the module that ran it was
+ * dropped); `keep` while it waits (a `reload` before the new version loaded: the band offers `u` for
+ * /reload-plugins; an `apply` under ten minutes old); `clear` for an `apply` cut off, anything a day old or dated in
+ * the future by more than that; `none` without one.
  */
 export const pendingAction = (pending: UpdatePending | null, running: string | null, nowMs: number): 'none' | 'clear' | 'keep' | 'migrate' => {
   if (pending === null) return 'none'
   const age = nowMs - pending.at
   if (age > PENDING_STALE_MS || age < -PENDING_STALE_MS) return 'clear'
-  if (pending.step === 'apply') return age > APPLY_STALE_MS ? 'clear' : 'keep'
-  if (running === null) return 'keep'
-  return compareVersions(running, pending.to) >= 0 ? 'migrate' : 'keep'
+  const loaded = running !== null && compareVersions(running, pending.to) >= 0
+  if (pending.step === 'apply') return loaded ? 'migrate' : age > APPLY_STALE_MS ? 'clear' : 'keep'
+  return loaded ? 'migrate' : 'keep'
+}
+
+/** A top-level `key: value` line of user.yaml, read as news.py's read_user reads it (no space before the colon). */
+const USER_KEY_LINE = /^([A-Za-z_][\w-]*):(?:[ \t]+(.*?))?[ \t]*$/
+
+/** A user.yaml value as news.py's `clean` leaves it: no ` #comment`, unquoted, trimmed. */
+const cleanValue = (raw: string): string => {
+  let value = raw.trim().replace(/\s+#.*$/, '').trim()
+  if (value.length >= 2 && value[0] === value[value.length - 1] && (value[0] === '"' || value[0] === "'")) value = value.slice(1, -1)
+  return value.trim()
 }
 
 /**
  * Whether `key` is switched on in ~/.neuroflow/user.yaml (neuroflow-core → Personal layer): `on`, `yes` or `true`,
- * quoted or not, any case, with or without a comment; absent, empty or anything else is off. Top-level keys only.
+ * quoted or not, any case, with or without a comment; absent, empty or anything else is off. Top-level keys only,
+ * with news.py's grammar (read_user), so the mod, the app and plugin_update.py read the same value: `key:` with no
+ * space before the colon, the last line of a key wins, and a leading UTF-8 BOM does not hide the first line.
  */
 export const userKeyOn = (userYaml: string | null, key: string): boolean => {
   if (userYaml === null) return false
+  let value: string | null = null
   for (const line of userYaml.replace(/^﻿/, '').split(/\r?\n/)) {
-    const match = /^([A-Za-z_][\w-]*)[ \t]*:[ \t]*(.*)$/.exec(line)
-    if (match === null || match[1] !== key) continue
-    const value = (match[2] ?? '').replace(/\s+#.*$/, '').trim().replace(/^(["'])(.*)\1$/, '$2').trim()
-    return /^(on|yes|true)$/i.test(value)
+    const match = USER_KEY_LINE.exec(line)
+    if (match !== null && match[1] === key) value = cleanValue(match[2] ?? '')
   }
-  return false
+  return value !== null && /^(on|yes|true)$/i.test(value)
 }
 
 /** ~/.neuroflow/user.yaml under a home folder. */
@@ -153,14 +194,18 @@ export const updateText = (update: NfUpdate): string =>
 export const updateQuestion = (running: string, to: string): string =>
   `Update neuroflow ${running} → ${to} now? Claude Code installs it (claude plugin update), the plugins reload, then /neuroflow:migrate runs — it shows its plan before it writes anything.`
 
-/** The toasts of the chain, each in one place. */
+/**
+ * The toasts of the chain, each in one place. A step nobody pressed a key for at that moment (the install's end, a
+ * start after a reload) never fills the prompt box — the person may be typing there — so its toast says what to do.
+ */
 export const UPDATE_TOAST = {
   failed: (why: string): string => `neuroflow: the update did not run — ${why}`,
-  /** After the install, when Claude Code did not reload by itself: /reload-plugins is in the prompt (or typed). */
-  reload: (to: string, filled: boolean): string =>
-    filled
-      ? `neuroflow ${to} is installed — Enter on /reload-plugins loads it (or restart Claude Code); /neuroflow:migrate then starts`
-      : `neuroflow ${to} is installed — type /reload-plugins (or restart Claude Code); /neuroflow:migrate then starts`,
+  /** After the install, when Claude Code did not reload by itself: the band's `u` (a press) puts /reload-plugins in the prompt. */
+  reload: (to: string): string =>
+    `neuroflow ${to} is installed — u on the band puts /reload-plugins in the prompt (or type it, or restart Claude Code); /neuroflow:migrate then starts`,
+  /** After the install, when the marketplace Claude Code installs neuroflow from does not offer the version yet. */
+  unavailable: (to: string): string =>
+    `neuroflow ${to} is published, but the marketplace Claude Code installs neuroflow from does not offer it yet — nothing was installed`,
   /** `u` on the installed item, pressed while the band holds the keys. */
   reloadKey: (to: string, filled: boolean): string =>
     filled
@@ -169,7 +214,6 @@ export const UPDATE_TOAST = {
   loaded: (running: string): string => `neuroflow ${running} is loaded — /neuroflow:migrate starts; it shows its plan first`,
   current: (version: string): string => `neuroflow ${version} is the newest Claude Code has — /neuroflow:migrate starts; it shows its plan first`,
   auto: 'neuroflow: auto_migrate is on — /neuroflow:migrate starts; it shows its plan first',
-  /** /neuroflow:migrate could not be started from code: it went into the prompt, or the person types it. */
-  migrateFallback: (filled: boolean): string =>
-    filled ? 'neuroflow: /neuroflow:migrate is in the prompt — Enter runs it' : 'neuroflow: type /neuroflow:migrate to bring the project up to date',
+  /** /neuroflow:migrate could not be started from code: the person types it (nothing goes into the prompt). */
+  migrateFallback: 'neuroflow: type /neuroflow:migrate to bring the project up to date',
 } as const

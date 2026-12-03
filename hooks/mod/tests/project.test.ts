@@ -155,4 +155,47 @@ describe('scripts', () => {
     expect(result.exitCode).toBe(1)
     expect(io.ran[1]).toEqual(['python3', '/plugin/skills/x/scripts/check.py', '--json'])
   })
+
+  /** An io whose clock moves only as its runs take time: each run takes `takes` ms, then rejects or answers. */
+  const timedIo = (takes: (argv: readonly string[]) => number, answer: (argv: readonly string[]) => { exitCode: number; stdout: string; stderr: string } | null) => {
+    let now = 1_000
+    const ran: string[][] = []
+    const io = {
+      ...memIo({}),
+      now: async () => now,
+      run: async (argv: readonly string[]) => {
+        ran.push([...argv])
+        now += takes(argv)
+        const result = answer(argv)
+        if (result === null) throw new Error('rejected')
+        return result
+      },
+    }
+    return { io, ran }
+  }
+
+  test('a run stopped at its time limit is no missing interpreter: no other Python starts the script again', async () => {
+    const { io, ran } = timedIo(() => 330_000, () => null)
+    const result = await runScript(io, 'skills/neuroflow-core/scripts/plugin_update.py', ['--apply', '--json'], { timeoutMs: 330_000 })
+    expect(ran).toEqual([['python', '/plugin/skills/neuroflow-core/scripts/plugin_update.py', '--apply', '--json']])
+    expect(result).toEqual({ ok: false, exitCode: 124, stdout: '', stderr: 'plugin_update.py did not finish within 330 s', python: 'python' })
+  })
+
+  test('a rejection just short of the limit counts as the limit; the default limit is 30 s', async () => {
+    const { io, ran } = timedIo(() => 29_000, () => null)
+    const result = await runScript(io, 'skills/x/scripts/check.py', ['--json'])
+    expect(ran.length).toBe(1)
+    expect([result.exitCode, result.stderr]).toEqual([124, 'check.py did not finish within 30 s'])
+  })
+
+  test('a quick rejection is an interpreter that could not start: the next one is tried', async () => {
+    const { io, ran } = timedIo(argv => (argv[0] === 'python' ? 5 : 300), argv => (argv[0] === 'python' ? null : { exitCode: 0, stdout: '{}', stderr: '' }))
+    const result = await runScript(io, 'skills/x/scripts/check.py', ['--json'], { timeoutMs: 15_000 })
+    expect(ran.map(argv => argv[0])).toEqual(['python', 'python3'])
+    expect([result.ok, result.python]).toEqual([true, 'python3'])
+    // None starts at all: the old answer.
+    const none = timedIo(() => 5, () => null)
+    expect(await runScript(none.io, 'skills/x/scripts/check.py', [])).toEqual({ ok: false, exitCode: 2, stdout: '', stderr: 'no Python interpreter found', python: null })
+    expect(none.ran.length).toBe(3)
+  })
 })

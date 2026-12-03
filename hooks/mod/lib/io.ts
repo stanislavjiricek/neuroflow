@@ -15,7 +15,11 @@ export type NfIo = {
   /** The user's home folder (HOME, or USERPROFILE on Windows), if set. */
   home: () => Promise<string | undefined>
   now: () => Promise<number>
-  /** Runs a host command by argv; rejects when the program cannot start (callers also guard a synchronous throw). */
+  /**
+   * Runs a host command by argv. Rejects when the program cannot start, and also when it is still running at
+   * `timeoutMs` (it is stopped then): a caller that tries another program on a rejection tells the two apart by the
+   * time that passed (runScript in lib/scripts.ts). Callers also guard a synchronous throw.
+   */
   run: (argv: readonly string[], init: { cwd?: string; timeoutMs?: number; env?: Record<string, string> }) => Promise<NfRun>
   /** The plugin's own folder (holding .claude-plugin/plugin.json), absolute. */
   pluginRoot: string
