@@ -445,6 +445,14 @@ export type NfDrive = {
 export type NfNews = { version: string; line: string; until: number | null }
 
 /**
+ * The update notice (skills/neuroflow-core/scripts/plugin_update.py), as the band shows it: `notice` while a newer
+ * neuroflow is published (`u` updates it), `updating` while Claude Code installs it (no key), `installed` once it is
+ * installed and waits for a reload (`u` puts /reload-plugins in the prompt). `running` is the version this session
+ * runs, `to` the published or installed one.
+ */
+export type NfUpdate = { step: 'notice' | 'updating' | 'installed'; running: string; to: string }
+
+/**
  * The recall index as the mod uses it (neuroflow-core → Recall index): `warming` while the session's first update
  * runs, `ready` once it answered (with the Python that ran it), `off` when it cannot run here (no Python, no FTS5).
  */
@@ -498,6 +506,13 @@ declare module 'claude-code' {
       // <feature:status>
       /** The what's-new notice the band shows this session (null when none is due, or once /neuroflow:news ran). */
       news: NfNews | null
+      /** The update notice the band shows this session (null when the running neuroflow is the newest, or unknown). */
+      update: NfUpdate | null
+      /**
+       * Project roots (folded, forward slashes) where the mod started /neuroflow:migrate this session — after an
+       * update's reload or for auto_migrate — so it starts there at most once.
+       */
+      autoMigrated: string[]
       // </feature:status>
       // <feature:guards>
       /** Whether this machine is an HPC login node (null until the first shell call checks). */
