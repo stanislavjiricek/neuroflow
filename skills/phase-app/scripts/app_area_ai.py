@@ -18,6 +18,8 @@ As an area (app_areas.py) it adds these routes:
     GET  /api/ai/agent/log?slug=[&project=]   the last run's stream lines
     GET  /api/ai/sessions                     the live Claude Code sessions (the mod's heartbeats), per project
     POST /api/ai/give {project?, slug | title+notes, object?, to?}   route a task: the live session or the background
+    POST /api/ai/request {prompt, context?, thread?}    the Claude panel's one request: a read-only run answers and,
+                                              when asked, its `## Actions` are applied (post_request)
     GET  /api/ai/centre                       the command centre: every queue item on this machine, the day's spend
 
 `project` is always a card id that ~/.neuroflow/local-projects.json registers on this machine, never a folder; no
@@ -166,6 +168,14 @@ def glias_module():
     module = sys.modules.get("app_area_glias")
     if module is None:
         import app_area_glias as module  # noqa: PLC0415
+    return module
+
+
+def meetings_module():
+    """app_area_meetings, as the areas loaded it (a task from a meeting's agenda item, the hive's roster)."""
+    module = sys.modules.get("app_area_meetings")
+    if module is None:
+        import app_area_meetings as module  # noqa: PLC0415
     return module
 
 
@@ -1102,15 +1112,18 @@ def context_text(context) -> str | None:
 
 
 def start_job(app, ctx, prompt: str, on_done: Callable[[object], None] | None = None, thread: str | None = None,
-              jid: str | None = None) -> dict:
-    """A read-only background claude -p run whose lines stream on /api/jobs/{id}/stream."""
+              jid: str | None = None, max_turns: int = 4, resume: str | None = None) -> dict:
+    """A read-only background claude -p run whose lines stream on /api/jobs/{id}/stream; `resume` continues the
+    Claude session of an earlier run of the same thread."""
     server = server_module()
     jid = jid or "j-" + secrets.token_hex(6)
     job = server.Job(jid, thread)
     app.jobs[jid] = job
     claude = app.claude or shutil.which("claude") or "claude"
-    argv = [claude, "-p", prompt, "--output-format", "stream-json", "--verbose", "--max-turns", "4",
+    argv = [claude, "-p", prompt, "--output-format", "stream-json", "--verbose", "--max-turns", str(max_turns),
             "--allowedTools", *READ_ONLY, "--disallowedTools", *NO_TOOLS_DENIED]
+    if resume and SESSION_ID_RE.match(resume):
+        argv += ["--resume", resume]
     cwd = ctx.root or (app.data.flowie_root() if app.data.flowie_root().is_dir() else app.home)
 
     def work() -> None:
@@ -1654,31 +1667,43 @@ def _board_sections(text: str) -> dict[str, str]:
     return out
 
 
-def parse_board_actions(text: str) -> list[dict]:
-    """The `## Board actions` lines of a board run's answer, checked: `{op, field?, value?}`, at most
-    MAX_BOARD_ACTIONS. A line the grammar does not know is dropped (the summary still says what Claude meant)."""
-    out: list[dict] = []
-    for raw in _board_sections(text).get("board actions", "").splitlines():
+def _action_lines(section: str):
+    """`(op, rest)` for each line of an actions section: the bullet, backticks and `none` lines gone."""
+    for raw in section.splitlines():
         line = re.sub(r"^\s*(?:[-*]|\d+[.)])\s+", "", raw).strip().strip("`").strip()
         if not line or line.strip("().").lower() in NONE_WORDS:
             continue
         op, _, rest = line.partition(" ")
-        op, rest = op.lower(), " ".join(rest.split())
-        target = rest[3:].strip() if rest.lower().startswith("to ") else rest
-        if op == "archive" and not rest:
-            out.append({"op": "move", "value": "archive"})
-        elif op == "move" and COLUMN_RE.match(target):
-            out.append({"op": "move", "value": target})
-        elif op == "set" and "=" in rest:
-            field, _, value = rest.partition("=")
-            if field.strip() in BOARD_FIELDS and value.strip():
-                out.append({"op": "set", "field": field.strip(), "value": value.strip().strip("\"'")[:300]})
-        elif op == "unset" and rest in BOARD_FIELDS and rest != "title":
-            out.append({"op": "unset", "field": rest})
-        elif op == "note" and rest:
-            out.append({"op": "note", "value": rest[:1000]})
-        elif op == "add" and rest:
-            out.append({"op": "add", "value": rest[:200]})
+        yield op.lower(), " ".join(rest.split())
+
+
+def _task_op(op: str, rest: str) -> dict | None:
+    """A change to the one task a request is about (`move`, `archive`, `set`, `unset`, `note`), checked; None for
+    anything else."""
+    target = rest[3:].strip() if rest.lower().startswith("to ") else rest
+    if op == "archive" and not rest:
+        return {"op": "move", "value": "archive"}
+    if op == "move" and COLUMN_RE.match(target):
+        return {"op": "move", "value": target}
+    if op == "set" and "=" in rest:
+        field, _, value = rest.partition("=")
+        if field.strip() in BOARD_FIELDS and value.strip():
+            return {"op": "set", "field": field.strip(), "value": value.strip().strip("\"'")[:300]}
+    if op == "unset" and rest in BOARD_FIELDS and rest != "title":
+        return {"op": "unset", "field": rest}
+    if op == "note" and rest:
+        return {"op": "note", "value": rest[:1000]}
+    return None
+
+
+def parse_board_actions(text: str) -> list[dict]:
+    """The `## Board actions` lines of a board run's answer, checked: `{op, field?, value?}`, at most
+    MAX_BOARD_ACTIONS. A line the grammar does not know is dropped (the summary still says what Claude meant)."""
+    out: list[dict] = []
+    for op, rest in _action_lines(_board_sections(text).get("board actions", "")):
+        action = {"op": "add", "value": rest[:200]} if op == "add" and rest else _task_op(op, rest)
+        if action is not None:
+            out.append(action)
         if len(out) >= MAX_BOARD_ACTIONS:
             break
     return out
@@ -1687,6 +1712,26 @@ def parse_board_actions(text: str) -> list[dict]:
 def board_summary(text: str) -> str:
     sections = _board_sections(text)
     return (sections.get("summary") or sections["head"])[:4000]
+
+
+def change_task(app, ctx, lv, slug: str, action: dict) -> None:
+    """One change to one task on its own board (`move`, `set`, `unset`, `note`), through the board's write path
+    (app_server.task_write: tasks.py, the commit, the sync and its push rules)."""
+    server = server_module()
+    op = action.get("op")
+    if op == "move":
+        server.task_write(app, ctx, "move", {"level": lv.key, "slug": slug, "to": action["value"]})
+    elif op in ("set", "unset"):
+        value = action.get("value") if op == "set" else None
+        server.task_write(app, ctx, "edit", {"level": lv.key, "slug": slug, "fields": {action["field"]: value}})
+    elif op == "note":
+        path = script("tasks").locate(lv.root / "tasks", slug)
+        notes = notes_of(app_data.read_text(path) or "").rstrip()
+        line = f"{action['value']} (Claude, {today_iso()})"
+        server.task_write(app, ctx, "edit", {"level": lv.key, "slug": slug,
+                                             "notes": (notes + "\n\n" if notes else "") + line})
+    else:
+        raise DataError(400, f"{op!r} is not a change to a task")
 
 
 def apply_board_actions(app, ctx, level: str, slug: str, actions: list[dict]) -> list[dict]:
@@ -1701,17 +1746,8 @@ def apply_board_actions(app, ctx, level: str, slug: str, actions: list[dict]) ->
         op = action.get("op")
         words = " ".join(str(action[k]) for k in ("op", "field", "value") if action.get(k))
         try:
-            if op == "move":
-                server.task_write(app, ctx, "move", {"level": level, "slug": slug, "to": action["value"]})
-            elif op in ("set", "unset"):
-                value = action.get("value") if op == "set" else None
-                server.task_write(app, ctx, "edit", {"level": level, "slug": slug, "fields": {action["field"]: value}})
-            elif op == "note":
-                path = tk.locate(lv.root / "tasks", slug)
-                notes = notes_of(app_data.read_text(path) or "").rstrip()
-                line = f"{action['value']} (Claude, {today_iso()})"
-                server.task_write(app, ctx, "edit", {"level": level, "slug": slug,
-                                                     "notes": (notes + "\n\n" if notes else "") + line})
+            if op in ("move", "set", "unset", "note"):
+                change_task(app, ctx, lv, slug, action)
             elif op == "add":
                 server.task_write(app, ctx, "add", {"level": level, "title": action["value"],
                                                     "notes": f"Split from {slug} by Claude, on the person's request."})
@@ -1831,6 +1867,345 @@ def give(app, ctx, query, body) -> dict:
             "item": item_view(app.home, item, known, {}) if item else None}
 
 
+# ── one request: Claude answers and, when the request asks for it, acts (POST /api/ai/request) ──
+
+MAX_ACTIONS = 10
+MAX_GIVES = 2
+REQUEST_TURNS = 12
+ROSTER_MAX = 60
+ACTIONS_RE = re.compile(r"(?im)^#{1,6}[ \t]*(?:board[ \t]+)?actions[ \t]*:?[ \t]*$")
+HEADING_RE = re.compile(r"(?m)^#{1,6}[ \t]+\S")
+ADD_LEVEL_RE = re.compile(r"^(project|flowie|hive(?::[A-Za-z0-9][A-Za-z0-9._-]{0,99})?)$")
+OWNER_TOKEN_RE = re.compile(r"^@([A-Za-z0-9][\w.-]{0,38})$")
+DUE_TOKEN_RE = re.compile(r"^due:(\d{4}-\d{2}-\d{2})$")
+TASK_OPS = ("move", "set", "unset", "note")
+
+
+def split_answer(text: str) -> tuple[str, str]:
+    """(the answer, the lines of its `## Actions` section): the last `## Actions` (or `## Board actions`) heading
+    starts the section and the next heading ends it; the answer is the text without it."""
+    text = (text or "").replace("\r\n", "\n")
+    marks = list(ACTIONS_RE.finditer(text))
+    if not marks:
+        return text.strip(), ""
+    mark = marks[-1]
+    after = HEADING_RE.search(text, mark.end())
+    end = after.start() if after else len(text)
+    rest = text[end:].strip()
+    return (text[:mark.start()].rstrip() + ("\n\n" + rest if rest else "")).strip(), text[mark.end():end]
+
+
+def _add_op(rest: str) -> dict | None:
+    """`add [level] <title> [@owner] [due:YYYY-MM-DD]`: the level first, the owner and the due date last."""
+    words = rest.split()
+    out: dict = {"op": "add"}
+    if words and ADD_LEVEL_RE.match(words[0]):
+        out["level"] = words.pop(0)
+    while words:
+        owner, due = OWNER_TOKEN_RE.match(words[-1]), DUE_TOKEN_RE.match(words[-1])
+        if owner and "owner" not in out:
+            out["owner"] = owner.group(1)
+        elif due and "due" not in out:
+            out["due"] = due.group(1)
+        else:
+            break
+        words.pop()
+    title = " ".join(words).strip(" -—:")[:200]
+    return {**out, "title": title} if title else None
+
+
+def parse_actions(text: str) -> list[dict]:
+    """The `## Actions` lines of a request's answer, checked, at most MAX_ACTIONS: the changes to the task it is
+    about (`move`, `archive`, `set`, `unset`, `note`: _task_op), `add [level] <title> [@owner] [due:YYYY-MM-DD]` (a new
+    task) and `give <title>` (work for Claude in the project). A line the grammar does not know is dropped."""
+    out: list[dict] = []
+    for op, rest in _action_lines(split_answer(text)[1]):
+        if op == "add":
+            action = _add_op(rest)
+        elif op == "give":
+            action = {"op": "give", "title": rest.strip(" -—:")[:200]} if rest.strip(" -—:") else None
+        else:
+            action = _task_op(op, rest)
+        if action is not None:
+            out.append(action)
+        if len(out) >= MAX_ACTIONS:
+            break
+    return out
+
+
+def action_words(action: dict) -> str:
+    """An action as one line again, for the thread: `add hive:lab Book the room @ben due:2026-12-05`."""
+    op = action["op"]
+    if op == "add":
+        parts = ["add", action.get("level"), action["title"], action.get("owner") and "@" + action["owner"],
+                 action.get("due") and "due:" + action["due"]]
+        return " ".join(p for p in parts if p)
+    if op == "give":
+        return f"give {action['title']}"
+    return " ".join(str(action[k]) for k in ("op", "field", "value") if action.get(k))
+
+
+def meeting_of(context: dict, obj: dict) -> tuple[str | None, str | None]:
+    """(the meeting file, the agenda item) an object of kind `stop` names: the file from `context.meeting` (the
+    meeting view's) or from a projector slide's id `{file}#{slide}`; the item when the id is an agenda stop (u12, t14,
+    a20) or a live line (handle:n)."""
+    mt = meetings_module()
+    file = context.get("meeting") if isinstance(context.get("meeting"), str) else None
+    oid, item = obj["id"], None
+    if "#" in oid:
+        file = file or oid.partition("#")[0]
+    elif mt.STOP_RE.match(oid) or mt.EVENT_ID_RE.match(oid):
+        item = oid
+    if file is not None and (not app_data.FILE_RE.match(file) or file.lower() in mt.SKIP_FILES):
+        file = None
+    return file, item
+
+
+def request_scope(app, ctx, context: dict) -> dict:
+    """What a request may act on, from the object it is about: a flowie or hive task (`task`: changed on its own
+    board), a project task (`project_task`: a give hands that very task over), a meeting's agenda item (`meeting`: a
+    new task goes to the meeting's own board, linked to it); `default` is the board an `add` without a level goes to."""
+    obj = context.get("object") if isinstance(context.get("object"), dict) else None
+    levels = app.data.levels(ctx)
+    scope: dict = {"object": obj, "levels": levels, "task": None, "project_task": None, "meeting": None,
+                   "default": "project" if "project" in levels else None}
+    if obj is None:
+        return scope
+    if board_object(obj):
+        lv = app.data.level(ctx, obj["level"])
+        tk = script("tasks")
+        try:
+            path = tk.locate(lv.root / "tasks", obj["id"])
+        except tk.Finding as exc:
+            raise DataError(404, f"no task {obj['id']} on {lv.name}: {exc}") from exc
+        scope.update(task={"lv": lv, "slug": obj["id"], "text": app_data.read_text(path) or ""}, default=lv.key)
+    elif obj["kind"] == "task" and obj.get("level", "project") == "project" and SLUG_RE.match(obj["id"]):
+        scope["project_task"] = obj["id"]
+    elif obj["kind"] == "stop" and obj.get("level"):
+        lv = app.data.level(ctx, obj["level"])  # 404 for a meeting this window does not have: never another board
+        file, item = meeting_of(context, obj)
+        path = lv.root / "meetings" / file if file else None
+        scope.update(meeting={"lv": lv, "path": path if path is not None and path.is_file() else None, "item": item},
+                     default=lv.key)
+    return scope
+
+
+def roster_handle(lv, names: dict[str, str], owner: str) -> str:
+    """The roster handle an `@owner` of a hive task means: a handle of members.md, or the one person whose name (or
+    first name) it is. Without a roster the handle passes as written (tasks.py checks its form)."""
+    if not names:
+        return owner
+    key = owner.lstrip("@").lower()
+    if key in names:
+        return key
+    found = [h for h, name in names.items() if name.lower() == key or (name.split() or [""])[0].lower() == key]
+    if len(found) == 1:
+        return found[0]
+    raise DataError(409, f"@{owner} is not on the roster of {lv.name} (members.md)")
+
+
+def request_add(app, ctx, scope: dict, action: dict) -> str:
+    """`add`: a new task in the inbox of a board this window has. From a hive meeting's agenda item it goes to that
+    hive only, through the meeting's own path (app_area_meetings.task_from_item), linked to the meeting."""
+    tk, mt = script("tasks"), meetings_module()
+    meeting, task = scope["meeting"], scope["task"]
+    level = action.get("level") or scope["default"]
+    if level == "hive":  # the hive the request is about, or the window's only one
+        hives = [k for k in scope["levels"] if k.startswith("hive:")]
+        near = (meeting or task or {}).get("lv")
+        level = near.key if near is not None and near.kind == "hive" else (hives[0] if len(hives) == 1 else None)
+    if not level:
+        raise DataError(409, "no board named for the new task")
+    if meeting is not None and meeting["lv"].kind == "hive" and level != meeting["lv"].key:
+        raise DataError(409, f"a task from this meeting goes to the board of {meeting['lv'].name}, never to {level}")
+    lv = scope["levels"].get(level)
+    if lv is None:
+        raise DataError(404, f"no board {level} in this window")
+    fields: dict = {"title": action["title"]}
+    owner = action.get("owner")
+    if owner:
+        if owner.lower() == tk.AGENT:
+            raise DataError(409, "work for Claude is a give, not an add")
+        fields["owner"] = roster_handle(lv, mt.roster(lv.root), owner) if lv.kind == "hive" else owner
+    if action.get("due"):
+        fields["due"] = action["due"]
+    column = "inbox" if "inbox" in tk.columns_of(lv.root / "tasks") else None
+    if meeting is not None and meeting["path"] is not None and lv.key == meeting["lv"].key:
+        body = {"level": lv.key, "file": meeting["path"].name, "task_level": lv.key, "column": column, **fields}
+        if meeting["item"]:
+            body["item"] = meeting["item"]
+            if mt.STOP_RE.match(meeting["item"]) and meeting["item"][0] == "t":  # an outcome of a tension (Meeting.tsx)
+                body["meeting_note"] = f"from the tension: {scope['object']['title']}"[:300]
+        made = mt.task_from_item(app, ctx, {}, body)
+        mt.link_task(app, lv, meeting["path"], made["ref"])
+        return f"{made['ref']} in {made.get('column')} on {lv.name}, linked to the meeting"
+    notes = (f"Split from {task['slug']} by Claude, on the person's request." if task is not None and task["lv"].key == lv.key
+             else "Made by Claude in the neuroflow app, on the person's request.")
+    made = server_module().task_write(app, ctx, "add", {"level": lv.key, "column": column, "notes": notes, **fields})
+    return f"{lv.kind}:{made['slug']} in {made.get('column')} on {lv.name}"
+
+
+def request_give(app, ctx, scope: dict, action: dict, request: str) -> str:
+    """`give`: work in the project for Claude, through the give path (assign_to: the live session or the background
+    queue). About a project task, that very task; anything else becomes a new project task. Never a meeting task."""
+    obj = scope["object"]
+    notes = f"Asked in the neuroflow app: {request}"[:MAX_PROMPT]
+    body: dict = {"to": "auto", "notes": notes}
+    if obj is not None and obj.get("project"):
+        body["project"] = obj["project"]
+    if scope["project_task"]:
+        body["slug"] = scope["project_task"]
+    else:
+        body["title"] = action["title"]
+        if obj is not None:
+            body["notes"] = f"{notes}\n\n{object_note(obj)}"
+    result = give(app, ctx, {}, body)
+    where = "to your Claude Code session" if result["route"] == "session" else "queued in the background"
+    return f"project task {result['slug']}, {where}"
+
+
+def apply_actions(app, ctx, scope: dict, actions: list[dict], request: str) -> list[dict]:
+    """Applies a request's actions in order, each through the app's own write path; each answers
+    `{action, ok, where?, why?}` and one that fails does not stop the rest."""
+    tk = script("tasks")
+    out, gives = [], 0
+    for action in actions[:MAX_ACTIONS]:
+        words = action_words(action)
+        try:
+            where = None
+            if action["op"] in TASK_OPS:
+                if scope["task"] is None:
+                    raise DataError(409, "this request is not about a task on the flowie or a hive board")
+                change_task(app, ctx, scope["task"]["lv"], scope["task"]["slug"], action)
+            elif action["op"] == "add":
+                where = request_add(app, ctx, scope, action)
+            elif action["op"] == "give":
+                gives += 1
+                if gives > MAX_GIVES:
+                    raise DataError(409, f"at most {MAX_GIVES} tasks for Claude from one request")
+                where = request_give(app, ctx, scope, action, request)
+            else:
+                raise DataError(400, f"{action['op']!r} is not an action")
+            out.append({"action": words, "ok": True, **({"where": where} if where else {})})
+        except (DataError, tk.Finding, tk.UsageError) as exc:
+            out.append({"action": words, "ok": False, "why": getattr(exc, "message", None) or str(exc)})
+    return out
+
+
+def request_prompt(app, scope: dict, prompt: str, context) -> str:
+    tk, mt = script("tasks"), meetings_module()
+    lines = ["You are Claude in the neuroflow app, the local cockpit beside Claude Code. The person typed this request "
+             "in the app's Claude panel. Read what you need (Read, Glob, Grep); you never write a file yourself."]
+    if isinstance(context, dict) and context:
+        lines.append("Context from the app: " + json.dumps(context, ensure_ascii=False)[:4000])
+        about = object_line(context)
+        if about:
+            lines.append(about)
+    elif isinstance(context, str) and context.strip():
+        lines.append("Context from the app: " + context.strip()[:4000])
+    levels = scope["levels"]
+    lines += ["", "The boards of this window (the level an `add` names): "
+              + ", ".join(f"`{key}` ({lv.name})" for key, lv in levels.items()) + "."]
+    for key, lv in levels.items():
+        names = mt.roster(lv.root) if lv.kind == "hive" else {}
+        if names:
+            people = [f"@{h}" + (f" ({n})" if n != h else "") for h, n in list(names.items())[:ROSTER_MAX]]
+            lines.append(f"The roster of `{key}` (members.md): " + ", ".join(people) + ".")
+    task, meeting = scope["task"], scope["meeting"]
+    if task is not None:
+        where = "the person's flowie (their own board)" if task["lv"].kind == "flowie" else f"the team hive {task['lv'].name!r}"
+        lines += ["", f"The request is about the task {task['slug']!r} on {where}. Its file:", "```",
+                  task["text"].strip()[:8000], "```",
+                  "Its board's columns: " + ", ".join(tk.columns_of(task["lv"].root / "tasks")) + "."]
+    if scope["project_task"]:
+        lines += ["", f"The request is about the project task {scope['project_task']!r}: a `give` hands this very task "
+                  "to Claude, with the request in its notes."]
+    if meeting is not None:
+        lv = meeting["lv"]
+        title = ""
+        if meeting["path"] is not None:
+            fm = mt.frontmatter(app_data.read_text(meeting["path"]) or "")
+            title = f" {str(fm.get('title') or meeting['path'].stem)!r} ({str(fm.get('date') or '')[:10]})"
+        lines += ["", f"The request comes from the meeting{title} of `{lv.key}` ({lv.name}), about its agenda item "
+                  f"{json.dumps(scope['object']['title'], ensure_ascii=False)}."]
+    lines += ["", "The person's request:", prompt.strip()[:MAX_PROMPT], "",
+              "Answer first, in the person's language. When the request asks you to change or make something, the app "
+              "does it: end your answer with a section `## Actions`, one line per action, in the order the app applies "
+              "them. Leave the section out when you only answer.",
+              "- add <level> <title> [@owner] [due:YYYY-MM-DD]   a new task in the inbox of a board above; @owner a "
+              "roster handle",
+              "- give <title>   real work in the project (code, data, a draft) for Claude: the app hands it over as a "
+              "project task, to the person's Claude Code session or the background queue"]
+    if task is not None:
+        lines += ["- move <column>, archive, set <field>=<value>, unset <field>, note <one line>   this task, on its "
+                  "own board (field one of " + ", ".join(BOARD_FIELDS) + ")",
+                  "- add <level> <title> on the task's own board splits it into a new task there"]
+    lines += ["", "Rules:",
+              f"- Only what the person asked for, at most {MAX_ACTIONS} actions. A question gets an answer and no "
+              "actions.",
+              "- A task for a person is an `add` with their handle as @owner; `give` is only for work Claude does in "
+              "the project."]
+    if meeting is not None and meeting["lv"].kind == "hive":
+        lines.append(f"- This is a team meeting: a task it asks for goes to `{meeting['lv'].key}` (an `add` with that "
+                     "level and the owner's roster handle), never to a project or a flowie board. A `give` only when "
+                     "the request clearly is work in the project; it is not a meeting task.")
+    lines.append("- The app tells the person what it did with each line: never say a change is made yourself.")
+    return "\n".join(lines)
+
+
+def thread_session(home: Path, tid: str) -> str | None:
+    """The Claude session of a thread's last background run, to resume it."""
+    for row in reversed(thread_rows(home, tid)):
+        if isinstance(row.get("session"), str) and SESSION_ID_RE.match(row["session"]):
+            return row["session"]
+    return None
+
+
+def post_request(app, ctx, query, body) -> dict:
+    """The Claude panel's one request: a read-only background run (start_job) that answers and, when the request
+    asks for it, ends with `## Actions` the app applies (apply_actions): a change to the flowie or hive task it is
+    about, a new task on a board of this window (from a hive meeting's agenda item: in that hive, linked to the
+    meeting), or work in the project for Claude (the give path). The request, the answer and what each action did
+    are kept as a thread; `thread` continues one. Answers `{job, stream, thread}`."""
+    private(ctx)
+    prompt = body.get("prompt")
+    if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > MAX_PROMPT:
+        raise DataError(400, f"prompt must be 1-{MAX_PROMPT} characters")
+    thread = body.get("thread")
+    if thread is not None and (not isinstance(thread, str) or not THREAD_RE.match(thread)):
+        raise DataError(400, "thread must be a thread id (a-z, 0-9, -)")
+    context = checked_context(body.get("context"))
+    if not isinstance(context, (dict, str)):
+        context = None
+    scope = request_scope(app, ctx, context if isinstance(context, dict) else {})
+    text = request_prompt(app, scope, prompt, context)
+    kept = app.data.flowie_root().is_dir()
+    tid = thread or new_thread_id()
+    resume = thread_session(app.home, tid) if thread and kept else None
+    jid = "j-" + secrets.token_hex(6)
+    if kept:
+        thread_append(app, tid, {"at": utc_iso(), "role": "user", "prompt": prompt, "context": context, "job": jid,
+                                 "kind": "request", "via": "background"})
+
+    def done(job) -> None:
+        raw = str(job.result or "")
+        try:
+            applied = apply_actions(app, ctx, scope, parse_actions(raw), prompt) if job.code == 0 else []
+        except Exception as exc:  # noqa: BLE001 - the answer is still kept
+            applied = [{"action": "the actions", "ok": False, "why": str(exc)}]
+        lines = [split_answer(raw)[0] or ("The run did not finish." if job.code else "No answer text.")]
+        if applied:
+            lines += ["", "Done in the app:", *[
+                f"- {a['action']}: " + ((f"done ({a['where']})" if a.get("where") else "done") if a["ok"]
+                                         else f"not done ({a['why']})") for a in applied]]
+        if kept:
+            thread_append(app, tid, {"at": utc_iso(), "role": "assistant", "text": "\n".join(lines), "job": job.id,
+                                     "code": job.code, "kind": "request", "applied": applied, "session": job.session})
+
+    started = start_job(app, ctx, text, done, tid, jid, REQUEST_TURNS, resume)
+    return {"job": started["job"], "stream": started["stream"], "thread": tid}
+
+
 def centre_item(app, item: dict, live: set[str], known: dict[str, Path], names: dict[str, str],
                 runs: list[dict]) -> dict:
     view = item_view(app.home, item, known, names)
@@ -1891,6 +2266,7 @@ ROUTES = {
     ("GET", "/api/ai/agent/log"): get_log,
     ("GET", "/api/ai/sessions"): get_sessions,
     ("POST", "/api/ai/give"): give,
+    ("POST", "/api/ai/request"): post_request,
     ("GET", "/api/ai/centre"): get_centre,
 }
 

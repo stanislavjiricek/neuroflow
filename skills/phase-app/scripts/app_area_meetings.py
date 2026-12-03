@@ -1111,6 +1111,39 @@ def presence(app, ctx, query, body) -> dict:
     return {"me": app.data.handle(), "opt_in": app_sync.person_presence(app.home), "hives": hives, "people": out}
 
 
+# ── a task linked to its meeting (the AI area's requests from an agenda item) ───────────────────
+
+def link_task(app, lv: app_data.Level, path: Path, ref: str) -> dict:
+    """A task made from the meeting at `path` (task_from_item) linked to it the way meeting_close.py links the tasks
+    it writes: `source: {level}:meetings/{file}` on the task when it is on the meeting's own board, and `ref`
+    (`hive:slug`) in the meeting's `linked_tasks`. Idempotent; recorded like any other write at that level."""
+    tk, mc = script("tasks"), script("meeting_close")
+    kind, _, slug = ref.partition(":")
+    source = f"{lv.kind}:meetings/{path.name}"
+    changed: list[str] = []
+    key = app.sync_key(lv)
+    with app.engine.locked(key):
+        if kind == lv.kind:
+            task = tk.locate(lv.root / "tasks", slug)
+            text = task.read_bytes().decode("utf-8")
+            new = tk.set_keys(text, {"source": source})
+            if new != text:
+                task.write_bytes(new.encode("utf-8"))
+                changed.append(task.relative_to(lv.root).as_posix())
+        raw = path.read_bytes()
+        lines, newline = lines_of(path)
+        merged = mc.update_meeting(lines, [ref], app.data.today().isoformat(), stamp_closed=False)
+        if merged != lines:
+            bom = b"\xef\xbb\xbf" if raw.startswith(b"\xef\xbb\xbf") else b""
+            path.write_bytes(bom + (newline.join(merged) + newline).encode("utf-8"))
+            changed.append(f"meetings/{path.name}")
+        sync = record(app, lv, changed, f"meeting: link {ref} to {path.stem}", None) if changed \
+            else {"sync": "none", "needs_push": False}
+    app.data.invalidate(lv)
+    app.poll([lv])
+    return {"source": source, "ref": ref, **sync}
+
+
 ROUTES = {
     ("GET", "/api/meetings/all"): list_all,
     ("GET", "/api/meetings/detail"): detail,
