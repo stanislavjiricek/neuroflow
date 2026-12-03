@@ -189,13 +189,13 @@ the next session, never in a loop.
 
 ### Updating neuroflow from the band
 
-As an interactive session starts, the mod checks in the background whether a newer neuroflow is published, so the
+As a terminal session starts, the mod checks in the background whether a newer neuroflow is published, so the
 first prompt never waits: it runs `plugin_update.py --json` from the [neuroflow-core skill](../skills/neuroflow-core/SKILL.md),
 which reads the version in neuroflow's public `plugin.json` on GitHub. That is one read; nothing about you or the
 project is sent, so it needs no yes ([charter](#privacy-and-data-movement) rule 16 is about what leaves). It does not
 run in a headless run, with `band: off` or where the mod stays off; `update_check: off` in `~/.neuroflow/user.yaml`,
-Claude Code's `DISABLE_AUTOUPDATER` or `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` switch it off, and a development
-copy (a git checkout) is never checked.
+Claude Code's `DISABLE_UPDATES`, `DISABLE_AUTOUPDATER` or `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` switch it off,
+and a development copy (a git checkout) is never checked.
 
 When a newer version is out, the band shows `↑ neuroflow 0.2.36 is out — you run 0.2.35` with `u: update`, right
 before the version notice. It is a warning, so a quiet band shows it too. `u` (after ^X Tab), or Enter on its row on
@@ -206,26 +206,31 @@ shows its plan before it writes anything.* On *Update*:
 1. **Install** — the band shows `↻ updating neuroflow to 0.2.36…` while `plugin_update.py --apply` has Claude Code
    install it (`claude plugin update neuroflow@neuroflow`). It never approves anything for you: a marketplace that
    asks to approve a command is left to `/plugin`. If the update does not run, a toast says why
-   (`neuroflow: the update did not run — …`) and the notice comes back.
-2. **Reload** — the mod runs `/reload-plugins`; when Claude Code does not let it, it puts `/reload-plugins` in the
-   prompt for your Enter and says so in a toast. Until the new version is loaded, the band shows
-   `↑ neuroflow 0.2.36 is installed — u: reload`, and `u` puts `/reload-plugins` in the prompt. Restarting Claude
-   Code does the same.
-3. **Migrate** — once the new version is loaded, after the reload or a restart, `/neuroflow:migrate` starts
-   (`neuroflow 0.2.36 is loaded — /neuroflow:migrate starts; it shows its plan first`), or goes into the prompt for
-   your Enter when Claude Code does not let the mod start it. It shows its plan and asks before every write, as
-   always. When Claude Code finds nothing newer to install than the version already running, the mod starts it right
-   after the install step.
+   (`neuroflow: the update did not run — …`) and the notice comes back. When Claude Code finds nothing newer than the
+   version already running, the marketplace neuroflow is installed from does not offer 0.2.36 yet: the band says so,
+   no `/neuroflow:migrate` starts, and the mod does not offer that version again (a newer one shows again).
+2. **Reload** — the mod runs `/reload-plugins`. When Claude Code does not let it, the mod leaves the prompt alone,
+   since you may be typing there: a toast asks you to press `u` on the band, which puts `/reload-plugins` in the
+   prompt, or to type it, or to restart Claude Code. Until the new version is loaded, the band shows
+   `↑ neuroflow 0.2.36 is installed — u: reload`.
+3. **Migrate** — once the new version is loaded, after the reload or a restart, `/neuroflow:migrate` starts in the
+   project where you said yes (`neuroflow 0.2.36 is loaded — /neuroflow:migrate starts; it shows its plan first`).
+   It shows its plan and asks before every write, as always. When the mod cannot start it, a toast asks you to type
+   `/neuroflow:migrate`, and the band's `m: migrate` offers it while the project is behind.
 
-The mod keeps the step it is on across the reload or a restart, in its own store; an install that never finished is
-forgotten after 10 minutes, any other step after a day. Without the mod, `/neuroflow:migrate --update` does the
-install and asks you to reload and migrate ([`/migrate`](../commands/migrate.md#with-update)).
+The mod keeps the step it is on across the reload or a restart, in its own store, with the project where you said
+yes: a session in another project leaves it. An install that never finished is forgotten after 10 minutes, any other
+step after a day. A reload or a restart while the band says `↻ updating…` clears that line; if the version you said
+yes to is then running, `/neuroflow:migrate` starts. Without the mod, `/neuroflow:migrate --update` does the install
+and asks you to reload and migrate ([`/migrate`](../commands/migrate.md#with-update)).
 
 With `auto_migrate: on` in your `~/.neuroflow/user.yaml` — off by default; `/neuroflow:migrate` asks once at its end,
-and the [app](../commands/app.md)'s Settings has the switch — the mod starts `/neuroflow:migrate` as an interactive
+and the [app](../commands/app.md)'s Settings has the switch — the mod starts `/neuroflow:migrate` as a terminal
 session starts in a project that is behind the running neuroflow, with the toast
 `neuroflow: auto_migrate is on — /neuroflow:migrate starts; it shows its plan first`: once per session and project,
-never in a headless run. One guard covers both ways in, so the update and `auto_migrate` never start it twice. Without
+never in a headless run. A neuroflow command already running as the session starts (`claude "/neuroflow:ideation"`)
+does it through its own prose, so the mod does not start a second one, and a `/neuroflow:migrate` you run yourself
+counts for the session. One guard covers both ways in, so the update and `auto_migrate` never start it twice. Without
 the mod, your first neuroflow command does the same (neuroflow-core → Command lifecycle, step 3).
 
 ---

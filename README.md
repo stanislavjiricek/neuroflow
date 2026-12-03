@@ -22,7 +22,7 @@
 <a id="whats-new"></a>
 ## What's new in 0.2.36
 
-- **Updates in one key** — when a newer neuroflow is out, the band above the prompt says so; ^X Tab, then `u`, has Claude Code install it, reloads the plugins and starts [`/migrate`](commands/migrate.md), which shows its plan first — without the mod, `/neuroflow:migrate --update` does the same
+- **Updates in one key** — when a newer neuroflow is out, the band above the prompt says so; ^X Tab, then `u`, has Claude Code install it, reloads the plugins and starts [`/migrate`](commands/migrate.md), which shows its plan first — without the mod, `/neuroflow:migrate --update` installs it and then asks you to reload and run `/neuroflow:migrate`
 - **`auto_migrate`** — a personal setting, off by default: [`/migrate`](commands/migrate.md) starts on its own when a project is on an older neuroflow, with its plan and every yes as always
 - **0.2.35: meetings keep their promises** — every tension comes up at the one meeting it is for, and every task a team meeting makes lands in that team's hive
 

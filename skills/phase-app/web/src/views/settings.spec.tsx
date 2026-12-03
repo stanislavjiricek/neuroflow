@@ -69,7 +69,10 @@ describe('Settings → Updates', () => {
     expect(options('update_check')).toEqual(['On (default)', 'Off'])
     expect(radio('auto_migrate', 'off').checked).toBe(true)
     expect(radio('update_check', 'on').checked).toBe(true)
-    expect(host.textContent).toContain('/neuroflow:migrate starts as a session starts in a project on an older neuroflow; it shows its plan first.')
+    // when each starts: with the mod as a terminal session starts, and without it at the first neuroflow command
+    expect(host.textContent).toContain('/neuroflow:migrate starts first in a project on an older neuroflow — with the neuroflow mod as a terminal session starts, otherwise at your first neuroflow command; it shows its plan first.')
+    expect(host.textContent).toContain('At the first neuroflow command of a session (and, with the neuroflow mod, as a terminal session starts) neuroflow asks GitHub which version is published; it sends nothing about you or your projects.')
+    expect(host.textContent).not.toContain('Once a session')
   })
 
   it('a pick is shown at once, written as {user: {key: value}}, and read back from the server', async () => {

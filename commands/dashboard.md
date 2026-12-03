@@ -40,7 +40,7 @@ again. On the now tab an action is Enter on its row, never a letter, and asks fi
 safe answer on top — the pane holds the keys while the person may be typing for the prompt, so an Enter right after
 another key does nothing and `j` and `k` start on the tab's own name: keeping or dropping a drafted decision, syncing
 the flowie, preparing or closing a meeting, updating neuroflow when a newer one is out (the band's `u`: the install,
-the reload, then `/neuroflow:migrate`), and `/neuroflow:migrate` when the project is behind the installed
+the reload, then `/neuroflow:migrate`; the mod checks for one only while the band is on), and `/neuroflow:migrate` when the project is behind the installed
 neuroflow — also next to the `Update` line, under the title on every tab. While a flowie sync of the mod's waits (a wellbeing check-in on the band),
 migrate puts `/neuroflow:migrate` in the prompt instead: sent with Esc and then Enter, it waits for the sync, so its
 pull finds the flowie clean. The tasks tab shows the Tasks section below; on it `b` opens the boards
