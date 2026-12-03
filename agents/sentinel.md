@@ -171,7 +171,7 @@ Only after the user agrees, issue by issue:
 
 Never automatic:
 - The project registry (S9): two cards are folded by `/neuroflow:migrate` (it asks which values stay, and pushes to a hive only after a yes); a pointer, a `blocked_by` or a `project:` is fixed where it lives, with the person.
-- An older or missing `plugin_version` (NF2): suggest `/neuroflow:migrate`, which records the version when it brings the project up to date, and checks the flowie and the hive in the same run. Never set the version by hand — that silences the update notice while the formats stay old
+- An older or missing `plugin_version` (NF2): suggest `/neuroflow:migrate`, which records the version when it brings the project up to date, and checks the flowie and the hive in the same run. Never set the version by hand — that silences the version notice while the formats stay old
 - Frozen preregistration files and `preregistration/status.md` (NF3, S3) — freezing and unfreezing are a person's actions; changes go to `deviations.md`. Never write `set_by: person`.
 - Sensitive information (NF8, S5) — sentinel only surfaces findings. The user decides whether to redact, remove, or confirm each item.
 

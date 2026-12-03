@@ -1,7 +1,7 @@
 // Settings: the app's own preferences (theme, density, aliases), saved to the flowie's app settings;
 // then Updates, two choices of this machine's ~/.neuroflow/user.yaml the app writes (auto_migrate,
 // update_check); then the person's other preferences and consents from user.yaml, read-only, each
-// with the way to change it. A consent is never changed from the app. A shared screen never sees
+// with the way to change it. Settings never changes a consent. A shared screen never sees
 // any of it: /api/settings answers 403 there.
 
 import { useState } from 'preact/hooks'
@@ -77,10 +77,10 @@ export function Updates({ user }: { user: SettingsData['user'] }) {
     <>
       <Choice name="auto_migrate" label={USER_KEYS['auto_migrate']!.label} value={updateChoice('auto_migrate', user['auto_migrate'])}
         options={[{ id: 'off', label: 'Off (default)' }, { id: 'on', label: 'On' }]} onPick={v => void saveUpdateKey('auto_migrate', v)} />
-      <p class="ap-quiet">When on, <span class="ap-mono">/neuroflow:migrate</span> starts as a session starts in a project on an older neuroflow; it shows its plan first.</p>
+      <p class="ap-quiet">When on, <span class="ap-mono">/neuroflow:migrate</span> starts first in a project on an older neuroflow — with the neuroflow mod as a terminal session starts, otherwise at your first neuroflow command; it shows its plan first.</p>
       <Choice name="update_check" label={USER_KEYS['update_check']!.label} value={updateChoice('update_check', user['update_check'])}
         options={[{ id: 'on', label: 'On (default)' }, { id: 'off', label: 'Off' }]} onPick={v => void saveUpdateKey('update_check', v)} />
-      <p class="ap-quiet">Once a session, neuroflow asks GitHub which version is published and sends nothing about you or your projects. Both choices are saved to this machine’s <span class="ap-mono">~/.neuroflow/user.yaml</span>.</p>
+      <p class="ap-quiet">At the first neuroflow command of a session (and, with the neuroflow mod, as a terminal session starts) neuroflow asks GitHub which version is published; it sends nothing about you or your projects. Both choices are saved to this machine’s <span class="ap-mono">~/.neuroflow/user.yaml</span>.</p>
     </>
   )
 }
@@ -182,7 +182,7 @@ export function Settings(_: { peek?: boolean }) {
                 <Updates user={settings.user} />
               </Section>
               <Section label="Consents">
-                <p class="ap-quiet">Consents are yours to give in Claude Code, where neuroflow asks and explains. The app shows them and never changes them.</p>
+                <p class="ap-quiet">Consents are yours to give in Claude Code, where neuroflow asks and explains. Settings shows them and never changes them.</p>
                 {table(consents)}
               </Section>
               <Section label="Preferences in ~/.neuroflow/user.yaml">
