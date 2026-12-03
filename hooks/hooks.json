@@ -34,13 +34,18 @@
           },
           {
             "type": "command",
-            "command": "in=$(cat); f=$(printf '%s' \"$in\" | jq -r '.tool_input.file_path // empty' 2>/dev/null); [ -n \"$f\" ] || f=$(printf '%s' \"$in\" | python -c \"import sys,json;print(json.load(sys.stdin).get('tool_input',{}).get('file_path',''))\" 2>/dev/null); f=$(printf '%s' \"$f\" | tr '\\\\' '/'); case \"$f\" in */.neuroflow/flowie/*) h=\"${f%%/.neuroflow/*}/.neuroflow\"; d=\"$h/flowie\"; g=\"$d/.git\"; r=\"${f#\"$d\"/}\"; case \"$r\" in integrations.json|*/integrations.json|.git/*) ;; *) if [ -d \"$g\" ]; then export GIT_TERMINAL_PROMPT=0 GCM_INTERACTIVE=never; e=; if [ -d \"$g/rebase-merge\" ] || [ -d \"$g/rebase-apply\" ] || [ -f \"$g/MERGE_HEAD\" ]; then e=\"skipped (rebase or merge in progress)\"; elif git -C \"$d\" check-ignore -q -- \"$r\"; then :; elif [ -n \"$(git -C \"$d\" diff --name-only --diff-filter=U 2>/dev/null)\" ]; then e=\"skipped (unresolved conflict; /flowie --sync)\"; elif lp=\"$CLAUDE_PLUGIN_ROOT/skills/phase-flowie/scripts/local_paths.py\"; py=; for c in python3 python; do \"$c\" -c 'import sys; sys.exit(sys.version_info[0] != 3)' >/dev/null 2>&1 && { py=$c; break; }; done; [ -n \"$CLAUDE_PLUGIN_ROOT\" ] && [ -f \"$lp\" ] && [ -n \"$py\" ] && \"$py\" \"$lp\" --json -- \"$f\" 2>/dev/null | grep -q '\"kind\"'; then e=\"skipped (machine-local path; /flowie --sync)\"; else { git -C \"$d\" add -- \"$r\" && { git -C \"$d\" diff --cached --quiet -- \"$r\" || git -C \"$d\" commit -q -m \"sync: auto $r\" -- \"$r\"; }; } >/dev/null 2>&1 || e=\"commit failed\"; if git -C \"$d\" pull --rebase --autostash -q >/dev/null 2>&1; then git -C \"$d\" push -q >/dev/null 2>&1 || e=\"${e:-push failed}\"; u=$(git -C \"$d\" diff --name-only --diff-filter=U 2>/dev/null | tr '\\n' ' '); [ -n \"$u\" ] && e=\"${e:-autostash conflict in ${u% } (/flowie --sync)}\"; else { [ -d \"$g/rebase-merge\" ] || [ -d \"$g/rebase-apply\" ]; } && git -C \"$d\" rebase --abort >/dev/null 2>&1; e=\"${e:-pull failed}\"; fi; fi; [ -z \"$e\" ] || printf '%s %s: %s\\n' \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\" \"$e\" \"$r\" >> \"$h/flowie-sync.log\"; fi;; esac;; esac; true",
-            "timeout": 30
-          },
-          {
-            "type": "command",
             "command": "in=$(cat); f=$(printf '%s' \"$in\" | python -c \"import sys,json;print(json.load(sys.stdin).get('tool_input',{}).get('file_path',''))\" 2>/dev/null); f=$(printf '%s' \"$f\" | tr '\\\\' '/'); case \"$f\" in */paradigm/*.py|*.psyexp) python \"${CLAUDE_PLUGIN_ROOT}/skills/phase-experiment/scripts/psychopy_audit.py\" \"$f\" --hook 2>/dev/null;; esac; true",
             "timeout": 15
+          }
+        ]
+      },
+      {
+        "matcher": "Edit|Write|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "in=$(cat); case \"$in\" in *flowie*) s=\"$CLAUDE_PLUGIN_ROOT/skills/phase-flowie/scripts/flowie_autosync.py\"; if [ -n \"$CLAUDE_PLUGIN_ROOT\" ] && [ -f \"$s\" ]; then for c in python3 python; do \"$c\" -c 'import re, sys; sys.exit(sys.version_info < (3, 8))' >/dev/null 2>&1 && { printf '%s' \"$in\" | \"$c\" \"$s\" >/dev/null 2>&1; break; }; done; fi;; esac; true",
+            "timeout": 30
           }
         ]
       }
