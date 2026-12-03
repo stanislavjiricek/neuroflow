@@ -70,6 +70,10 @@ USER_KEYS = {
     "app_live": "list",  # the hives (org/repo) this person allows live sync for (neuroflow-core → Live sync)
     "app_live_all": "list",  # the hives where everything this person changes leaves on its own (Live sync)
     "app_hives": ("project", "all"),  # inside a project: only the project's hives (default), or every joined hive
+    # neuroflow-core → Personal layer: start /neuroflow:migrate when a project is behind (absent = off), and ask GitHub
+    # which neuroflow is published at a session's first command (absent = on); Settings → Updates writes both
+    "auto_migrate": ("on", "off"),
+    "update_check": ("on", "off"),
     "glias": "read-only",  # the person's glias ([{name, repo}]): shown, never written by the app (/neuroflow:glia --new)
 }
 # `glias:` in user.yaml (neuroflow-core → glia): a glia's name, and its repository as org/repo or a git URL

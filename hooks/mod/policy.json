@@ -61,6 +61,7 @@
   "stateWrites": [
     "neuroflow.activeCommand",
     "neuroflow.appBridge",
+    "neuroflow.autoMigrated",
     "neuroflow.bandHidden",
     "neuroflow.boardLevel",
     "neuroflow.boardPick",
@@ -93,6 +94,7 @@
     "neuroflow.statusAlerts",
     "neuroflow.taskView",
     "neuroflow.turnWrites",
+    "neuroflow.update",
     "neuroflow.wellbeingCheck",
     "neuroflow.wikiCards",
     "neuroflow.wikiIndex",

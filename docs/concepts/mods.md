@@ -70,7 +70,7 @@ and 24 rows over SSH.
 <span class="b">&gt;</span> <span class="nf-caret"></span>
 <span class="dim">────────────────────────────────────────────────────────────────────────────────</span>
 <span class="dim">  neuroflow: <span class="g">⚠</span> Abstract deadline tomorrow</span>      <span class="dim">neuroflow · data-analyze · critic</span></div>
-<figcaption>The band above the prompt names the most urgent item on one row, after the ring mark — with the default <code>band: quiet</code> one item and <code>+N more</code> for the rest (<code>normal</code> shows two where they fit) — then <code>d: dashboard</code> and <code>x: hide today</code>. Its keys work once ^X Tab has given it the keyboard, and until you have done that three times it says so wherever the row has room for the item beside it — ahead of a second item and of the keys' long words. An item's own keys, such as a meeting's <code>p: prepare</code> and <code>o: notes</code>, appear when it is first; the version notice's <code>m: migrate</code> appears whenever the notice is shown. On an 80-column terminal the keys take their short words (<code>x: hide</code>, <code>+2</code>) to keep that hint, or when they would crowd the item out; beside a meeting's keys there is no room left for the hint. While a check-in still waits to sync to your flowie, a key puts its command in the prompt instead: press Esc and then Enter, and the sync runs first. The status line speaks only about exceptions; the footer names the phase and the mode.</figcaption>
+<figcaption>The band above the prompt names the most urgent item on one row, after the ring mark — with the default <code>band: quiet</code> one item and <code>+N more</code> for the rest (<code>normal</code> shows two where they fit) — then <code>d: dashboard</code> and <code>x: hide today</code>. Its keys work once ^X Tab has given it the keyboard, and until you have done that three times it says so wherever the row has room for the item beside it — ahead of a second item and of the keys' long words. An item's own keys, such as a meeting's <code>p: prepare</code> and <code>o: notes</code>, appear when it is first; the version notice's <code>m: migrate</code> and the update notice's <code>u: update</code> appear whenever their notice is shown. On an 80-column terminal the keys take their short words (<code>x: hide</code>, <code>+2</code>) to keep that hint, or when they would crowd the item out; beside a meeting's keys there is no room left for the hint. While a check-in still waits to sync to your flowie, a key puts its command in the prompt instead: press Esc and then Enter, and the sync runs first. The status line speaks only about exceptions; the footer names the phase and the mode.</figcaption>
 </figure>
 
 <figure class="nf-shot">
@@ -146,7 +146,7 @@ pause  logs  <span class="nf-key"><i>j:</i> ▾</span>  <span class="nf-key"><i>
 | Feature | What you see | Needs |
 |---|---|---|
 | Views | `/neuroflow:dashboard` opens a pane (now — every band item with its action —, phase map, deadlines, integrity, open tasks at every level, the autoresearch loop); `/neuroflow:phase` opens a picker (arrows and Enter, or a click); `/neuroflow:tasks` the task boards of the project, your flowie and each hive, the digits picking the level (team tasks you took marked ⬡); `/neuroflow:glia` the glia pane (rules, queue, recent jobs, limits); `/neuroflow:meeting --live` a pane beside the prompt for the running meeting; `/neuroflow:paper --auto status`, `/neuroflow:paper --xray view` and `/neuroflow:wiki --review` open panes for the living paper, the paper X-ray and the wiki review queue. Each opens holding the keyboard ([Keyboard and SSH](#keyboard-and-ssh)) — the live meeting pane beside the prompt, so your notes go on — and lays itself out for the width and height it gets | — |
-| Band, status line, footer | One line above the prompt when something needs attention (a deadline, a meeting of the project, your flowie or a hive — the next one within a day with `· N to report`: the tasks in the `meeting` column of the levels its `--prepare` reads and the tensions waiting for it —, a drafted decision, a loop being driven, a request from the [app](../commands/app.md), a plugin update the project has not been [migrated](../upgrading.md) to, what's new for three days after an update (`◌ neuroflow X · what's new — /news`, until you run [`/news`](../commands/news.md)), a flowie sync of the mod's that is pending or did not go through, a [wiki consolidation](memory.md#consolidation) that is due); a status line that speaks only about exceptions; `neuroflow · phase · mode` in the footer | `band` |
+| Band, status line, footer | One line above the prompt when something needs attention (a deadline, a meeting of the project, your flowie or a hive — the next one within a day with `· N to report`: the tasks in the `meeting` column of the levels its `--prepare` reads and the tensions waiting for it —, a drafted decision, a loop being driven, a request from the [app](../commands/app.md), a newer neuroflow published than the one you run (`↑ neuroflow X is out — you run Y`, [`u` updates it](#updating-neuroflow-from-the-band)), a plugin update the project has not been [migrated](../upgrading.md) to, what's new for three days after an update (`◌ neuroflow X · what's new — /news`, until you run [`/news`](../commands/news.md)), a flowie sync of the mod's that is pending or did not go through, a [wiki consolidation](memory.md#consolidation) that is due); a status line that speaks only about exceptions; `neuroflow · phase · mode` in the footer | `band` |
 | Instant answers | `/neuroflow:doctor`, `/neuroflow:phase <name>`, `/neuroflow:app` (with `--status`, `--stop` or `--screen`), `idea: …` and live note capture answered in code, with no model turn | — |
 | Bookkeeping | Missing session lines and `flow.md` rows filled after a command's turn and marked `(auto)`; a decision drafted when a command logged none, kept only on your key press | `runtime: on` |
 | Integrity | The guards below; freezing, verifying and unfreezing the preregistration from the dashboard; frozen files re-hashed at start | `guards: enforce` to deny |
@@ -187,6 +187,52 @@ starts — and writes each attempt and its outcome as a line of `~/.neuroflow/fl
 through stays on the band, pointing at `/neuroflow:flowie --sync`; it is tried again when something new is saved or in
 the next session, never in a loop.
 
+### Updating neuroflow from the band
+
+As a terminal session starts, the mod checks in the background whether a newer neuroflow is published, so the
+first prompt never waits: it runs `plugin_update.py --json` from the [neuroflow-core skill](../skills/neuroflow-core/SKILL.md),
+which reads the version in neuroflow's public `plugin.json` on GitHub. That is one read; nothing about you or the
+project is sent, so it needs no yes ([charter](#privacy-and-data-movement) rule 16 is about what leaves). It does not
+run in a headless run, with `band: off` or where the mod stays off; `update_check: off` in `~/.neuroflow/user.yaml`,
+Claude Code's `DISABLE_UPDATES`, `DISABLE_AUTOUPDATER` or `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` switch it off,
+and a development copy (a git checkout) is never checked.
+
+When a newer version is out, the band shows `↑ neuroflow 0.2.36 is out — you run 0.2.35` with `u: update`, right
+before the version notice. It is a warning, so a quiet band shows it too. `u` (after ^X Tab), or Enter on its row on
+the dashboard's now tab, asks first in Claude Code's question dialog, *Not now* on top: *Update neuroflow 0.2.35 →
+0.2.36 now? Claude Code installs it (claude plugin update), the plugins reload, then /neuroflow:migrate runs — it
+shows its plan before it writes anything.* On *Update*:
+
+1. **Install** — the band shows `↻ updating neuroflow to 0.2.36…` while `plugin_update.py --apply` has Claude Code
+   install it (`claude plugin update neuroflow@neuroflow`). It never approves anything for you: a marketplace that
+   asks to approve a command is left to `/plugin`. If the update does not run, a toast says why
+   (`neuroflow: the update did not run — …`) and the notice comes back. When Claude Code finds nothing newer than the
+   version already running, the marketplace neuroflow is installed from does not offer 0.2.36 yet: a toast says so,
+   no `/neuroflow:migrate` starts, and the mod does not offer that version again (a newer one shows again).
+2. **Reload** — the mod runs `/reload-plugins`. When Claude Code does not let it, the mod leaves the prompt alone,
+   since you may be typing there: a toast asks you to press `u` on the band, which puts `/reload-plugins` in the
+   prompt, or to type it, or to restart Claude Code. Until the new version is loaded, the band shows
+   `↑ neuroflow 0.2.36 is installed — u: reload`.
+3. **Migrate** — once the new version is loaded, after the reload or a restart, `/neuroflow:migrate` starts in the
+   project where you said yes (`neuroflow 0.2.36 is loaded — /neuroflow:migrate starts; it shows its plan first`).
+   It shows its plan and asks before every write, as always. When the mod cannot start it, a toast asks you to type
+   `/neuroflow:migrate`, and the band's `m: migrate` offers it while the project is behind.
+
+The mod keeps the step it is on across the reload or a restart, in its own store, with the project where you said
+yes: a session in another project leaves it. An install that never finished is forgotten after 10 minutes, any other
+step after a day. A reload or a restart while the band says `↻ updating…` clears that line; if the version you said
+yes to is then running, `/neuroflow:migrate` starts. Without the mod, `/neuroflow:migrate --update` does the install
+and asks you to reload and migrate ([`/migrate`](../commands/migrate.md#with-update)).
+
+With `auto_migrate: on` in your `~/.neuroflow/user.yaml` — off by default; `/neuroflow:migrate` asks once at its end,
+and the [app](../commands/app.md)'s Settings has the switch — the mod starts `/neuroflow:migrate` as a terminal
+session starts in a project that is behind the running neuroflow, with the toast
+`neuroflow: auto_migrate is on — /neuroflow:migrate starts; it shows its plan first`: once per session and project,
+never in a headless run. A neuroflow command already running as the session starts (`claude "/neuroflow:ideation"`)
+does it through its own prose, so the mod does not start a second one, and a `/neuroflow:migrate` you run yourself
+counts for the session. One guard covers both ways in, so the update and `auto_migrate` never start it twice. Without
+the mod, your first neuroflow command does the same (neuroflow-core → Command lifecycle, step 3).
+
 ---
 
 ## Keyboard and SSH
@@ -223,7 +269,7 @@ dashboard while the band keeps the keys (seen on Claude Code 2.1.306, locally an
 
 A pane holds the keys while you may think you are typing into the prompt, so no letter in a pane writes, consents or
 starts a model turn (the boards' `t` only puts a command in the prompt). Every action on the dashboard's now tab and its Update line — keeping or dropping a drafted
-decision, migrating, a flowie sync, a meeting's prepare, notes or close, stopping a driven loop —, a move on a project
+decision, updating neuroflow, migrating, a flowie sync, a meeting's prepare, notes or close, stopping a driven loop —, a move on a project
 or flowie board, accepting or skipping a wiki card, accepting or rejecting an X-ray finding, syncing the living paper,
 and freezing or unfreezing the preregistration is Enter on its button — Tab, `j` or `k` put the highlight there — and
 asks first in Claude Code's question dialog, the safe answer on top, so a stray Enter there answers no; after a no the
@@ -251,7 +297,7 @@ the keys, so a number you type into the prompt ("2026", "128 channels") never pr
 
 | View | Its keys |
 |---|---|
-| Band | `d` dashboard (opens on now, on loop while a loop is driven; the band keeps the keys) · `x` hide today, not today, stop a driven loop or a note capture, dismiss a request from the app · Enter on `Enter: run` puts the app's request in the prompt for you to send · `p` prepare and `o` notes for a meeting soon · `c` close a meeting left open · `m` migrate · `i` what's new (`/neuroflow:news`) · `w` review wiki cards · `s` sync the flowie · `y` keep and `n` drop a drafted decision · the wellbeing check-in is a field: ^X Tab lands in it |
+| Band | `d` dashboard (opens on now, on loop while a loop is driven; the band keeps the keys) · `x` hide today, not today, stop a driven loop or a note capture, dismiss a request from the app · Enter on `Enter: run` puts the app's request in the prompt for you to send · `p` prepare and `o` notes for a meeting soon · `c` close a meeting left open · `u` update neuroflow when a newer one is out (after a yes; then the reload and `/neuroflow:migrate` — while a reload waits, `u` puts `/reload-plugins` in the prompt) · `m` migrate · `i` what's new (`/neuroflow:news`) · `w` review wiki cards · `s` sync the flowie · `y` keep and `n` drop a drafted decision · the wellbeing check-in is a field: ^X Tab lands in it |
 | Dashboard | `1` now · `2` phase · `3` deadlines · `4` integrity · `5` tasks · `6` loop · `h` `l` · `r` · `q`; on phase `g` go to a phase; on integrity `v` verify, and Enter on freeze or unfreeze, each after a yes; on tasks `b` the boards. On now every action is Enter on its row, after a yes; `j` and `k` walk the rows from the tab's own name |
 | Task boards | `1`–`9` level · `h` `j` `k` `l` or Tab to a card, `j` past a column's fifth to its next five · Enter picks it (▸), Enter on a column moves it — after a yes at project and flowie level, into the prompt for you to send at a hive's and for a team task (⬡) · on a hive's board, `t` takes the picked card onto your flowie board (into the prompt for you to send) · `x` cancel · `r` · `q` |
 | Phase picker | Down or Enter opens the list · the arrows move · a letter jumps to the phases that start with it · Enter switches after a yes · Esc closes (no `q`) |

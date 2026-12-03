@@ -137,6 +137,14 @@ Claude, and what Claude cannot settle comes to you as a conflict card; your work
   sets none. The name stays the label screen readers read.
 - **Health** lists the newest commits waiting to come in and to go out for each repository; its messages name the
   repository, never a folder on your disk.
+- **Settings** keeps the app's look, aliases and notifications in your flowie, and under **Updates** two choices of
+  this machine's `~/.neuroflow/user.yaml`: *Migrate on its own when a project is behind* (`auto_migrate`, off by
+  default: when on, [`/neuroflow:migrate`](migrate.md) starts first in a project on an older neuroflow — with the
+  neuroflow mod as a terminal session starts, otherwise at your first neuroflow command; it shows its plan first) and
+  *Check for a newer neuroflow* (`update_check`, on by default: at the first neuroflow command of a session, and with
+  the neuroflow mod as a terminal session starts, neuroflow asks GitHub which version is published; it sends nothing
+  about you or your projects). Settings shows your consents and other preferences read-only, each with how to change
+  it. On a shared screen nothing of `user.yaml` shows, and nothing is written to it.
 
 ## Lab ops
 

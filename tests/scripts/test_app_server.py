@@ -226,6 +226,51 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.post("/api/settings", {"user": {"app_live": ["not a repo"]}})[0], 400)
         self.post("/api/settings", {"user": {"app_live": []}})
 
+    def test_settings_write_auto_migrate_and_update_check_as_on_or_off(self) -> None:
+        """The Updates section of Settings: absent reads as null (the app shows the default), on/off are merged into user.yaml as
+        one line each, its line ends kept; any other value, and a shared screen, change nothing."""
+        path = self.home / ".neuroflow" / "user.yaml"
+        original = path.read_bytes()
+        self.addCleanup(path.write_bytes, original)
+        path.write_bytes(b"flowie_handle: ana\r\nhives: [example-lab/hive]\r\n# a comment the person wrote\r\n")
+        status, settings = self.get("/api/settings")
+        self.assertEqual(status, 200)
+        self.assertEqual((settings["user"]["auto_migrate"], settings["user"]["update_check"]), (None, None))
+        self.assertEqual(settings["user_keys"]["auto_migrate"], ["on", "off"])
+        self.assertEqual(settings["user_keys"]["update_check"], ["on", "off"])
+
+        status, written = self.post("/api/settings", {"user": {"update_check": "off", "auto_migrate": "on"}})
+        self.assertEqual((status, written), (200, {"settings": False, "user": ["auto_migrate", "update_check"]}))
+        user = self.get("/api/settings")[1]["user"]
+        self.assertEqual((user["auto_migrate"], user["update_check"]), ("on", "off"))
+        text = path.read_bytes()
+        self.assertIn(b"flowie_handle: ana\r\n", text, "merged, never replaced")
+        self.assertIn(b"# a comment the person wrote\r\n", text)
+        self.assertIn(b"auto_migrate: on\r\n", text)
+        self.assertIn(b"update_check: off\r\n", text)
+        self.assertNotIn(b"\n", text.replace(b"\r\n", b""), "the file's CRLF line ends are kept")
+
+        self.assertEqual(self.post("/api/settings", {"user": {"auto_migrate": "off", "update_check": "on"}})[0], 200)
+        text = path.read_bytes().decode("utf-8")
+        self.assertEqual((text.count("auto_migrate:"), text.count("update_check:")), (1, 1), "a key is rewritten in place")
+        self.assertIn("auto_migrate: off", text)
+        self.assertIn("update_check: on", text)
+
+        before = path.read_bytes()
+        for bad in ("yes", "true", "ON", "", None, True, ["on"], {"on": 1}):
+            for key in ("auto_migrate", "update_check"):
+                status, error = self.post("/api/settings", {"user": {key: bad}})
+                self.assertEqual(status, 400, (key, bad))
+                self.assertIn("on, off", error["error"])
+        screen = fx.Client(self.port, self.token, app_server.register_context(self.home, self.world["project"], True))
+        self.assertEqual(screen.post("/api/settings", {"user": {"auto_migrate": "on"}})[0], 403)
+        self.assertEqual(screen.get("/api/settings")[0], 403)
+        self.assertEqual(path.read_bytes(), before, "a refused write leaves user.yaml as it was")
+
+        path.write_bytes(original.replace(b"hives:", b"auto_migrate: yes\nhives:"))
+        self.assertEqual(self.get("/api/settings")[1]["user"]["auto_migrate"], "yes",
+                         "a hand-written value comes back as written: the app reads yes as on, as the scripts do")
+
     # ── writes ──
 
     def test_task_add_edit_move_at_project_level_stay_local(self) -> None:

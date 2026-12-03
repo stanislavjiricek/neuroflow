@@ -269,11 +269,16 @@ export function makeFixtures(today: string, commands: CommandInfo[] = SAMPLE_COM
 
   const settings: WireSettings = {
     settings: { theme: 'system', density: 'comfortable', aliases: { ica: 'Run ICA for', qc: 'QC report for' }, inbox: { done: [], snoozed: {} } },
-    user: { default_mode: 'critic', task_finish: 'learn', wiki_auto: 'off', app_presence: 'off', app_live: [], glias: ['glia-nightly', 'glia-lit'] },
+    // auto_migrate and update_check are not in this user.yaml: the server answers null, and Settings shows the defaults
+    user: {
+      default_mode: 'critic', task_finish: 'learn', wiki_auto: 'off', app_presence: 'off', app_live: [],
+      auto_migrate: null, update_check: null, glias: ['glia-nightly', 'glia-lit'],
+    },
     flowie: true,
     user_keys: {
       default_mode: ['teacher', 'executor', 'critic'], task_finish: ['learn', 'meeting', 'done', 'ask'],
-      wiki_auto: ['ask', 'off'], app_presence: ['on', 'off'], app_live: 'list', glias: 'read-only',
+      wiki_auto: ['ask', 'off'], app_presence: ['on', 'off'], app_live: 'list',
+      auto_migrate: ['on', 'off'], update_check: ['on', 'off'], glias: 'read-only',
     },
     machines: [{ label: 'lab-server', ssh: 'labsrv' }, { label: 'hpc', ssh: 'hpc1' }],
     machines_ignored: [],

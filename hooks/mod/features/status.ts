@@ -8,6 +8,12 @@
 //    news.py --state says whether it is due, and the band (views.tsx) shows its line until /neuroflow:news runs or the
 //    window ends. news.py is the one home of the rule; with runtime on it also records news_seen or news_since
 //    (--write), and the prose step records them otherwise.
+//  - The update notice (neuroflow-core → Command lifecycle, step 3): as an interactive session starts in a project,
+//    plugin_update.py says whether a newer neuroflow is published, and the band (views.tsx) offers it on `u`. A
+//    moment after the start — never inside it, where $.command.run rejects — an update the person said yes to that
+//    is now loaded starts /neuroflow:migrate in the project where they said it (lib/update.ts), and so does
+//    auto_migrate in ~/.neuroflow/user.yaml for a project on an older neuroflow when no neuroflow command runs yet:
+//    once per project and session, the migrate's plan and every yes as always.
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On } from 'claude-code'
 
@@ -15,11 +21,36 @@ import type { NfNews, NfSnapshot } from '../../../types'
 import type { NfIo } from '../lib/io'
 import type { NfOptions } from '../lib/options'
 import { mayWrite } from '../lib/options'
+import { fold } from '../lib/paths'
+import { versionNotice } from '../lib/project'
 import { parseJson, runScript } from '../lib/scripts'
+import {
+  AFTER_START_MS,
+  CHECK_TIMEOUT_MS,
+  MIGRATE_COMMAND,
+  UPDATE_PENDING,
+  UPDATE_SCRIPT,
+  UPDATE_TOAST,
+  UPDATE_UNAVAILABLE,
+  asPending,
+  pendingAction,
+  pendingIn,
+  projectBehind,
+  readUserYaml,
+  runningVersion,
+  shownNotice,
+  updateFromCheck,
+  userKeyOn,
+} from '../lib/update'
+import type { UpdateCheck } from '../lib/update'
 
 const scopeAtom = atom({ plugin: 'neuroflow', key: 'scope' } as const, null)
 const degradedAtom = atom({ plugin: 'neuroflow', key: 'degraded' } as const, [])
 const newsAtom = atom({ plugin: 'neuroflow', key: 'news' } as const, null)
+const updateAtom = atom({ plugin: 'neuroflow', key: 'update' } as const, null)
+const autoMigratedAtom = atom({ plugin: 'neuroflow', key: 'autoMigrated' } as const, [])
+const snapshotAtom = atom({ plugin: 'neuroflow', key: 'snapshot' } as const, null)
+const activeCommandAtom = atom({ plugin: 'neuroflow', key: 'activeCommand' } as const, null)
 
 export const NEWS_SCRIPT = 'skills/neuroflow-core/scripts/news.py'
 export const NEWS_COMMAND = 'neuroflow:news'
@@ -119,6 +150,100 @@ const loadNews = async ($: EngineInterface, opts: NfOptions): Promise<void> => {
   await update($, newsAtom, () => newsFromState(parseJson<NewsState>(run.stdout)))
 }
 
+/** Records that the mod started (or found running) /neuroflow:migrate for the project at `root` this session. */
+const markMigrated = async ($: EngineInterface, root: string): Promise<void> => {
+  const key = fold(root)
+  await update($, autoMigratedAtom, list => (list.includes(key) ? list : [...list, key].slice(-50)))
+}
+
+/**
+ * Starts /neuroflow:migrate from code, for the project at `root`: recorded first (autoMigrated), so neither the
+ * pending update nor auto_migrate starts it there again this session; the toast says why before it runs. A run the
+ * engine refuses is left to the person, with a toast: nobody pressed a key for this start, so nothing goes into
+ * the prompt box, where they may be typing.
+ */
+const startMigrate = async ($: EngineInterface, root: string, toast: string): Promise<void> => {
+  await markMigrated($, root)
+  $.ui.toast(toast)
+  const ran = await $.command.run({ command: MIGRATE_COMMAND, args: '' }).then(
+    () => true,
+    () => false,
+  )
+  if (!ran) $.ui.toast(UPDATE_TOAST.migrateFallback)
+}
+
+/**
+ * A moment after an interactive start (or a reload): an update the person said yes to in this project, whose
+ * version now runs, starts /neuroflow:migrate; else, with auto_migrate on, a project on an older neuroflow does —
+ * once per project and session. Never while /neuroflow:setup or a quiet command runs, and auto_migrate never while
+ * any neuroflow command runs: that command's own prose runs Automatic migrate (neuroflow-core → Command lifecycle,
+ * step 3), or it is /neuroflow:migrate itself, so the project counts as done for the session. Never throws.
+ */
+const afterStart = async ($: EngineInterface): Promise<void> => {
+  const scope = await read($, scopeAtom)
+  if (!scope?.isActive || scope.isHeadless || scope.root === null) return
+  const root = scope.root
+  const active = await read($, activeCommandAtom)
+  const held = active !== null && (active.name === 'setup' || active.lifecycle === 'quiet')
+  const io = ioOf($)
+  const running = await runningVersion(io)
+  const pending = asPending(await $.store.get(UPDATE_PENDING).catch(() => undefined))
+  // An update said yes to in another project is left for that project (the 24-hour rule forgets it).
+  if (running !== null && pendingIn(pending, root) && pendingAction(pending, running, await $.clock.now()) === 'migrate') {
+    // Kept for the next start while /neuroflow:setup or a quiet command runs.
+    if (held) return
+    await $.store.set(UPDATE_PENDING, null)
+    // The person runs it already: nothing to start, and auto_migrate leaves the project alone this session.
+    if (active?.name === 'migrate') await markMigrated($, root)
+    else await startMigrate($, root, UPDATE_TOAST.loaded(running))
+    return
+  }
+  if (held) return
+  if (active !== null) {
+    await markMigrated($, root)
+    return
+  }
+  if ((await read($, autoMigratedAtom)).includes(fold(root))) return
+  if (!userKeyOn(await readUserYaml(io), 'auto_migrate')) return
+  const snap = await read($, snapshotAtom)
+  const behind = snap !== null && fold(snap.root) === fold(root) ? versionNotice(snap) !== null : await projectBehind(io, root, running)
+  if (behind) await startMigrate($, root, UPDATE_TOAST.auto)
+}
+
+/**
+ * As an interactive session starts in a project (or the plugins reload): a pending update's next step, and the
+ * update notice from plugin_update.py where the band could show it. The delayed start (afterStart) is queued only
+ * when it has something to do: a pending update to migrate in this project, or auto_migrate on. Never throws.
+ */
+const loadUpdate = async ($: EngineInterface, opts: NfOptions): Promise<void> => {
+  const scope = await read($, scopeAtom)
+  if (!scope?.isActive || scope.isHeadless || scope.root === null) return
+  const io = ioOf($)
+  const running = await runningVersion(io)
+  const pending = asPending(await $.store.get(UPDATE_PENDING).catch(() => undefined))
+  const action = pendingAction(pending, running, await $.clock.now())
+  if (action === 'clear') await $.store.set(UPDATE_PENDING, null).catch(() => undefined)
+  if ((action === 'migrate' && pendingIn(pending, scope.root)) || userKeyOn(await readUserYaml(io), 'auto_migrate')) {
+    $.clock.after(AFTER_START_MS, () => {
+      void afterStart($).catch(() => undefined)
+    })
+  }
+  // Installed, not loaded yet: the band offers u for /reload-plugins instead of asking GitHub again — in any
+  // project, since the reload loads it for the whole session.
+  if (action === 'keep' && pending?.step === 'reload' && running !== null) {
+    await update($, updateAtom, () => ({ step: 'installed' as const, running, to: pending.to }))
+    return
+  }
+  if (opts.band === 'off') return
+  const run = await runScript(io, UPDATE_SCRIPT, ['--json'], { timeoutMs: CHECK_TIMEOUT_MS })
+  // Exit 1 is "newer", 0 and 2 say nothing; the JSON says it either way. A version the marketplace did not offer
+  // when the person said yes to it is not offered again (a still newer one is).
+  const unavailable = await $.store.get(UPDATE_UNAVAILABLE).catch(() => undefined)
+  const notice = shownNotice(updateFromCheck(parseJson<UpdateCheck>(run.stdout)), unavailable)
+  // A press in this module while the check ran (`updating`, `installed`) keeps its own line.
+  await update($, updateAtom, current => (current !== null && current.step !== 'notice' ? current : notice))
+}
+
 export const registerStatus = (on: On, opts: NfOptions): void => {
   // As an interactive session starts: is the what's-new notice due? Not awaited, so the first prompt never waits.
   on('session.start', { isInteractive: true }, async ($, e, next) => {
@@ -126,6 +251,25 @@ export const registerStatus = (on: On, opts: NfOptions): void => {
     await update($, newsAtom, () => null)
     void loadNews($, opts).catch(() => undefined)
     return result
+  }).catch(($, e, next) => next(e))
+
+  // As an interactive session starts (or the plugins reload): the update notice, a pending update, auto_migrate.
+  // Not awaited, so the first prompt never waits. A start means a fresh load of the module: no install of an
+  // earlier load (applyUpdate) can still end, so the line starts empty — an `updating` would never go — and
+  // loadUpdate builds it again (`installed` from a pending reload, else the check's notice).
+  on('session.start', { isInteractive: true }, async ($, e, next) => {
+    const result = await next(e)
+    await update($, updateAtom, () => null)
+    void loadUpdate($, opts).catch(() => undefined)
+    return result
+  }).catch(($, e, next) => next(e))
+
+  // /neuroflow:migrate the person (or the model) runs: the project counts as migrated for this session, so neither
+  // auto_migrate nor a later reload starts it again here. The mod's own starts record it themselves (startMigrate).
+  on('command.run', { command: 'neuroflow:migrate' }, async ($, e, next) => {
+    const scope = await read($, scopeAtom)
+    if (scope?.root !== null && scope?.root !== undefined) await markMigrated($, scope.root)
+    return next(e)
   }).catch(($, e, next) => next(e))
 
   // /neuroflow:news ends the notice: the band drops it now, and the command's prose records news_seen for later sessions.

@@ -2,6 +2,8 @@
 //  - the band above the prompt (M080, M064, M214): one row of what needs attention, letter hotkeys only, and the
 //    engine's focus chord (^X Tab) next to them until the person has used it three times — ahead of the keys' long
 //    words and a second item, wherever the first item keeps its room beside it
+//  - the update notice (lib/update.ts, status.ts asks plugin_update.py): `u` updates neuroflow after a yes — Claude
+//    Code installs it, the plugins reload, then /neuroflow:migrate runs (status.ts starts it after the reload)
 //  - the dashboard pane (M069, M084): now (every band item with its action), phase map, deadlines, integrity,
 //    tasks, the autoresearch loop — tabs on the digits 1–6
 //  - /neuroflow:phase answered in code (M163, M011): a picker — arrows and Enter, or a click
@@ -24,7 +26,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On } from 'claude-code'
 
-import type { NfBoard, NfCard, NfDashboardTab, NfDraftedDecision, NfDrive, NfFlowieSync, NfLoopView, NfNews, NfSnapshot, NfTaskLevel, NfTaskView } from '../../../types'
+import type { NfBoard, NfCard, NfDashboardTab, NfDraftedDecision, NfDrive, NfFlowieSync, NfLoopView, NfNews, NfSnapshot, NfTaskLevel, NfTaskView, NfUpdate } from '../../../types'
 import { completions } from '../lib/complete'
 import { setActivePhase } from '../lib/config'
 import { NO_SYNC, SYNC_QUEUE, asQueue, checkRemoteEntry, enqueue, syncState } from '../lib/flowiesync'
@@ -59,11 +61,13 @@ import {
 import { isNextMeeting } from '../lib/meetings'
 import { appendLine, isoDate, sessionLine, sessionLogPath } from '../lib/memory'
 import type { NfOptions } from '../lib/options'
-import { join, resolveFrom, toSlash } from '../lib/paths'
+import { fold, join, resolveFrom, toSlash } from '../lib/paths'
 import { PHASES, PHASE_GLYPH, isPhase, nextPhase, phaseLegend, phaseMap, phaseNodes, phaseStateMark, phaseSummary, pickerOrder, travelledTo } from '../lib/phases'
 import { KNOWN_SCHEMA, loadSnapshot, versionNotice } from '../lib/project'
 import { parseJson, runScript } from '../lib/scripts'
 import { MINE, TEAM, levelArgs, levelCardLine, levelSummary, loadTaskView, moveCommand, moveTargets, openColumnsOf, openingLevel, takeCommand, takenKeys, topCards } from '../lib/tasks'
+import { APPLY_TIMEOUT_MS, MIGRATE_COMMAND, RELOAD_COMMAND, UPDATE_PENDING, UPDATE_SCRIPT, UPDATE_TOAST, UPDATE_UNAVAILABLE, applyStep, asPending, updateQuestion, updateText } from '../lib/update'
+import type { UpdateApply } from '../lib/update'
 import { markRequest, offeredRequest, requestText } from '../lib/app'
 import { TURN_ENDS } from '../lib/matchers'
 import { isQuiet } from './scope'
@@ -91,6 +95,7 @@ const keysLearnedAtom = atom({ plugin: 'neuroflow', key: 'keysLearned' } as cons
 const paneRingAtom = atom({ plugin: 'neuroflow', key: 'paneRing' } as const, {})
 const newsAtom = atom({ plugin: 'neuroflow', key: 'news' } as const, null)
 const appBridgeAtom = atom({ plugin: 'neuroflow', key: 'appBridge' } as const, null)
+const updateAtom = atom({ plugin: 'neuroflow', key: 'update' } as const, null)
 
 const DASHBOARD = 'nf-dashboard'
 const PROJECTS_SCRIPT = 'skills/neuroflow-core/scripts/projects.py'
@@ -110,8 +115,11 @@ const BAND_TAKES: readonly string[] = ['nf-band-dashboard', 'nf-wellbeing', 'nf-
 // ── pure helpers (exported for tests) ──────────────────────────────────────────────────────────
 
 export type Tone = 'error' | 'warning' | 'success' | 'suggestion' | 'subtle'
-/** A press on the band runs one neuroflow command (the person's explicit request). */
-export type BandAction = { key: string; label: string; hotkey: string; command: string; args: string }
+/**
+ * A press on the band runs one neuroflow command (the person's explicit request), or — with `act` — one of the
+ * band's own acts that is no command (`update`: startUpdate), its `command` and `args` then empty.
+ */
+export type BandAction = { key: string; label: string; hotkey: string; command: string; args: string; act?: 'update' }
 /** `quietToo`: an info item the quiet band shows as well (the what's-new notice); an empty glyph draws none. */
 export type BandItem = { level: 'alert' | 'warn' | 'info'; glyph: string; text: string; actions?: BandAction[]; quietToo?: true }
 
@@ -166,10 +174,26 @@ export const newsBandItem = (news: NfNews): BandItem => ({
 })
 
 /**
- * What the band may show, most urgent first. Quiet mode keeps alerts and warnings only, and the what's-new notice
- * (`news`, passed only while it shows), which waits behind them and the version notice.
+ * The update notice (lib/update.ts): `↑ neuroflow X is out — you run Y` with `u: update`; `↻ updating neuroflow to
+ * X…` with no key while Claude Code installs it; `↑ neuroflow X is installed` with `u: reload`, which puts
+ * /reload-plugins in the prompt. A warning, so the quiet band shows it too.
  */
-export const bandItems = (snap: NfSnapshot, quiet: boolean, sync: NfFlowieSync | null = null, news: NfNews | null = null): BandItem[] => {
+export const updateBandItem = (update: NfUpdate): BandItem => {
+  if (update.step === 'updating') return { level: 'warn', glyph: '↻', text: updateText(update) }
+  return {
+    level: 'warn',
+    glyph: '↑',
+    text: updateText(update),
+    actions: [{ key: 'nf-update', label: update.step === 'notice' ? 'update' : 'reload', hotkey: BAND.update, command: '', args: '', act: 'update' }],
+  }
+}
+
+/**
+ * What the band may show, most urgent first. Quiet mode keeps alerts and warnings only, and the what's-new notice
+ * (`news`, passed only while it shows), which waits behind them and the version notice. The update notice
+ * (`update`) stands right before the version notice.
+ */
+export const bandItems = (snap: NfSnapshot, quiet: boolean, sync: NfFlowieSync | null = null, news: NfNews | null = null, update: NfUpdate | null = null): BandItem[] => {
   const items: BandItem[] = []
   const ethics = snap.ethics
   if (ethics !== null && (ethics.status === 'expired' || ethics.status === 'withdrawn')) {
@@ -213,6 +237,9 @@ export const bandItems = (snap: NfSnapshot, quiet: boolean, sync: NfFlowieSync |
   // because /neuroflow:migrate skips a flowie with uncommitted changes.
   const syncing = flowieSyncItem(sync)
   if (syncing !== null) items.push(syncing)
+  // A newer neuroflow is published (or being installed, or installed and waiting for a reload): before the version
+  // notice, since the migrate after the update brings the project up to the newer version at once.
+  if (update !== null) items.push(updateBandItem(update))
   // After a plugin update, until /neuroflow:migrate has run (neuroflow-core → Command lifecycle, version notice).
   // It waits behind the time-bound items: a meeting within two hours keeps the one quiet-band seat and its keys.
   const behind = versionNotice(snap)
@@ -249,15 +276,19 @@ export const bandItems = (snap: NfSnapshot, quiet: boolean, sync: NfFlowieSync |
   return quiet ? sorted.filter(item => item.level !== 'info' || item.quietToo === true) : sorted
 }
 
+/** The keys the band offers wherever their item stands among the shown ones: update, migrate and what's new. */
+const KEYS_ANYWHERE: readonly string[] = ['nf-update', 'nf-migrate', 'nf-news']
+
 /**
- * The keys the band offers for the items it shows: the first item's own, and the version notice's migrate key and the
- * what's-new notice's key wherever the notice stands among them (a key already taken is not offered twice).
+ * The keys the band offers for the items it shows: the first item's own, and the update notice's key, the version
+ * notice's migrate key and the what's-new notice's key wherever the notice stands among them (a key already taken is
+ * not offered twice).
  */
 export const bandActions = (shown: readonly BandItem[]): BandAction[] => {
   const actions = [...(shown[0]?.actions ?? [])]
   for (const item of shown.slice(1)) {
     for (const action of item.actions ?? []) {
-      if ((action.key === 'nf-migrate' || action.key === 'nf-news') && !actions.some(taken => taken.key === action.key || taken.hotkey === action.hotkey)) actions.push(action)
+      if (KEYS_ANYWHERE.includes(action.key) && !actions.some(taken => taken.key === action.key || taken.hotkey === action.hotkey)) actions.push(action)
     }
   }
   return actions
@@ -270,10 +301,11 @@ export type NowAct =
   | { kind: 'drop' }
   | { kind: 'stop-drive' }
   | { kind: 'stop-capture' }
+  | { kind: 'update' }
 export type NowAction = { key: string; label: string; act: NowAct }
 export type NowRow = { level: BandItem['level']; glyph: string; text: string; actions: NowAction[] }
-/** What the band draws besides its items, read from state as the band reads it. */
-export type NowLive = { draft: NfDraftedDecision | null; drive: NfDrive | null; capture: { target: string; count: number } | null }
+/** What the band draws besides its items, read from state as the band reads it; `update`, the update notice. */
+export type NowLive = { draft: NfDraftedDecision | null; drive: NfDrive | null; capture: { target: string; count: number } | null; update?: NfUpdate | null }
 
 /**
  * The dashboard's now tab: every item the band can show, whatever the quiet setting, each with its action — the
@@ -312,7 +344,7 @@ export const nowRows = (snap: NfSnapshot, sync: NfFlowieSync | null, live: NowLi
     })
   }
   const notice = versionNotice(snap)
-  for (const item of bandItems(snap, false, sync)) {
+  for (const item of bandItems(snap, false, sync, null, live.update ?? null)) {
     if (item.text === notice) continue
     rows.push({
       level: item.level,
@@ -321,7 +353,7 @@ export const nowRows = (snap: NfSnapshot, sync: NfFlowieSync | null, live: NowLi
       actions: (item.actions ?? []).map(action => ({
         key: `nf-now-${action.key.replace(/^nf-/, '')}`,
         label: action.label,
-        act: { kind: 'command', command: action.command, args: action.args },
+        act: action.act === 'update' ? { kind: 'update' } : { kind: 'command', command: action.command, args: action.args },
       })),
     })
   }
@@ -1022,6 +1054,92 @@ const runKey = async ($: EngineInterface, command: string, args: string, ask?: A
 /** The pane's ask before a command runs: `Run /… now? It starts a model turn.` */
 const runAsk = (command: string, args: string): Ask => ({ question: runQuestion(command, args), yes: 'Run it', header: 'neuroflow' })
 
+/**
+ * /neuroflow:migrate right after an update that needs no reload (the newest version already runs): the toast says
+ * why, then it runs. The install's end is no press, so a run the engine refuses is left to the person with a toast:
+ * nothing goes into the prompt box, where they may be typing.
+ */
+const migrateNow = async ($: EngineInterface, toast: string): Promise<void> => {
+  $.ui.toast(toast)
+  const ran = await $.command.run({ command: MIGRATE_COMMAND, args: '' }).then(
+    () => true,
+    () => false,
+  )
+  if (!ran) $.ui.toast(UPDATE_TOAST.migrateFallback)
+}
+
+/**
+ * The install the person said yes to (startUpdate), queued from the press: plugin_update.py --apply runs Claude Code's
+ * `claude plugin update`. Not run: the pending update is forgotten, the notice comes back, a toast says why. Installed
+ * and newer than the running version: the pending update waits for the reload (status.ts starts /neuroflow:migrate
+ * once the new version runs, in the project where the person said yes), and the plugins reload — or a toast says
+ * how (`u` on the band puts /reload-plugins in the prompt). The version not offered by the marketplace Claude Code
+ * installs from: nothing was installed, the notice for that version is not shown again, no migrate. Nothing newer
+ * to load: /neuroflow:migrate starts now. Never throws.
+ */
+const applyUpdate = async ($: EngineInterface): Promise<void> => {
+  const pending = asPending(await $.store.get(UPDATE_PENDING))
+  if (pending === null || pending.step !== 'apply') return
+  const running = (await read($, updateAtom))?.running ?? pending.from
+  await update($, updateAtom, () => ({ step: 'updating' as const, running, to: pending.to }))
+  const run = await runScript(ioOf($), UPDATE_SCRIPT, ['--apply', '--json'], { timeoutMs: APPLY_TIMEOUT_MS })
+  const step = applyStep(parseJson<UpdateApply>(run.stdout), run.stderr, pending.to)
+  if (step.kind === 'failed') {
+    await $.store.set(UPDATE_PENDING, null)
+    await update($, updateAtom, () => ({ step: 'notice' as const, running, to: pending.to }))
+    $.ui.toast(UPDATE_TOAST.failed(step.why))
+    return
+  }
+  if (step.kind === 'reload') {
+    const root = pending.root === undefined ? {} : { root: pending.root }
+    await $.store.set(UPDATE_PENDING, { step: 'reload', from: pending.from, to: step.to, at: await $.clock.now(), ...root })
+    await update($, updateAtom, () => ({ step: 'installed' as const, running, to: step.to }))
+    const reloaded = await $.command.run({ command: RELOAD_COMMAND, args: '' }).then(
+      () => true,
+      () => false,
+    )
+    if (!reloaded) $.ui.toast(UPDATE_TOAST.reload(step.to))
+    return
+  }
+  await $.store.set(UPDATE_PENDING, null)
+  await update($, updateAtom, () => null)
+  if (step.kind === 'unavailable') {
+    await $.store.set(UPDATE_UNAVAILABLE, step.to)
+    $.ui.toast(UPDATE_TOAST.unavailable(step.to))
+    return
+  }
+  await migrateNow($, UPDATE_TOAST.current(running))
+}
+
+/**
+ * `u` on the band, or Enter on the now tab's update row (after the pane's guard, `pane`). The notice: after the
+ * person's yes — the safe answer first — the pending update is stored, with the project it is for, and the install
+ * queued before anything redraws: the press's closure may stop once the band redraws without its key (see
+ * saveWellbeing), so the work runs from $.clock.after (applyUpdate), which turns the band to `updating` first.
+ * Installed and waiting for a reload: /reload-plugins goes into the prompt for the person to send (this press asked
+ * for it). While it installs: nothing.
+ */
+const startUpdate = async ($: EngineInterface, pane?: PaneRef): Promise<void> => {
+  const current = await read($, updateAtom)
+  if (current === null || current.step === 'updating') return
+  if (current.step === 'installed') {
+    const filled = await $.prompt.fill({ text: `/${RELOAD_COMMAND}` }).then(
+      result => result.isFilled,
+      () => false,
+    )
+    $.ui.toast(UPDATE_TOAST.reloadKey(current.to, filled))
+    return
+  }
+  if (!(await confirm($, updateQuestion(current.running, current.to), 'Not now', 'Update', 'neuroflow', pane))) return
+  const where = (await read($, scopeAtom))?.root
+  const root = where === null || where === undefined ? {} : { root: fold(where) }
+  await $.store.set(UPDATE_PENDING, { step: 'apply', from: current.running, to: current.to, at: await $.clock.now(), ...root })
+  // Nothing after this: applyUpdate sets `updating` as it starts, so no later write of this closure can race it.
+  $.clock.after(0, () => {
+    void applyUpdate($).catch(() => undefined)
+  })
+}
+
 /** Stops the loop being driven (the band's x, the now tab's stop): the current iteration finishes, none starts. */
 const stopDriving = async ($: EngineInterface): Promise<void> => {
   const drive = await read($, driveAtom)
@@ -1181,6 +1299,10 @@ const settleDraft = async ($: EngineInterface, keep: boolean): Promise<void> => 
 const runNow = async ($: EngineInterface, now: NowAct): Promise<void> => {
   if (now.kind === 'command') {
     await runKey($, now.command, now.args, { ...runAsk(now.command, now.args), pane: DASH_PANE })
+    return
+  }
+  if (now.kind === 'update') {
+    await startUpdate($, DASH_PANE)
     return
   }
   if (now.kind === 'keep' || now.kind === 'drop') {
@@ -1698,7 +1820,7 @@ export const registerViews = (on: On, opts: NfOptions): void => {
     const snap = await read($, snapshotAtom)
     if (snap === null) return next(e)
     const news = await read($, newsAtom)
-    const items = bandItems(snap, opts.band === 'quiet', await read($, flowieSyncAtom), newsShows(news, await $.clock.now()) ? news : null)
+    const items = bandItems(snap, opts.band === 'quiet', await read($, flowieSyncAtom), newsShows(news, await $.clock.now()) ? news : null, await read($, updateAtom))
     // Self-reported wellbeing (M146, opt-in in flowie): one field, no scores kept anywhere but the file. The ring
     // starts in the field, so ^X Tab and the scores are all it takes.
     const idle = (await read($, activeCommandAtom)) === null
@@ -1731,7 +1853,7 @@ export const registerViews = (on: On, opts: NfOptions): void => {
     if (items.length === 0) return next(e)
     const offered = items.slice(0, opts.band === 'quiet' ? 1 : 2)
     const fixed = (shown: readonly BandItem[]): Key[] => [
-      ...bandActions(shown).map(action => key(action.key, action.hotkey, action.label, () => runKey($, action.command, action.args))),
+      ...bandActions(shown).map(action => key(action.key, action.hotkey, action.label, () => (action.act === 'update' ? startUpdate($) : runKey($, action.command, action.args)))),
       dashboard('now'),
       key('nf-band-hide', BAND.dismiss, 'hide today', () => hideBandToday($), 'hide'),
     ]
@@ -1770,7 +1892,9 @@ export const registerViews = (on: On, opts: NfOptions): void => {
     // The prose dashboard's Update line (commands/dashboard.md): here too, also after the band was hidden for today.
     const behind = versionNotice(snap)
     const rows =
-      tab === 'now' ? nowRows(snap, await read($, flowieSyncAtom), { draft: await read($, draftAtom), drive: await read($, driveAtom), capture: await read($, captureAtom) }) : []
+      tab === 'now'
+        ? nowRows(snap, await read($, flowieSyncAtom), { draft: await read($, draftAtom), drive: await read($, driveAtom), capture: await read($, captureAtom), update: await read($, updateAtom) })
+        : []
     const ringKeys = tab === 'now' ? nowRingKeys(rows, behind !== null) : []
     /**
      * Rows under UPPERCASE dim labels, the labels in a column `labelWidth` cells wide; a label is cut a cell short of
