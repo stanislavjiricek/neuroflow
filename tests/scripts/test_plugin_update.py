@@ -1,7 +1,7 @@
 """Tests for skills/neuroflow-core/scripts/plugin_update.py (stdlib unittest, temp folders, no network, no real CLI).
 
 The network (`fetch_text`), the CLI (`run_cli`) and `shutil.which` are replaced on the loaded module; `fetch_text`
-itself is tested with `urllib.request.urlopen` replaced.
+itself is tested with `urllib.request.urlopen` replaced, and `run_cli` with quick real children that are not claude.
 """
 
 import importlib.util
@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import urllib.error
 import urllib.parse
@@ -178,8 +179,16 @@ class CheckOffTests(Case):
                 self.assertEqual((code, data["state"]), (0, "current"))
                 self.assertEqual(len(fetch.calls), 1)
 
+    def test_a_byte_order_mark_before_the_first_key_still_switches_it_off(self):
+        self.fx.user("﻿update_check: off\r\nname: Alice Example\r\n")
+        fetch = Fetch()
+        code, data = self.fx.check(fetch=fetch)
+        self.assertEqual((code, data["state"]), (0, "off"))
+        self.assertIn("update_check", data["why"])
+        self.assertEqual(fetch.calls, [])
+
     def test_off_by_each_claude_code_switch(self):
-        for name in ("DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"):
+        for name in ("DISABLE_UPDATES", "DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"):
             for value in ("1", "true", "YES", "on", " 1 "):
                 with self.subTest(name=name, value=value):
                     fetch = Fetch()
@@ -187,6 +196,10 @@ class CheckOffTests(Case):
                     self.assertEqual((code, data["state"]), (0, "off"))
                     self.assertIn(name, data["why"])
                     self.assertEqual(fetch.calls, [])
+
+    def test_the_strictest_switch_set_is_the_one_named(self):
+        code, data = self.fx.check(fetch=Fetch(), env={"DISABLE_AUTOUPDATER": "1", "DISABLE_UPDATES": "1"})
+        self.assertEqual((code, data["state"], data["why"]), (0, "off", "DISABLE_UPDATES is set"))
 
     def test_a_falsy_switch_value_does_not_switch_it_off(self):
         for value in ("0", "", "false", "no"):
@@ -628,6 +641,14 @@ class ApplyTests(Case):
         self.assertEqual((code, data["why"]), (2, "claude plugin update did not finish within 300 s"))
         self.assertEqual(len(cli.calls), 1)
 
+    def test_a_result_line_written_before_the_stop_is_believed(self):
+        """The update finished and said so, but the process did not exit in time: it is reported as it happened."""
+        _, stdout, _ = ok("updated", "0.2.35", "0.2.36")
+        cli = Cli((pu.TIMED_OUT, stdout, "claude plugin update did not finish within 300 s"))
+        code, data = self.fx.apply(cli)
+        self.assertEqual((code, data["outcome"], data["installed"], data["reload_needed"]), (0, "updated", "0.2.36", True))
+        self.assertEqual(len(cli.calls), 1)
+
     def test_the_timeout_flag_bounds_the_run(self):
         cli = Cli(ok("up_to_date", "0.2.35", "0.2.35"))
         self.fx.apply(cli, "--timeout", "42")
@@ -657,38 +678,122 @@ class ApplyTests(Case):
             self.assertEqual(set(data), APPLY_KEYS)
 
 
+def windows_process_alive(pid: int) -> bool:
+    """Whether a Windows process still runs (OpenProcess and a zero wait; os.kill would end it)."""
+    import ctypes
+    from ctypes import wintypes
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    kernel32.WaitForSingleObject.restype = wintypes.DWORD
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    handle = kernel32.OpenProcess(0x00100000 | 0x1000, False, pid)  # SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return False
+    try:
+        return kernel32.WaitForSingleObject(handle, 0) == 0x102  # WAIT_TIMEOUT: it has not ended
+    finally:
+        kernel32.CloseHandle(handle)
+
+
 class RunCliTests(unittest.TestCase):
-    """run_cli itself, with subprocess.run replaced (the real claude never runs)."""
+    """run_cli itself, with real quick children (Python, and on Windows a .cmd shim): the real claude never runs."""
 
-    def test_stdin_closed_and_a_timeout(self):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def test_a_quick_child_gives_its_exit_code_and_output(self):
+        child = ("import sys; print(repr(sys.stdin.read())); sys.stdout.flush(); "
+                 "sys.stdout.buffer.write('\\u2713 \\u00e9 '.encode('utf-8') + b'\\xff\\n'); "
+                 "sys.stderr.write('a note\\n'); sys.exit(3)")
+        code, out, err = pu.run_cli([sys.executable, "-c", child], 60.0)
+        self.assertEqual(code, 3)
+        self.assertEqual(out.splitlines(), ["''", "✓ é �"])  # stdin closed; UTF-8; a bad byte replaced
+        self.assertEqual(err.strip(), "a note")
+
+    def test_stdin_closed_output_to_files_no_shell_and_no_window(self):
         seen = {}
+        real = subprocess.Popen
 
-        def fake_run(argv, **kw):
-            seen.update(kw, argv=argv)
-            return subprocess.CompletedProcess(argv, 0, stdout="{}\n", stderr="")
+        def spy(argv, **kw):
+            seen.update(kw)
+            return real(argv, **kw)
 
-        with mock.patch.object(pu.subprocess, "run", fake_run):
-            self.assertEqual(pu.run_cli([CLAUDE, "plugin", "list", "--json"], 12.0), (0, "{}\n", ""))
+        with mock.patch.object(pu.subprocess, "Popen", spy):
+            code, out, _ = pu.run_cli([sys.executable, "-c", "print('{}')"], 60.0)
+        self.assertEqual((code, out.strip()), (0, "{}"))
         self.assertIs(seen["stdin"], subprocess.DEVNULL)
-        self.assertEqual(seen["timeout"], 12.0)
+        for stream in ("stdout", "stderr"):
+            self.assertTrue(hasattr(seen[stream], "fileno"), stream)  # a file: no pipe a grandchild could hold
         self.assertNotIn("shell", seen)
+        if os.name == "nt":
+            self.assertEqual(seen["creationflags"] & subprocess.CREATE_NO_WINDOW, subprocess.CREATE_NO_WINDOW)
+        else:
+            self.assertTrue(seen["start_new_session"])
 
-    def test_timeout_and_start_failures(self):
-        def too_slow(argv, **kw):
-            raise subprocess.TimeoutExpired(argv, kw["timeout"])
+    def test_a_command_that_cannot_start(self):
+        code, out, err = pu.run_cli([str(self.tmp / "no-such-claude.exe"), "plugin", "update"], 5.0)
+        self.assertEqual((code, out), (pu.NOT_STARTED, ""))
+        self.assertTrue(err.startswith("could not start the claude command: "), err)
 
-        with mock.patch.object(pu.subprocess, "run", too_slow):
-            code, out, err = pu.run_cli([CLAUDE, "plugin", "update", "neuroflow@neuroflow", "--json"], 300.0)
-        self.assertEqual((code, out), (pu.TIMED_OUT, ""))
-        self.assertEqual(err, "claude plugin update did not finish within 300 s")
+    def test_a_slow_child_is_stopped_with_what_it_wrote(self):
+        child = "import time; print('{\"partial\": true}', flush=True); time.sleep(30)"
+        started = time.monotonic()
+        code, out, err = pu.run_cli([sys.executable, "-c", child], 2.0)
+        self.assertLess(time.monotonic() - started, 15.0)
+        self.assertEqual(code, pu.TIMED_OUT)
+        self.assertEqual(out.strip(), '{"partial": true}')
+        self.assertTrue(err.endswith("did not finish within 2 s"), err)
 
-        def missing(argv, **kw):
-            raise FileNotFoundError(2, "The system cannot find the file specified")
+    def test_an_interruption_stops_the_run_too(self):
+        runs = []
+        real = subprocess.Popen
 
-        with mock.patch.object(pu.subprocess, "run", missing):
-            code, _, err = pu.run_cli([CLAUDE, "plugin", "update"], 5.0)
-        self.assertEqual(code, pu.NOT_STARTED)
-        self.assertEqual(err, "could not start the claude command: The system cannot find the file specified")
+        def spy(argv, **kw):
+            proc = real(argv, **kw)
+            if not runs:  # the run itself (taskkill, on Windows, comes after)
+                runs.append(proc)
+                real_wait = proc.wait
+
+                def wait(timeout=None):
+                    if len(runs) == 1:
+                        runs.append("interrupted")
+                        raise KeyboardInterrupt
+                    return real_wait(timeout=timeout)
+
+                proc.wait = wait
+            return proc
+
+        with mock.patch.object(pu.subprocess, "Popen", spy), self.assertRaises(KeyboardInterrupt):
+            pu.run_cli([sys.executable, "-c", "import time; time.sleep(30)"], 60.0)
+        self.assertIsNotNone(runs[0].poll(), "the run went on after the interruption")
+
+    @unittest.skipUnless(os.name == "nt", "an npm claude.cmd shim (cmd.exe running node.exe) is Windows only")
+    def test_a_cmd_shim_is_stopped_together_with_the_process_under_it(self):
+        pid_file = self.tmp / "grandchild.pid"
+        if not (str(pid_file) + sys.executable).isascii():
+            self.skipTest("a batch file is read in the console's code page")
+        grandchild = f"import os, pathlib, time; pathlib.Path(r'{pid_file}').write_text(str(os.getpid())); time.sleep(10)"
+        shim = self.tmp / "claude.cmd"
+        shim.write_bytes(f'@echo off\r\necho starting\r\n"{sys.executable}" -c "{grandchild}"\r\n'.encode("ascii"))
+        started = time.monotonic()
+        code, out, err = pu.run_cli([str(shim), "plugin", "update", "neuroflow@neuroflow", "--json"], 2.0)
+        self.assertLess(time.monotonic() - started, 8.0)  # not the grandchild's 10 s
+        self.assertEqual((code, err), (pu.TIMED_OUT, "claude plugin update did not finish within 2 s"))
+        self.assertIn("starting", out)
+        self.assertTrue(pid_file.is_file(), "the grandchild never started")
+        pid = int(pid_file.read_text())
+        self.addCleanup(lambda: windows_process_alive(pid) and subprocess.run(["taskkill", "/F", "/PID", str(pid)],
+                                                                              capture_output=True))
+        gone_by = time.monotonic() + 5.0
+        while windows_process_alive(pid) and time.monotonic() < gone_by:
+            time.sleep(0.1)
+        self.assertFalse(windows_process_alive(pid), "the grandchild outlived the stop")
 
 
 # ── --set ───────────────────────────────────────────────────────────────────────────────────────
@@ -713,6 +818,18 @@ class SetTests(Case):
         self.assertNotIn(b"\n\n", self.fx.user_bytes().replace(b"\r\n", b"\n"))
         code, out, _ = self.fx.run("--set", " update_check = off ", "--json")
         self.assertEqual(json.loads(out)["changed"], False)
+
+    def test_a_byte_order_mark_before_the_first_key_is_replaced_in_place(self):
+        self.fx.user("﻿auto_migrate: off\r\nname: Alice Example\r\n")
+        code, out, _ = self.fx.run("--set", "auto_migrate=on", "--json")
+        self.assertEqual((code, json.loads(out)["changed"]), (0, True))
+        self.assertEqual(self.fx.user_bytes(), b"auto_migrate: on\r\nname: Alice Example\r\n")  # one line; the mark dropped
+        self.assertEqual(pu.news.read_user(self.fx.home)["auto_migrate"], "on")
+        # Nothing to change: the file is not written, so the mark stays.
+        self.fx.user("﻿update_check: off\n")
+        code, out, _ = self.fx.run("--set", "update_check=off", "--json")
+        self.assertEqual((code, json.loads(out)["changed"]), (0, False))
+        self.assertEqual(self.fx.user_bytes(), b"\xef\xbb\xbfupdate_check: off\n")
 
     def test_the_recorded_switch_stops_the_check(self):
         self.fx.run("--set", "update_check=off")

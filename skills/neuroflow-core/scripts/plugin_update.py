@@ -14,7 +14,7 @@ Modes (one at a time):
 
 The check is a read: one GET of the public plugin.json (User-Agent `neuroflow-update-check`, no cookies, no query
 string, nothing about the person or the project), at most 64 KB, 4 s by default. It does not ask at all when
-`update_check` is off in ~/.neuroflow/user.yaml, when Claude Code's DISABLE_AUTOUPDATER or
+`update_check` is off in ~/.neuroflow/user.yaml, when Claude Code's DISABLE_UPDATES, DISABLE_AUTOUPDATER or
 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC is set, or when the running plugin is a development copy (a git checkout).
 
 Check states (--json: state, running, published, line, why):
@@ -31,7 +31,8 @@ Check states (--json: state, running, published, line, why):
     failed                 exit 2; `why` says what the person can do. Also when Claude Code skipped the update, and
                            when it reports up_to_date but could not refresh the marketplace (it may not know the newest)
 When no installed plugin has the id neuroflow@neuroflow, it asks `claude plugin list --json` once and retries once with
-neuroflow's installed id (`plugin` then names it). The default timeout is 300 s, in all (the retry included).
+neuroflow's installed id (`plugin` then names it). The default timeout is 300 s, in all (the retry included); a run
+past it is stopped together with every process it started.
 
 Exit codes: 0 as above, 1 a newer version is published (the check), 2 usage or runtime error, or it could not check
 or update. Versions compare number by number (0.2.10 is newer than 0.2.9). Standard library only.
@@ -47,8 +48,10 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -84,7 +87,8 @@ NOT_STARTED = 127
 SETTABLE = {"auto_migrate": ("on", "off"), "update_check": ("on", "off")}
 OFF_VALUES = ("off", "no", "false")
 TRUTHY = ("1", "true", "yes", "on")
-ENV_SWITCHES = ("DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC")
+#: Claude Code's switches that also switch the check off, the strictest first (the first one set is named in `why`).
+ENV_SWITCHES = ("DISABLE_UPDATES", "DISABLE_AUTOUPDATER", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC")
 
 REPOSITORY_RE = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$")
 RAW_URL = "https://raw.githubusercontent.com/{owner}/{repo}/HEAD/.claude-plugin/plugin.json"
@@ -145,16 +149,67 @@ def fetch_text(url: str, timeout: float) -> str:
 def run_cli(argv: list[str], timeout: float) -> tuple[int, str, str]:
     """Run Claude Code's CLI without a terminal (stdin closed): (exit code, stdout, stderr).
 
-    The only place that runs a command. A run past `timeout` is stopped and reported as exit 124.
+    The only place that runs a command. Its output goes to temporary files, not pipes, so a process it starts that
+    keeps the handles open (an npm claude.cmd is cmd.exe running node.exe) cannot hold up the wait. A run past `timeout`
+    is stopped with every process it started and reported as exit 124, with the stdout it wrote until then.
+    """
+    windows = sys.platform == "win32"
+    with contextlib.ExitStack() as files:
+        try:
+            out = files.enter_context(tempfile.TemporaryFile())
+            err = files.enter_context(tempfile.TemporaryFile())
+            proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if windows else 0,
+                                    start_new_session=not windows)
+        except OSError as exc:
+            return NOT_STARTED, "", f"could not start the claude command: {exc.strerror or exc}"
+        timed_out = False
+        try:
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            kill_tree(proc)
+        except BaseException:  # Ctrl-C: the run stops with the script, so it does not go on unseen
+            kill_tree(proc)
+            raise
+        stdout, stderr = _read_back(out), _read_back(err)
+    if timed_out:
+        return TIMED_OUT, stdout, f"{' '.join(['claude', *argv[1:3]])} did not finish within {timeout:g} s"
+    return proc.returncode, stdout, stderr
+
+
+def kill_tree(proc: subprocess.Popen) -> None:
+    """Stop a run and every process it started, then wait for it a bounded time (at most 20 s in all).
+
+    Windows: taskkill /T /F (cmd.exe and the node.exe under it). Elsewhere the run leads its own session (run_cli
+    starts it so), and the whole process group is killed.
     """
     try:
-        done = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", timeout=timeout)
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        else:
+            os.killpg(proc.pid, signal.SIGKILL)
+    except (OSError, subprocess.SubprocessError):
+        with contextlib.suppress(OSError):
+            proc.kill()
+    try:
+        proc.wait(timeout=5)
     except subprocess.TimeoutExpired:
-        return TIMED_OUT, "", f"{' '.join(['claude', *argv[1:3]])} did not finish within {timeout:g} s"
-    except OSError as exc:
-        return NOT_STARTED, "", f"could not start the claude command: {exc.strerror or exc}"
-    return done.returncode, done.stdout or "", done.stderr or ""
+        with contextlib.suppress(OSError):
+            proc.kill()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=5)
+
+
+def _read_back(handle) -> str:
+    """A temporary output file as text (UTF-8; a byte that is not becomes U+FFFD)."""
+    try:
+        handle.seek(0)
+        return handle.read().decode("utf-8", errors="replace")
+    except OSError:
+        return ""
 
 
 # ── the running plugin ──────────────────────────────────────────────────────────────────────────
