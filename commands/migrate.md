@@ -1,6 +1,6 @@
 ---
 name: migrate
-description: Bring neuroflow's memory up to the installed version after a plugin update — the project (project_config.md frontmatter, JSON Lines reasoning logs, merge-safe .gitattributes, local-only .gitignore lines, the static instruction block), your flowie and the team hive (task files in the current format, local-only files kept out of git), and once, what the removed claude.ai workbench left behind. Shows the plan first and writes only after you agree.
+description: Bring neuroflow's memory up to the installed version after a plugin update — the project (project_config.md frontmatter, JSON Lines reasoning logs, merge-safe .gitattributes, local-only .gitignore lines, the static instruction block), your flowie and the team hive (task files in the current format, local-only files kept out of git), and once, what the removed claude.ai workbench left behind. Shows the plan first and writes only after you agree. With --update, it first installs the newest neuroflow.
 phase: utility
 reads:
   - .neuroflow/project_config.md
@@ -28,7 +28,7 @@ writes:
   - .claude/CLAUDE.md
   - .gitattributes
   - .gitignore
-  - ~/.neuroflow/user.yaml                # personal fields, only after the person agrees
+  - ~/.neuroflow/user.yaml                # personal fields, only after the person agrees; auto_migrate after its question (At end)
   - ~/.neuroflow/flowie/tasks/            # committed and pushed: the person's own repository
   - ~/.neuroflow/flowie/.gitignore
   - ~/.neuroflow/hives/{org-repo}/tasks/  # written, committed and pushed only after the person's yes
@@ -45,11 +45,12 @@ produces:
 next:
   - phase
   - git
+argument-hint: "[--update]"
 ---
 
 # /migrate
 
-Bring neuroflow's memory up to the version that is running, level by level: the project (`neuroflow:neuroflow-core` → **project_config.md — the config contract**, **Reasoning log**, **Merge safety**, **Sharing tiers**, **Project instruction block**), then your flowie and the team hive (task files as `/tasks` → **Task file format** defines them, local-only files kept out of git), then, once, what the removed claude.ai workbench left behind (Step 6). Nothing is written until the person has seen the plan and agreed.
+Bring neuroflow's memory up to the version that is running, level by level: the project (`neuroflow:neuroflow-core` → **project_config.md — the config contract**, **Reasoning log**, **Merge safety**, **Sharing tiers**, **Project instruction block**), then your flowie and the team hive (task files as `/tasks` → **Task file format** defines them, local-only files kept out of git), then, once, what the removed claude.ai workbench left behind (Step 6). Nothing is written until the person has seen the plan and agreed. With `--update` it first installs the newest neuroflow through Claude Code's own CLI (Step 0): typing `--update` is the person's request for that.
 
 Read the `neuroflow:neuroflow-core` skill first: the script ships in its `scripts/` folder, and Claude Code shows the skill's base directory when it loads.
 
@@ -58,12 +59,34 @@ Read the `neuroflow:neuroflow-core` skill first: the script ships in its `script
 ## When to run it
 
 - **after a plugin update** — the main reason. Every command compares the version the project was last brought up to date to (`plugin_version`) with the running one and, when the project is behind, names this command in one line (`neuroflow:neuroflow-core` → **Command lifecycle**, the version notice); with the neuroflow mod, the band above the prompt shows the same line. Only this command (and the scaffold of a new project) writes `plugin_version`, so the line stays until the project is migrated
+- **when a newer neuroflow is out** — at the first neuroflow command of a session, neuroflow checks which version is published and, when it is newer than the running one, names `/neuroflow:migrate --update` in one line (`neuroflow:neuroflow-core` → **Command lifecycle**, step 3, the update notice); `--update` installs it first (Step 0). With the neuroflow mod, the band shows the same notice, and its `u` key asks first, has Claude Code install the update, reloads the plugins and then starts this command
+- **on its own** — with `auto_migrate: on` in `~/.neuroflow/user.yaml` (`neuroflow:neuroflow-core` → **Personal layer**), this command starts first in an interactive session whose project is behind the running neuroflow (**Command lifecycle**, step 3, automatic migrate; with the mod, as the session starts). It runs as always: the plan first, every write after a yes. **At end** asks once whether the person wants this
 - `/neuroflow`, `/phase` or another command reported a legacy `project_config.md` dialect (no `nf_schema` frontmatter)
 - reasoning logs are still JSON arrays (`reasoning/*.json`)
 - `.claude/CLAUDE.md` holds an older neuroflow block that names a phase
 - flowie or hive task files still sit flat in `tasks/` or carry `id` / `assignee` / `responsible` / `level` keys
 - a flowie or hive task's `project:` names a repository (`repo-a`, `org/repo-a`) instead of the project card's `id`
 - the person used the claude.ai workbench (`/dashboard --web`, `/tasks --apply-web`), which 0.2.32 removed: [`/app`](app.md) replaced it
+
+---
+
+## Step 0 — With `--update`: install the newest neuroflow first
+
+Only with `--update`; without it, start at Step 1. Install the newest published neuroflow through Claude Code's own CLI:
+
+```bash
+python <neuroflow-core base dir>/scripts/plugin_update.py --apply --json
+```
+
+The script runs `claude plugin update neuroflow@neuroflow` — when neuroflow is installed from a marketplace with another name, it finds that id with `claude plugin list --json` and runs the update once more with it — and never answers a question for the person: when the marketplace asks to approve a command, it stops and says so. Its JSON holds `outcome` (`updated`, `up_to_date` or `failed`), `running`, `installed`, `reload_needed`, `plugin` and `why`.
+
+| Result | What to do |
+|---|---|
+| exit `0`, `reload_needed: true` | A newer version is installed, but the running one is still loaded. Say *"neuroflow {installed} is installed. Type /reload-plugins (or restart Claude Code), then /neuroflow:migrate — the migration runs with the new version's rules."* and stop here: never migrate with the old version's prose. This is also the answer when Claude Code's own auto-update had already installed it (`up_to_date`). |
+| exit `0`, `reload_needed: false` | The running version is the newest: say so in one line and go on with Step 1. |
+| exit `2` | The update did not run. Say its `why`, give the manual way — `/plugin` → **Installed** → `neuroflow` → **Update now**, or in a shell `claude plugin marketplace update neuroflow`, then `claude plugin update neuroflow@neuroflow` (a development copy, a git checkout, is updated with `git pull` instead) — and go on with Step 1 for the running version. |
+
+Without Python, give the manual way from the last row and go on with Step 1.
 
 ---
 
@@ -182,4 +205,5 @@ The script writes nothing on a dry run, never deletes a page, never commits and 
 - When something was written, append `## HH:MM — [migrate] {what changed, per level}` to `.neuroflow/sessions/YYYY-MM-DD.md` if `.neuroflow/` exists — e.g. `## 10:12 — [migrate] project to nf_schema 1 and neuroflow 0.2.22; flowie: 3 task files in the current format`.
 - Add a line to `reasoning/general.jsonl` for each decision the person made in Step 2 (for example the phase chosen for a legacy value).
 - Suggest committing the project's migration on its own (`/neuroflow:git`), so collaborators see one clean change. Collaborators on an older neuroflow should update the plugin before they write to `.neuroflow/` again.
+- **Starting on its own, asked once:** when `~/.neuroflow/user.yaml` has no `auto_migrate` key and the session is interactive (never in `claude -p`, CI, a glia or a schedule), ask once with `AskUserQuestion`: *"Next time a project is on an older neuroflow, start /neuroflow:migrate on its own?"* — **No — I run it myself** (first) / **Yes — start it on its own**. Record either answer with `python <neuroflow-core base dir>/scripts/plugin_update.py --set auto_migrate=off` (or `auto_migrate=on`), so the question comes only once (exit `0` recorded; `2` say why in one line). `on` only starts this command: the plan first and every yes stay as always. The person changes it later in the app's Settings, with another `--set` or by hand (`neuroflow:neuroflow-core` → **Personal layer**). Skip the question when the run stopped at Step 0.
 - Close with `Next: /neuroflow:phase`.

@@ -20,11 +20,11 @@
 </div>
 
 <a id="whats-new"></a>
-## What's new in 0.2.35
+## What's new in 0.2.36
 
-- **Meetings keep their promises** — in [`/meeting`](commands/meeting.md) and [`/app`](commands/app.md), every tension is one line of one list and comes up at the one meeting it is for, the close asks what each came to, and every task a team meeting makes lands in that hive with its owner picked from the team, an action becoming its task at once
-- **One Claude window** — the app's Claude panel is a single field: Claude answers, or does what you asked
-- **0.2.34: the meeting projector shows the whole meeting** — every agenda round is a slide with everything under it, each person's updates on their own slide
+- **Updates in one key** — when a newer neuroflow is out, the band above the prompt says so; ^X Tab, then `u`, has Claude Code install it, reloads the plugins and starts [`/migrate`](commands/migrate.md), which shows its plan first — without the mod, `/neuroflow:migrate --update` does the same
+- **`auto_migrate`** — a personal setting, off by default: [`/migrate`](commands/migrate.md) starts on its own when a project is on an older neuroflow, with its plan and every yes as always
+- **0.2.35: meetings keep their promises** — every tension comes up at the one meeting it is for, and every task a team meeting makes lands in that team's hive
 
 Every earlier release is in the [changelog](https://stanislavjiricek.github.io/neuroflow/changelog/).
 
@@ -56,7 +56,7 @@ Run `/neuroflow:<command>` in any project folder. Start with `/neuroflow:neurofl
 |---|---|
 | [`/neuroflow`](commands/neuroflow.md) | Main entry point — if `.neuroflow/` exists, shows current phase and status; if not, interviews the user and creates the project memory structure |
 | [`/setup`](commands/setup.md) | Integration wizard — Google Workspace CLI, optional Miro (you add it with `claude mcp add`, so no token ever enters the chat) and an Anthropic-compatible LLM gateway; stores non-secret settings in `~/.neuroflow/integrations.json` (or a per-project override) |
-| [`/migrate`](commands/migrate.md) | After a plugin update, bring your project, your flowie and the team hive up to the current format — shows the plan, writes only after you agree, pushes to a hive only after your yes |
+| [`/migrate`](commands/migrate.md) | After a plugin update, bring your project, your flowie and the team hive up to the current format — shows the plan, writes only after you agree, pushes to a hive only after your yes; with `--update`, installs the newest neuroflow first |
 | [`/news`](commands/news.md) | What's new in neuroflow — the changes you have not seen yet, one version's, or the whole changelog, read from the installed plugin; ends the what's-new notice after an update |
 
 ### Research pipeline
