@@ -1,6 +1,7 @@
 // The Notifications page (the Inbox before 0.2.35) and Settings: E dismisses a notice and H snoozes it, both saved to
 // the flowie's app settings, and neither touches a task; a task given to you shows until you move it out of inbox;
-// /inbox and G I still open the page. Theme and density switch at once and persist; consents stay read-only.
+// /inbox and G I still open the page. Theme and density switch at once and persist; consents stay read-only; the two
+// Updates choices (auto_migrate, update_check) show their defaults while user.yaml has neither and are saved to it.
 
 import { expect, keys, open, test } from './fixtures'
 
@@ -96,6 +97,31 @@ test('consents are shown with how to change them, and cannot be changed here', a
   await expect(consents).toContainText('/neuroflow:app asks per hive')
   await expect(consents).toContainText('Show that you are online')
   await expect(consents.locator('input, select, button')).toHaveCount(0)
+})
+
+test('Updates: both defaults while user.yaml has neither key, a pick is saved to it and holds after a reload', async ({ app }) => {
+  await open(app, '/settings')
+  const updates = app.getByRole('region', { name: 'Updates' })
+  const migrate = updates.getByRole('group', { name: 'Migrate on its own when a project is behind' })
+  const check = updates.getByRole('group', { name: 'Check for a newer neuroflow' })
+  await expect(migrate.getByRole('radio', { name: 'Off (default)' })).toBeChecked()
+  await expect(check.getByRole('radio', { name: 'On (default)' })).toBeChecked()
+  await expect(updates).toContainText('it shows its plan first')
+  await migrate.getByRole('radio', { name: 'On', exact: true }).check()
+  await check.getByRole('radio', { name: 'Off', exact: true }).check()
+  await expect.poll(async () => ((await (await app.request.get('/api/settings')).json()) as { user: Record<string, unknown> }).user)
+    .toMatchObject({ auto_migrate: 'on', update_check: 'off' })
+  await app.reload()
+  await expect(migrate.getByRole('radio', { name: 'On', exact: true })).toBeChecked()
+  await expect(check.getByRole('radio', { name: 'Off', exact: true })).toBeChecked()
+  // shown once: the preferences table leaves the two keys to Updates
+  await expect(app.locator('.ap-prefs', { hasText: 'auto_migrate' })).toHaveCount(0)
+})
+
+test('a shared screen shows no Updates and cannot write them', async ({ app }) => {
+  await open(app, '/settings?screen=1')
+  await expect(app.getByRole('region', { name: 'Updates' })).toHaveCount(0)
+  expect((await app.request.post('/api/settings?screen=1', { data: { user: { auto_migrate: 'on' } } })).status()).toBe(403)
 })
 
 test('an alias expands in quick capture', async ({ app }) => {

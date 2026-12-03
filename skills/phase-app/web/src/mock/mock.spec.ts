@@ -81,7 +81,8 @@ describe('mock API: the server\'s read shapes', () => {
     expect(reasoningOf(json(m.handle('GET', '/api/reasoning?phase=data'))).entries[0]!.at).toBe('2026-11-18')
     const settings = settingsOf(json<WireSettings>(m.handle('GET', '/api/settings')))
     expect(settings.app.theme).toBe('system')
-    expect(Object.keys(settings.user)).toEqual(['default_mode', 'task_finish', 'wiki_auto', 'app_presence', 'app_live', 'glias'])
+    expect(Object.keys(settings.user)).toEqual(['default_mode', 'task_finish', 'wiki_auto', 'app_presence', 'app_live', 'auto_migrate', 'update_check', 'glias'])
+    expect(settings.userKeys).toMatchObject({ auto_migrate: ['on', 'off'], update_check: ['on', 'off'] })
   })
 
   it('answers /api/health without data', () => {
@@ -158,6 +159,16 @@ describe('mock API: writes as the server makes them', () => {
     const m = api()
     expect(json(post(m, '/api/settings', { settings: { theme: 'light' } }))).toEqual({ settings: true, user: [] })
     expect(post(m, '/api/settings', { user: { auto_issue_reporting: 'yes' } }).status).toBe(400)
+  })
+
+  it('writes auto_migrate and update_check as on or off, and never from a shared screen', () => {
+    const m = api()
+    expect(json(post(m, '/api/settings', { user: { update_check: 'off', auto_migrate: 'on' } }))).toEqual({ settings: false, user: ['auto_migrate', 'update_check'] })
+    expect(settingsOf(json<WireSettings>(m.handle('GET', '/api/settings'))).user).toMatchObject({ auto_migrate: 'on', update_check: 'off' })
+    for (const bad of ['yes', 'true', '', null, true]) expect(post(m, '/api/settings', { user: { auto_migrate: bad } }).status).toBe(400)
+    expect(post(m, '/api/settings', { user: { update_check: 'never' } }).status).toBe(400)
+    expect(m.handle('POST', '/api/settings?screen=1', JSON.stringify({ user: { auto_migrate: 'off' } })).status).toBe(403)
+    expect(settingsOf(json<WireSettings>(m.handle('GET', '/api/settings'))).user).toMatchObject({ auto_migrate: 'on', update_check: 'off' })
   })
 
   it('records visibility, retries a sync and stops', () => {

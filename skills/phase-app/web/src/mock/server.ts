@@ -36,8 +36,15 @@ export interface MockOptions {
 }
 
 const MAX_BODY = 1024 * 1024
-/** user.yaml keys the server accepts (app_data.USER_KEYS); the app shows them and never writes them. */
-export const USER_KEYS = ['default_mode', 'task_finish', 'wiki_auto', 'app_presence', 'app_live', 'app_live_all', 'app_hives']
+/** user.yaml keys the server accepts (app_data.USER_KEYS). The app writes auto_migrate and update_check (Settings →
+ *  Updates), app_hives (the hive switch) and app_presence (the presence opt-in); every other key it only shows. */
+export const USER_KEYS = ['default_mode', 'task_finish', 'wiki_auto', 'app_presence', 'app_live', 'app_live_all', 'app_hives',
+  'auto_migrate', 'update_check']
+/** the allowed values of the keys that are one of a few words (app_data.USER_KEYS): anything else is a 400 */
+const USER_CHOICES: Record<string, string[]> = {
+  default_mode: ['teacher', 'executor', 'critic'], task_finish: ['learn', 'meeting', 'done', 'ask'], wiki_auto: ['ask', 'off'],
+  app_presence: ['on', 'off'], app_hives: ['project', 'all'], auto_migrate: ['on', 'off'], update_check: ['on', 'off'],
+}
 const EDITABLE = ['title', 'owner', 'due', 'tags', 'phase', 'meeting_item', 'meeting_note', 'blocked_by']
 
 function err(status: number, error: string, finding?: string): MockResponse {
@@ -229,7 +236,7 @@ export class MockApi {
       case 'GET /api/settings':
         return screen ? err(403, 'settings are private on a shared screen') : ok(this.fx.settings)
       case 'POST /api/settings':
-        return this.saveSettings(data)
+        return screen ? err(403, 'settings are private: not on a shared screen') : this.saveSettings(data)
       case 'GET /api/sync':
         return ok({ repos: this.fx.sync.filter(r => !(screen && r.level === 'flowie')), offline: this.fx.sync.some(r => r.paused) })
       case 'POST /api/sync/offline': {
@@ -459,13 +466,17 @@ export class MockApi {
     const user = data['user'] as Record<string, string | string[] | null> | undefined
     const written: string[] = []
     if (user) {
-      for (const key of Object.keys(user)) if (!USER_KEYS.includes(key)) return err(400, `unknown user.yaml key ${key}`)
+      for (const key of Object.keys(user)) {
+        if (!USER_KEYS.includes(key)) return err(400, `unknown user.yaml key ${key}`)
+        const allowed = USER_CHOICES[key]
+        if (allowed && !allowed.includes(user[key] as string)) return err(400, `${key} is one of ${allowed.join(', ')}`)
+      }
       Object.assign(this.fx.settings.user, user)
       if ('app_hives' in user) {
         const own = this.fx.context.hives.filter(h => !this.fx.otherHives.some(o => o.key === h.key))
         this.fx.context.hives = user['app_hives'] === 'all' ? [...own, ...this.fx.otherHives] : own
       }
-      written.push(...Object.keys(user))
+      written.push(...Object.keys(user).sort())
     }
     if (settings) this.fx.settings.settings = { ...this.fx.settings.settings, ...settings }
     this.emit({ type: 'settings', level: 'flowie' })
