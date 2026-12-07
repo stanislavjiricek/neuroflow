@@ -22,7 +22,7 @@ Project registry entry: `projects/AI_implement.md` in the hive and in flowie.
 
 ## Workspace
 
-The maintainer develops from a workspace folder that holds this repo next to notes and the intro-video project. The workspace's `.neuroflow` is a junction to this folder, so commands started there find this memory; `sessions/` and `fails/` stay local (gitignored / excluded).
+The maintainer develops from a workspace folder that holds this repo next to notes and the intro-video project. The workspace is a separate neuroflow project with its own memory; this folder holds plugin development only. `sessions/` and `fails/` stay local (gitignored / excluded).
 
 ## Structure
 
