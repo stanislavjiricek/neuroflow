@@ -81,6 +81,7 @@ describe('the pane\'s rows', () => {
     expect(limitRow({ metric: 'runs', max: 40, per: 'day', scope: 'rule', onHit: 'wait', used: 40, hit: true, rule: 'intake-qc' })).toBe('⚠ runs 40/40 per day · 100% · rule intake-qc, wait · hit')
     expect(pane.attention).toEqual(['1 failed run(s) since you last looked — /neuroflow:glia --logs'])
     expect([jobResult('limit').word, jobResult('usage-limit').word, jobResult('waiting').glyph]).toEqual(['limit', 'usage limit', '·'])
+    expect(jobResult('recovered')).toEqual({ glyph: '⚠', word: 'recovered by Claude · review', tone: 'warning' })  // #299
     expect([duration(null), duration(75)]).toEqual(['', '1 h 15 min'])
     // Not a glia project (no rules.json): glia.py answers without a status, and the prose says so.
     expect(parseGliaPane(JSON.stringify({ rule_errors: ['no .neuroflow/glia/rules.json'] }), null, NOW)).toBe(null)

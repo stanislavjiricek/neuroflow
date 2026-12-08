@@ -70,7 +70,9 @@ DATA_KINDS = ("participant", "pseudonymised", "none")
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 RULE_KEYS = {"id", "enabled", "watch", "pattern", "settle", "schedule", "run", "runs_on", "rerun_on_change", "data",
              "limits", "timeout_minutes", "allow_network", "description"}
-RUN_KEYS = {"script", "args", "command", "prompt", "allowed_tools"}
+RUN_KEYS = {"script", "args", "command", "prompt", "allowed_tools", "on_failure"}
+ON_FAILURE_KEYS = {"command", "prompt", "allowed_tools"}
+STDERR_TAIL = 40  # lines of a failed script's stderr an on_failure run is given
 LIMIT_KEYS = {"metric", "max", "per", "scope", "on_hit"}
 # Never allowed to a claude run, whatever a rule lists: glia never commits and never pushes.
 ALWAYS_DENIED = ("Bash(git push:*)", "Bash(git push *)", "Bash(git commit:*)", "Bash(git commit *)")
@@ -470,12 +472,25 @@ def validate_rule(rule, index: int) -> list[str]:
                 errors.append(f"{where}: run.script must be a project-relative path")
             if not isinstance(run.get("args", []), list) or not all(isinstance(a, str) for a in run.get("args", [])):
                 errors.append(f"{where}: run.args must be a list of strings")
+            fallback = run.get("on_failure")
+            if fallback is not None:  # #299: a failed script run handed to a capped Claude Code run
+                if not isinstance(fallback, dict):
+                    errors.append(f"{where}: run.on_failure is {{prompt, allowed_tools, command?}}")
+                else:
+                    errors += [f"{where}: run.on_failure has an unknown key `{key}`" for key in fallback if key not in ON_FAILURE_KEYS]
+                    if not isinstance(fallback.get("command", ""), str):
+                        errors.append(f"{where}: run.on_failure.command must be text, e.g. /neuroflow:data-preprocess")
+                    if not isinstance(fallback.get("prompt"), str) or not fallback["prompt"].strip():
+                        errors.append(f"{where}: run.on_failure.prompt must say what Claude does when the script fails")
+                    errors += validate_tools(fallback.get("allowed_tools"), bool(rule.get("allow_network")), f"{where} on_failure")
         else:
             if not isinstance(run.get("command", ""), str):
                 errors.append(f"{where}: run.command must be text, e.g. /neuroflow:data")
             if not isinstance(run.get("prompt"), str) or not run["prompt"].strip():
                 errors.append(f"{where}: run.prompt must say what the run does")
             errors += validate_tools(run.get("allowed_tools"), bool(rule.get("allow_network")), where)
+            if "on_failure" in run:
+                errors.append(f"{where}: on_failure belongs to a script rule (a command rule is a Claude run already)")
     if "runs_on" in rule and (not isinstance(rule["runs_on"], str) or not rule["runs_on"].strip()):
         errors.append(f"{where}: runs_on is the glia_host label of a machine")
     if rule.get("data", "participant" if "watch" in rule else "none") not in DATA_KINDS:
@@ -988,6 +1003,60 @@ def pause(ctx: Ctx, root: Path, scope: str, rule: str | None, reason: str) -> No
     save_state(root, state)
 
 
+def fallback_prompt(rule: dict, unit: Unit, run: dict, result: "RunResult", log: Path) -> str:
+    """What an on_failure run is told (#299): its own prompt, then the facts of the failure — the rule, the unit, the
+    exit code, the last lines of stderr and the log — and the limits it keeps."""
+    fallback = run["on_failure"]
+    tail = "\n".join((result.stderr or "").strip().splitlines()[-STDERR_TAIL:]) or "(no stderr)"
+    facts = (f"The glia rule `{rule['id']}` ran the script {run['script']} on `{unit.key}` and it failed with exit code "
+             f"{result.code}. The full log is {log.as_posix()}. The last lines of its stderr:\n{tail}\n"
+             "Find the cause and finish the job the script was meant to do, inside this project. Do not commit or push, "
+             "do not change the rule, and say at the end what was wrong and what you changed.")
+    return " ".join(x for x in (fallback.get("command", "").strip(), fill(fallback["prompt"], rule, unit).strip()) if x) \
+        + "\n\n" + facts
+
+
+def run_fallback(ctx: Ctx, root: Path, rule: dict, unit: Unit, run: dict, result: "RunResult", log: Path, verdict,
+                 env: dict, stop_check, timeout_min: float) -> dict:
+    """One capped Claude Code run after a failed script (#299). The ethics gate decides as for a command rule (the
+    model reads what the script read); the rule's caps and the time left apply; never a commit or a push."""
+    out = {"status": "skipped", "turns": 0, "tokens": 0, "usd": 0.0}
+    ok, why = ai_gate(root, {**rule, "run": run["on_failure"]})
+    if not ok:
+        out["error"] = f"no fallback: {why}"
+        return out
+    fallback = run["on_failure"]
+    claude = shutil.which("claude", path=env.get("PATH")) or "claude"
+    argv = claude_argv(claude, fallback_prompt(rule, unit, run, result, log), fallback.get("allowed_tools", []),
+                       verdict.caps.get("turns"), verdict.caps.get("usd"), bool(rule.get("allow_network")))
+    left = max(1.0, timeout_min * 60 - result.seconds)
+    try:
+        with log.open("a", encoding="utf-8", newline="\n") as head:
+            head.write(f"# the script failed (exit code {result.code}): on_failure hands it to Claude Code\n")
+    except OSError:
+        pass
+    second = ctx.run(argv, root, left, env, stop_check, log)
+    parsed = parse_claude_json(second.stdout)
+    out.update(turns=parsed["turns"], tokens=parsed["tokens"], usd=round(parsed["usd"], 4))
+    if second.stopped:
+        out["status"], out["error"] = "failed", "stopped by the kill switch"
+    elif second.timed_out:
+        out["status"], out["error"] = "failed", "the time of the rule ran out"
+    elif parsed["subtype"] in ("error_max_turns", "error_max_budget_usd", "error_max_budget"):
+        out["status"], out["error"] = "failed", "a per-run limit was reached"
+    else:
+        out["status"] = "done" if parsed["ok"] and second.code == 0 else "failed"
+        if out["status"] == "failed":
+            out["error"] = f"exit code {second.code}"
+    out["summary"] = (parsed["text"] or "").strip()[-500:]
+    try:
+        with log.open("a", encoding="utf-8") as tail:
+            tail.write((parsed["text"] or "") + "\n")
+    except OSError:
+        pass
+    return out
+
+
 def run_unit(ctx: Ctx, root: Path, data: dict, rule: dict, unit: Unit, user: dict, test: bool = False) -> dict:
     """Runs one job and records it. Returns the runs.jsonl entry (status done | failed | limit | usage-limit | waiting)."""
     now = ctx.now()
@@ -1032,6 +1101,11 @@ def run_unit(ctx: Ctx, root: Path, data: dict, rule: dict, unit: Unit, user: dic
             argv = ([sys.executable] if script.suffix == ".py" else []) + [str(script), *(fill(a, rule, unit) for a in run.get("args", []))]
             result = ctx.run(argv, root, timeout_min * 60, env, stop_check, log)
         entry["status"] = "done" if result.code == 0 and not result.timed_out and not result.stopped else "failed"
+        if entry["status"] == "failed" and run.get("on_failure") and not result.timed_out and not result.stopped:
+            entry["fallback"] = run_fallback(ctx, root, rule, unit, run, result, log, verdict, env, stop_check, timeout_min)
+            entry["turns"], entry["tokens"], entry["usd"] = (entry["fallback"].pop(k) for k in ("turns", "tokens", "usd"))
+            if entry["fallback"]["status"] == "done":
+                entry["status"] = "recovered"  # the script failed and Claude finished the work: it waits for the person's review
     else:
         claude = shutil.which("claude", path=env.get("PATH")) or "claude"
         prompt = " ".join(x for x in (run.get("command", "").strip(), fill(run["prompt"], rule, unit).strip()) if x)
@@ -1068,7 +1142,7 @@ def run_unit(ctx: Ctx, root: Path, data: dict, rule: dict, unit: Unit, user: dic
                                              "project": str(root)})
     state = load_state(root)
     state.pop("running", None)
-    if entry["status"] in ("done", "failed", "limit"):  # a usage-limit run is not done: it waits for the reset
+    if entry["status"] in ("done", "recovered", "failed", "limit"):  # a usage-limit run is not done: it waits for the reset
         state["units"].setdefault(rule["id"], {})[unit.key] = {"fingerprint": unit.fingerprint, "status": entry["status"],
                                                                "at": entry["end"], "job": jid}
     if entry["status"] == "failed":
@@ -1243,7 +1317,8 @@ def build_status(ctx: Ctx, root: Path) -> dict:
         "warnings": sorted((state.get("warnings") or {}).keys())[-5:],
         "recent": recent,
         "seen_at": iso(seen_ts),
-        "since_seen": {"done": sum(1 for e in since if e.get("status") == "done"),
+        "since_seen": {"done": sum(1 for e in since if e.get("status") in ("done", "recovered")),
+                       "recovered": sum(1 for e in since if e.get("status") == "recovered"),
                        "failed": sum(1 for e in since if e.get("status") in ("failed", "limit")),
                        "usd": round(sum(metric_of(e, "usd") for e in since), 4)},
         "auth": {k: auth.get(k) for k in ("checked_at", "logged_in", "method", "expires_at", "expiring", "error") if k in auth},
@@ -1278,6 +1353,8 @@ def attention(status: dict) -> list[str]:
         out.append("Claude Code is not logged in on this machine — command rules cannot run")
     if status["since_seen"]["failed"]:
         out.append(f"{status['since_seen']['failed']} failed run(s) since you last looked — /neuroflow:glia --logs")
+    if status["since_seen"].get("recovered"):
+        out.append(f"{status['since_seen']['recovered']} run(s) Claude finished after the script failed — review them: /neuroflow:glia --logs")
     if status["usage_wait_until"]:
         out.append(f"waiting for the plan's usage limit to reset ({status['usage_wait_until']})")
     return out
@@ -1520,7 +1597,7 @@ def cmd_run(args, ctx: Ctx) -> int:
         results = tick_project(ctx, root, user_yaml(ctx), args.rule, args.unit or "")
         emit(args, {"runs": results}, [f"{r.get('status')}: {r.get('rule', args.rule)} {r.get('unit', '')} {r.get('error', r.get('reason', ''))}".rstrip() for r in results]
              or ["nothing ran: the rule is not active here or the unit was not found — glia.py status says why"])
-        return 0 if results and all(r.get("status") == "done" for r in results) else 1
+        return 0 if results and all(r.get("status") in ("done", "recovered") for r in results) else 1
     if loop_alive(ctx):
         if not args.once:
             print("another glia loop is running on this machine", file=sys.stderr)
@@ -1566,7 +1643,8 @@ def cmd_status(args, ctx: Ctx) -> int:
     lines += [f"limit {lim['metric']} {lim['used'] if lim['used'] is not None else '-'}/{lim['max']:g} per {lim['per']} ({lim['scope']}, {lim['on_hit']})" for lim in status["limits"]]
     if args.since_seen:
         s = status["since_seen"]
-        lines.append(f"since {status['seen_at'] or 'the start'}: {s['done']} done, {s['failed']} failed, ${s['usd']:.2f}")
+        recovered = f" ({s['recovered']} recovered by Claude after the script failed)" if s.get("recovered") else ""
+        lines.append(f"since {status['seen_at'] or 'the start'}: {s['done']} done{recovered}, {s['failed']} failed, ${s['usd']:.2f}")
         write_json(local(root) / "seen.json", {"seen_ts": ctx.now(), "seen_at": iso(ctx.now())})
     lines += [f"⚠ {n}" for n in needs]
     emit(args, {**status, "attention": needs}, lines)

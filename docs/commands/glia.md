@@ -81,6 +81,8 @@ state, runs and logs in `.neuroflow/glia/local/`, which never leaves it.
 }
 ```
 
+A script rule can also hand a failed run to Claude Code: add `"on_failure": {"prompt": "…", "allowed_tools": [...]}` to its `run`. Claude gets the exit code, the end of stderr and the log, works under the rule's limits and the same safety rules (no commit, no push, the ethics gate), and a run it finishes is marked `recovered` for you to review ([phase-glia skill](../skills/phase-glia/SKILL.md)).
+
 ## Who decides
 
 - **You turn it on** for yourself: `glia: on` in `~/.neuroflow/user.yaml`.

@@ -238,7 +238,7 @@ describe('glia in a session', () => {
     expect(lines(await ui.drawn())).toEqual(['(the engine draws its own band)'])
     await $.turn.complete(TURN as never)
     await clock.advance(POLL_MS)
-    expect(toasts.length).toBe(1)
+    expect(toasts.filter(t => t.includes('glia')).length).toBe(1)  // the test raises no prompt.compose (#295's toast)
     await ui.unmount()
   })
 

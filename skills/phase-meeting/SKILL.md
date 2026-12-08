@@ -356,7 +356,9 @@ The meeting while it runs: `--notes`, plus the agenda walked item by item, and a
   - `a:` an action item;
   - `d:` a decision;
   - `t:` a new tension: added at once to the level's tensions for this meeting (`meeting_tensions.py add … --meeting {stem}`), so everyone sees it in the one list;
-  - `next`: move on to the next agenda item.
+  - `next`: move on to the next agenda item;
+  - while a tension is the current item, `info` (information only) or `open` (it stays open) settles it; a `d:` said there is its decision, an `a:` one of its tasks;
+  - `undo`: take back your own last line. When that line made a task, the task is moved to `archive` with `tasks.py move` (never deleted); say which one.
   - The agenda walked is the Updates, then the Tensions (the agenda's lines, then this meeting's entries of `tensions.md`), then the rest.
   - `a:` and `d:` lines said while a tension is the current item are its outcomes: each action becomes its own task, with `from the tension: {tension}` as its meeting note, and each decision is recorded for that tension at `--close`.
 - **The current item:** shown in the acknowledgement (`✓ 12 · now: Tensions 2/3`). The neuroflow mod shows a meeting pane with the updates, the tensions, the new tasks, the decisions and the time; without the mod, `next` prints the item.
@@ -366,6 +368,7 @@ The meeting while it runs: `--notes`, plus the agenda walked item by item, and a
   - It writes that one task and adds it to `linked_tasks`, but leaves `closed:` empty: the meeting is still running.
   - Flowie and hive task files are committed locally (the flowie Sync step without its push; a commit by path in the hive), and nothing is pushed while the meeting runs.
   - A finding (an unknown owner, for example) is shown in one line and the item waits for `--close`.
+- **Settled live.** A tension is settled the moment the group agrees on it, not remembered for the end. At `--close` its outcome is offered first, and the close only confirms what was settled live: one question for all of them, with the others asked as before (step 7).
 - **The end:** `done` ends capture as in `--notes` and goes on with `--close`. There the tasks written live show as *exists*, and **one** push question covers everything the meeting wrote to the hive (EGRESS-CONFIRM: it lists the files).
 
 ---
@@ -479,7 +482,7 @@ Parsing and writing are done by `scripts/meeting_close.py`, so the same note alw
    - Ask once more about the rest: stay in `meeting` (still to report), or back to `active`.
    - Every move runs through `tasks.py move` (`/tasks` → Moves) and is committed by path, never pushed yet (step 9).
    - A task the plan shows as not found was renamed or removed: say so, move nothing.
-7. **Tensions.** The meeting's tensions are its agenda's `### Tensions` lines and its entries of `tensions.md` (`meeting_tensions.py list --root <level root> --meeting <file name> --json`). Ask the outcome of every one — a tension is talked through by the group, so it can have several — together with the tasks and decisions already made from it live:
+7. **Tensions.** The meeting's tensions are its agenda's `### Tensions` lines and its entries of `tensions.md` (`meeting_tensions.py list --root <level root> --meeting <file name> --json`). A tension settled live (`info`, `open`, a decision, its tasks) is shown with that outcome, to confirm. A live tension a participant's older app wrote into its own live file (`kind: tension`) joins the level's list now: `meeting_tensions.py add … --by {its author} --meeting {stem}`, then its outcome or `carry` as below. Ask the outcome of every other one — a tension is talked through by the group, so it can have several — together with the tasks and decisions already made from it live:
    - **decision:** its words (offer what was decided about it live); it goes to step 8;
    - **tasks:** one or more; add each as an action item (`- [ ] {task} — from the tension: {tension}`) and run steps 3–4 for each. A task out of a tension is one of its outcomes, not another tension: it gets no `meeting_item` unless the person asks for one;
    - **information only;**

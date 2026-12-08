@@ -47,10 +47,10 @@ const LIST: Record<string, keyof Pick<LiveState, 'notes' | 'actions' | 'decision
  * a line of the level's meetings/tensions.md for this meeting (the one list, #286); an action with an owner comes
  * back with its task, made at once in the hive inbox (#285).
  */
-export function sendLive(level: string, file: string, kind: Exclude<LiveKind, 'task'>, extra: { text?: string; item?: string; on?: boolean; of?: string } = {}): Promise<LiveResult | null> {
+export function sendLive(level: string, file: string, kind: Exclude<LiveKind, 'task'>, extra: { text?: string; item?: string; on?: boolean; of?: string; outcome?: TensionOutcomeKind } = {}): Promise<LiveResult | null> {
   const q = meetingsApi.live(level, file)
   return optimistic<LiveResult>({
-    failure: kind === 'goto' ? 'Could not share your position' : `Could not add the ${kind}`,
+    failure: kind === 'goto' ? 'Could not share your position' : kind === 'undo' ? 'Could not take the line back' : kind === 'outcome' ? 'Could not settle the tension' : `Could not add the ${kind}`,
     apply: () => {
       const before = q.data.value
       if (!before) return () => undefined
@@ -58,6 +58,16 @@ export function sendLive(level: string, file: string, kind: Exclude<LiveKind, 't
       const at = new Date().toISOString()
       const next: LiveState = { ...before }
       const list = LIST[kind]
+      if (kind === 'outcome' && extra.of && extra.outcome) {
+        next.settled = { ...before.settled, [extra.of]: { id: `pending-${Date.now()}`, by: me, at, outcome: extra.outcome, ...(extra.text ? { text: extra.text } : {}) } }
+      }
+      if (kind === 'undo' && extra.of) {
+        const gone = (l: { id: string }) => l.id !== extra.of
+        next.notes = before.notes.filter(gone)
+        next.actions = before.actions.filter(gone)
+        next.decisions = before.decisions.filter(gone)
+        next.settled = Object.fromEntries(Object.entries(before.settled ?? {}).filter(([, v]) => v.id !== extra.of))
+      }
       if (list && extra.text) next[list] = [...before[list], { id: `pending-${Date.now()}`, by: me, at, text: extra.text, task: null, ...(extra.of ? { of: extra.of } : {}) }]
       if (kind === 'join') next.here = [...new Set([...before.here, me])].sort()
       if (kind === 'leave') next.here = before.here.filter(h => h !== me)
@@ -76,6 +86,12 @@ export function sendLive(level: string, file: string, kind: Exclude<LiveKind, 't
         query('/api/sync').invalidate()
       }
       if (result?.task_error) toast(`The action is noted, but no task: ${result.task_error}`, { kind: 'error' })
+      if (kind === 'undo') {
+        const archived = result?.archived ?? []
+        toast(archived.length ? `Taken back: ${archived.join(', ')} moved to the archive` : 'Taken back')
+        for (const ref of archived) query(boardUrl(ref.startsWith('hive:') ? level : ref.split(':')[0]!)).invalidate()
+        if (archived.length) query('/api/sync').invalidate()
+      }
     },
   })
 }

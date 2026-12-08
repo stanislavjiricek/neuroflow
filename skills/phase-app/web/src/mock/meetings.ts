@@ -15,7 +15,7 @@ import type { WireRepo } from '../api/wire'
 import { parseAction } from '../views/meetings/model'
 import type {
   Block, CloseResult, CloseTension, LiveEvent, LiveLine, LiveState, MeetingDetail, MeetingRow, MeetingState, Occurrence, Presence, Round, Schedule, Series,
-  Stop, TaskInfo, TensionOutcome, Weekday,
+  Settled, Stop, TaskInfo, TensionOutcome, Weekday,
 } from '../views/meetings/types'
 import { isoDay, type Fixtures } from './fixtures'
 
@@ -86,6 +86,7 @@ interface Row {
   of?: string
   ref?: string
   on?: boolean
+  outcome?: string
 }
 
 /** One line of a level's meetings/tensions.md. */
@@ -118,7 +119,7 @@ interface State {
 const states = new WeakMap<Fixtures, State>()
 const HIVE = 'hive:example-lab'
 const HIVE_REPO = 'example-lab/hive'
-const KINDS = ['join', 'leave', 'note', 'action', 'decision', 'tension', 'goto', 'present', 'start', 'end', 'task'] as const
+const KINDS = ['join', 'leave', 'note', 'action', 'decision', 'tension', 'goto', 'present', 'start', 'end', 'task', 'outcome', 'undo'] as const
 const TEXT_KINDS = ['note', 'action', 'decision', 'tension'] as const
 const FILE_RE = /^[A-Za-z0-9][\w.-]{0,150}\.md$/
 const STOP_RE = /^(?:[uta]\d{1,5}|t-[0-9a-f]{8})$/
@@ -129,6 +130,13 @@ const SLIDE_RE = /^(?:r\d{1,5}(?:-[a-z0-9][a-z0-9-]{0,60})?|actions(?:-\d{1,3})?
 const EVENT_RE = /^[A-Za-z0-9-]{1,39}:\d{1,6}$/
 const REF_RE = /^(project|flowie|hive):[a-z0-9][a-z0-9-]{0,80}$/
 const HANDLE_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/
+
+/** The lines their own author took back (#297), and the records of tasks made from them. */
+function undoneIds(events: LiveEvent[]): Set<string> {
+  const out = new Set(events.filter(e => e.kind === 'undo' && e.of && e.of.split(':')[0] === e.by).map(e => e.of!))
+  for (const e of events) if (e.kind === 'task' && e.of && out.has(e.of)) out.add(e.id)
+  return out
+}
 
 function err(status: number, error: string, finding?: string): Response {
   return { status, json: finding ? { error, finding } : { error } }
@@ -670,7 +678,16 @@ export class MeetingsMock {
     let started: string | null = null
     let ended: string | null = null
     const lists: Record<string, LiveLine[]> = { note: [], action: [], decision: [], tension: [] }
+    // a line its own author took back (#297), and the record of a task made from it
+    const undone = undoneIds(events)
+    const all = events
+    events = events.filter(e => !undone.has(e.id) && e.kind !== 'undo')
+    const settled: Record<string, Settled> = {}
     for (const e of events) {
+      if (e.kind === 'outcome' && e.of && (OUTCOMES as readonly string[]).includes(e.outcome ?? '')) {
+        settled[e.of] = { id: e.id, by: e.by, at: e.at, outcome: e.outcome as Settled['outcome'], ...(e.text ? { text: e.text } : {}) }
+        continue
+      }
       if (e.kind === 'join') here[e.by] = true
       else if (e.kind === 'leave') { here[e.by] = false; presenting[e.by] = false }
       else if (e.kind === 'present') presenting[e.by] = e.on !== false
@@ -685,7 +702,11 @@ export class MeetingsMock {
     const on = Object.keys(presenting).filter(h => presenting[h])
     const lastPresent = (h: string) => events.filter(e => e.by === h && e.kind === 'present').map(e => e.at).sort().pop() ?? ''
     const presenter = on.length ? on.reduce((a, b) => (lastPresent(b) > lastPresent(a) ? b : a)) : null
-    for (const row of lists['action']!) row.task = tasks[row.id] ?? null
+    const taskEvents = Object.fromEntries(events.filter(e => e.kind === 'task' && e.of).map(e => [e.of!, e.id]))
+    for (const row of lists['action']!) {
+      row.task = tasks[row.id] ?? null
+      if (row.task) row.task_event = taskEvents[row.id] ?? null
+    }
     for (const row of lists['tension']!) {
       row.tasks = made[row.id] ?? []
       row.task = tasks[row.id] ?? null
@@ -706,7 +727,9 @@ export class MeetingsMock {
     return {
       here: Object.keys(here).filter(h => here[h]).sort(), presenter, position: presenter ? positions[presenter] ?? null : null, positions,
       state: ended ? 'ended' : started ? 'running' : 'idle', started, ended,
-      notes: lists['note']!, actions: lists['action']!, decisions: lists['decision']!, tensions: lists['tension']!, tasks, made, outcomes,
+      notes: lists['note']!, actions: lists['action']!, decisions: lists['decision']!, tensions: lists['tension']!, tasks, made, outcomes, settled,
+      made_by: Object.fromEntries(events.filter(e => e.kind === 'task' && e.ref).map(e => [e.ref!, { event: e.id, by: e.by }])),
+      undone: [...undone].filter(id => all.some(e => e.id === id)).length,
     }
   }
 
@@ -776,6 +799,15 @@ export class MeetingsMock {
       if (typeof data['item'] !== 'string' || !(STOP_RE.test(data['item']) || SLIDE_RE.test(data['item']))) return err(400, 'item must be an agenda stop id (u12, t14, a20) or a projector slide (r12, r12-ana)')
       row.item = data['item']
     } else if (kind === 'present') row.on = data['on'] !== false
+    else if (kind === 'outcome') {
+      const of = data['of']
+      if (typeof of !== 'string' || !((STOP_RE.test(of) && of.startsWith('t')) || EVENT_RE.test(of))) return err(400, 'of must be the tension an outcome is for')
+      if (!(OUTCOMES as readonly unknown[]).includes(data['outcome'])) return err(400, `outcome is one of ${OUTCOMES.join(', ')}`)
+      row.of = of
+      row.outcome = data['outcome'] as string
+      const text = data['text']
+      if (data['outcome'] === 'decision' && typeof text === 'string' && text.trim()) row.text = text.split(/\s+/).filter(Boolean).join(' ').slice(0, 500)
+    } else if (kind === 'undo') return this.undo(lv.key, f, data['of'], as)
     const handle = as ?? this.me()
     if (!handle) return err(409, 'no roster handle: set flowie_handle in ~/.neuroflow/user.yaml (/flowie) to take part live')
     const answer = this.append(lv.key, f, handle, row)
@@ -791,6 +823,29 @@ export class MeetingsMock {
       ...(tension ? { meeting_note: `from the tension: ${tension}`.slice(0, 300) } : {}),
     }, screen)
     return ok(made.status === 200 ? { ...body, task: made.json } : { ...body, task_error: (made.json as { error: string }).error })
+  }
+
+  /** Takes back one of the person's own live lines (#297); a hive task it made goes to the archive. */
+  undo(level: string, f: MeetingFile, of: unknown, as?: string): Response {
+    const me = as ?? this.me()
+    if (typeof of !== 'string' || !EVENT_RE.test(of)) return err(400, 'of must be a live line\'s id (handle:number)')
+    if (of.split(':')[0] !== me) return err(403, 'you can take back only your own lines')
+    const events = this.events(level, f.file)
+    const target = events.find(e => e.id === of)
+    if (!target || !['note', 'action', 'decision', 'outcome', 'task'].includes(target.kind)) return err(404, 'no such line of yours in this meeting')
+    if (undoneIds(events).has(of)) return err(409, 'that line was taken back already')
+    const refs = target.kind === 'task' && target.ref ? [target.ref] : events.filter(e => e.kind === 'task' && e.of === of && e.ref).map(e => e.ref!)
+    const answer = this.append(level, f, me!, { v: 1, at: this.nowIso(), kind: 'undo', of })
+    const archived: string[] = []
+    for (const ref of refs) {
+      const [kind, slug] = ref.split(':') as [string, string]
+      const card = kind === 'hive' ? this.fx.boards[HIVE]?.cards.find(c => c.slug === slug) : undefined
+      if (card && card.column !== 'archive') {
+        card.column = 'archive'
+        archived.push(ref)
+      }
+    }
+    return ok({ ...(answer.json as object), archived })
   }
 
   // ── POST /api/meetings/task ──
@@ -856,8 +911,8 @@ export class MeetingsMock {
     const live = lv.kind === 'hive' ? this.merge(this.events(lv.key, f.file)) : this.merge([])
     // the tensions a close gives an outcome (#286): this meeting's entries, and an older app's live `t:` lines
     const list: CloseTension[] = [
-      ...this.tensionsHere(lv.key, f.file).map(e => ({ id: e.id, text: e.text, by: e.by, legacy: false, tasks: live.outcomes[e.id]?.tasks ?? [], decisions: (live.outcomes[e.id]?.decisions ?? []).map(d => d.text) })),
-      ...live.tensions.map(t => ({ id: t.id, text: t.text, by: t.by, legacy: true, tasks: t.tasks ?? [], decisions: (live.outcomes[t.id]?.decisions ?? []).map(d => d.text) })),
+      ...this.tensionsHere(lv.key, f.file).map(e => ({ id: e.id, text: e.text, by: e.by, legacy: false, tasks: live.outcomes[e.id]?.tasks ?? [], decisions: (live.outcomes[e.id]?.decisions ?? []).map(d => d.text), settled: live.settled[e.id] ?? null })),
+      ...live.tensions.map(t => ({ id: t.id, text: t.text, by: t.by, legacy: true, tasks: t.tasks ?? [], decisions: (live.outcomes[t.id]?.decisions ?? []).map(d => d.text), settled: live.settled[t.id] ?? null })),
     ]
     const given = data['tensions'] ?? []
     if (!Array.isArray(given)) return err(400, 'tensions is a list of {id, outcome, text?}')
@@ -870,6 +925,14 @@ export class MeetingsMock {
       if (text && text.length > 500) return err(400, 'decision must be one line of 1-500 characters')
       if (row['outcome'] === 'decision' && !text && !t.decisions.length) return err(400, `say the decision on “${t.text}”`)
       choices.set(t.id, { outcome: row['outcome'] as typeof OUTCOMES[number], text })
+    }
+    // what was settled live (#297) stands unless the close says otherwise
+    for (const t of list) {
+      const got = t.settled
+      if (choices.has(t.id) || !got) continue
+      if (got.outcome === 'decision' && !got.text && !t.decisions.length) continue
+      if (got.outcome === 'tasks' && !t.tasks.length) continue
+      choices.set(t.id, { outcome: got.outcome, text: got.text ?? null })
     }
     const records: Line[] = []
     const more: string[] = []

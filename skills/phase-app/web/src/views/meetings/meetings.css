@@ -82,6 +82,31 @@
 .ap-stop__ref { font-size: var(--ap-t-small); }
 .ap-chip.is-private { color: var(--ap-team); border-color: currentColor; }
 
+/* the agenda by rounds (#297): each round a clear section, its items under it; room view in large type */
+.ap-rounds { gap: var(--ap-5); }
+.ap-rounds__switch { display: flex; justify-content: flex-end; margin: 0; }
+.ap-round { display: flex; flex-direction: column; gap: var(--ap-1); padding-left: var(--ap-3); border-left: 3px solid var(--ap-rule); }
+.ap-round.is-now { border-left-color: var(--ap-ink); }
+.ap-round.is-tension { border-left-color: color-mix(in srgb, var(--ap-warn) 45%, var(--ap-rule)); }
+.ap-round.is-tension.is-now { border-left-color: var(--ap-warn); }
+.ap-round__title { margin: 0; font: 600 var(--ap-t-h3, 1.05rem) / 1.3 var(--ap-sans, inherit); color: var(--ap-ink); }
+.ap-round__min { font-weight: 400; color: var(--ap-quiet); }
+.ap-round__lines { margin: 0; padding-left: var(--ap-4); color: var(--ap-body); font-size: var(--ap-t-data); }
+.ap-rounds.is-room { font-size: 1.45rem; }
+.ap-rounds.is-room .ap-round__title { font-size: 1.9rem; }
+.ap-rounds.is-room .ap-stop__pick, .ap-rounds.is-room .ap-round__lines { font-size: 1.45rem; line-height: 1.35; }
+.ap-rounds.is-room .ap-stop__kind { font-size: .8rem; min-width: 96px; }
+.ap-rounds.is-room .ap-stop__meta, .ap-rounds.is-room .ap-outcome { font-size: 1.05rem; }
+.ap-rounds.is-room .ap-stop__meta, .ap-rounds.is-room .ap-outcomes, .ap-rounds.is-room .ap-settle { padding-left: calc(1em + 96px + var(--ap-4)); }
+/* settling a tension live (#297) */
+.ap-settle { display: flex; flex-direction: column; gap: var(--ap-1); padding-left: calc(1em + 72px + var(--ap-4)); margin-top: var(--ap-1); }
+.ap-settle__choices { display: flex; flex-wrap: wrap; gap: var(--ap-1) var(--ap-2); }
+.ap-settle__choices .ap-btn[aria-pressed="true"] { color: var(--ap-ink); border-color: var(--ap-ink); }
+.ap-settle__now { display: flex; flex-wrap: wrap; gap: var(--ap-1) var(--ap-2); align-items: baseline; margin: 0; font-size: var(--ap-t-small); }
+.ap-settle__now.is-decision .ap-outcome__kind { color: var(--ap-good); }
+.ap-settle__decide { display: flex; gap: var(--ap-2); align-items: center; }
+.ap-settle__decide .ap-field { flex: 1; }
+
 /* ── live ───────────────────────────────────────────────────────────────────────────────── */
 .ap-live { margin-top: var(--ap-4); }
 .ap-live__consent { font-size: var(--ap-t-small); max-width: 80ch; }
