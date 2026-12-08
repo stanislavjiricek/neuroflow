@@ -248,6 +248,19 @@ and a readout says how soon text follows a pause. `r` starts, `s` stops, `n` sta
 only after you tick that you have the speaker's permission. When you stop, the view shows the command that turns the
 recording into notes: [`/neuroflow:notes --record {session}`](notes.md#recording-by-voice-record).
 
+## Meetings by voice
+
+A hive meeting's **Voice** panel records the meeting from this window after you tick that everyone in the room agreed.
+Every screen of the meeting shows `REC` and who records; anyone who has not answered yet is asked in their own window
+(**I agree** / **Not me**). The recording window shows three columns: the **transcript** as it is heard (with who
+spoke: a name, or S1, S2), **what is happening** under each agenda item, and **actionable** — proposals to write a task
+(with an owner and a due date to check), a decision, a tension's outcome, a new tension or the next item. **Write it**
+(`y`) writes the first one as the live line it stands for, **Not this** (`n`) drops it; nothing is written without a yes,
+and **undo** takes an accepted line back. The bullets and the accepted lines sync through the hive like typed lines;
+the people heard appear under the panel. The close writes the transcript per person to
+`meetings/transcripts/{meeting}/`. The audio and the proposals nobody answered stay on this machine. More:
+[`/meeting`](meeting.md#a-meeting-by-voice).
+
 ## The team
 
 - **Lounge:** your hive's chat, in rooms. Write `@` and a handle to mention someone: they get a notification.

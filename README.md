@@ -20,11 +20,11 @@
 </div>
 
 <a id="whats-new"></a>
-## What's new in 0.2.38
+## What's new in 0.2.39
 
-- **neuroflow live: notes by voice** — record yourself, a lecture or a call, and the words appear as you speak: in the app's Live view (`g v`) or above the prompt; `/notes --record` turns the transcript into notes. Transcribed locally and free, in 25 European languages, on Windows, Linux and macOS; the audio never leaves your machine ([`/notes`](commands/notes.md), [`/app`](commands/app.md))
-- **Set up when you want it** — [`/setup`](commands/setup.md) checks the machine and installs the local speech engine after your yes; nothing else needs it
-- **0.2.37: meetings settled live** — each tension gets its outcome the moment the group agrees, and a line said by mistake can be taken back ([`/meeting`](commands/meeting.md))
+- **neuroflow live: meetings by voice** — once everyone agrees, the room is transcribed on your machine and neuroflow proposes the tasks, decisions and outcomes it heard; nothing is written without a yes, and the others see the accepted lines through the hive ([`/meeting`](commands/meeting.md), [`/app`](commands/app.md))
+- **Who spoke, and a transcript per person** — the people heard join the meeting, voice profiles exist only for those who consent, and the close writes each person's part after a check for personal data
+- **0.2.38: notes by voice** — record yourself, a lecture or a call, and the words appear as you speak; `/notes --record` turns them into notes, transcribed locally on Windows, Linux and macOS ([`/notes`](commands/notes.md))
 
 Every earlier release is in the [changelog](https://stanislavjiricek.github.io/neuroflow/changelog/).
 

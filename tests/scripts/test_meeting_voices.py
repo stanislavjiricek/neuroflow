@@ -202,6 +202,16 @@ class TranscriptTest(Base):
         self.assertNotIn("example.org", text)
         self.assertEqual(got["removed"], 1)
 
+    def test_named_voices_grow_only_consented_profiles(self) -> None:
+        sid = self.session()
+        mv.label_session(sid, self.home, embedder=FakeEmbedder([A, B, A2]))  # S1, S2, S1
+        mv.write_consent(self.hive, "ana")
+        added = mv.learn(sid, "example-lab-hive", self.hive, {"S1": "@ana", "S2": "ben"}, self.home)
+        self.assertEqual(added, {"ana": 2}, "ben has no consent file: nothing kept for him")
+        profiles = mv.load_profiles(self.home, "example-lab-hive", self.hive)
+        self.assertEqual(list(profiles), ["ana"])
+        self.assertEqual(mv.match_profile(A, profiles)[0], "ana", "the next meeting names her voice")
+
     def test_the_cli_writes_the_folder(self) -> None:
         sid = self.labelled()
         out = Path(self._tmp.name) / "hive" / "meetings" / "transcripts" / "2026-12-08-lab"

@@ -23,6 +23,12 @@ Subcommands (each takes --json):
     forget --hive KEY --handle H  deletes a profile on this machine
     label --session ID [--hive KEY --hive-root DIR]
                                   labels every utterance not labelled yet (needs the speaker model)
+    learn --session ID --hive KEY --hive-root DIR --name S2=HANDLE …
+                                  after the meeting: the voices it named add to those people's profiles, only for a
+                                  person with a valid consent file (the rest are skipped)
+    transcripts --session ID --out DIR [--name S2=HANDLE|NAME …] [--refused WHO …] [--roster a,b] [--title T]
+                                  the transcript per person, at the close (a no leaves the person out; pii_scan.py
+                                  removes a line with personal data)
 
 Exit codes: 0 done; 1 a finding (no consent, no model, no session); 2 usage or runtime error.
 """
@@ -300,6 +306,28 @@ def label_session(session: str, home: Path | None = None, embedder=None, profile
     return new
 
 
+def learn(session: str, hive: str, hive_root: Path, names: dict[str, str], home: Path | None = None,
+          per_person: int = 20) -> dict[str, int]:
+    """After a meeting: the voices the meeting named (`names`: S2 → a handle) add their embeddings to that person's
+    profile — only for a person whose own consent file is in the hive (enroll refuses the rest). Returns handle → the
+    embeddings added."""
+    ma = _meeting_audio()
+    folder, _ = ma.load_session(session, home)
+    by_label: dict[str, list[list[float]]] = {}
+    for row in ma.read_jsonl(folder / "speakers.jsonl"):
+        if isinstance(row.get("vec"), list) and row.get("label") in names:
+            by_label.setdefault(row["label"], []).append(row["vec"])
+    added: dict[str, int] = {}
+    for label, vectors in by_label.items():
+        handle = names[label].strip().lstrip("@").lower()
+        consent = read_consent(hive_root, handle) if HANDLE_RE.match(handle) else None
+        if consent is None or not consent["valid"]:
+            continue
+        enroll(home, hive, hive_root, handle, vectors[-per_person:])
+        added[handle] = added.get(handle, 0) + len(vectors[-per_person:])
+    return added
+
+
 def labels(session: str, home: Path | None = None) -> dict[tuple, dict]:
     """(chunk, start) → the label row, for the transcript and the participants."""
     ma = _meeting_audio()
@@ -433,6 +461,11 @@ def main(argv: list[str] | None = None) -> int:
     tr.add_argument("--refused", action="append", default=[], metavar="WHO", help="a person who said no to the transcript")
     tr.add_argument("--roster", default="", help="the members' handles, comma-separated")
     tr.add_argument("--title")
+    le = sub.add_parser("learn", help="the voices the meeting named add to their consented profiles")
+    le.add_argument("--session", required=True)
+    le.add_argument("--hive", required=True)
+    le.add_argument("--hive-root", required=True)
+    le.add_argument("--name", action="append", default=[], metavar="S2=HANDLE")
     try:
         args = p.parse_args(argv)
     except SystemExit as exc:
@@ -450,6 +483,15 @@ def main(argv: list[str] | None = None) -> int:
             result = [{"handle": h, "name": v["name"], "count": v["count"]} for h, v in load_profiles(home, args.hive, root).items()]
         elif args.cmd == "forget":
             result = forget(home, args.hive, args.handle)
+        elif args.cmd == "learn":
+            ma = _meeting_audio()
+            try:
+                result = learn(args.session, args.hive, Path(args.hive_root),
+                               dict(item.split("=", 1) for item in args.name if "=" in item), home)
+            except ma.UsageError as exc:
+                raise UsageError(str(exc)) from exc
+            except ma.Finding as exc:
+                raise Finding(str(exc)) from exc
         elif args.cmd == "transcripts":
             ma = _meeting_audio()
             names = dict(item.split("=", 1) for item in args.name if "=" in item)

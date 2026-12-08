@@ -6,6 +6,20 @@ title: Changelog
 
 Every neuroflow release, newest first. The README on GitHub shows only the newest one.
 
+## 0.2.39
+
+**In short:** a team meeting by voice — once everyone agrees, the room is transcribed on the recording machine and every few seconds neuroflow proposes the tasks, decisions and outcomes it heard; nothing is written until someone says yes. The people heard join the meeting, voice profiles exist only for those who ask for one, and the close writes the transcript per person.
+**Try:** `/neuroflow:app`, open a team meeting, tick that everyone agreed and press **Record this meeting** — or `/neuroflow:meeting --live <slug> --record`
+
+- **Meetings by voice** — the meeting's Voice panel in the [app](commands/app.md#meetings-by-voice) and `--live --record` in [`/meeting`](commands/meeting.md#a-meeting-by-voice) record the room after everyone agrees; each person answers for themselves (a tap in their own app, or a yes said aloud), and `REC` shows on every screen of the meeting
+- **Proposals, never silent writes** — a small, fast model reads the new lines with the agenda, the roster and the tensions and proposes a task with an owner and a due date, a decision, a tension's outcome, a new tension or the next item; `y` writes it as the same live line a typed one is (so undo works), `n` drops it, and a task with no clear owner asks who
+- **Three columns** — the transcript as it is heard, what is happening under each agenda item, and what to act on; the bullets and every accepted line sync through the hive like typed lines, so the others see the new tasks and decisions in their own app a little later
+- **Who spoke** — voices are told apart within the meeting (S1, S2) and named by a name said in the room; the people heard appear under the panel
+- **Voice profiles only with your consent** — your voice is recognised across meetings only with your own consent file in the hive (`consents/voice-profile/{you}.md`); a profile is voice embeddings, never audio, stays on the machines that record and is deleted when you withdraw
+- **The transcript per person** — the close writes `meetings/transcripts/{meeting}/{handle}.md` at the meeting's level after a check for personal data; a person who said no is not in it, and once anyone said no, neither are the voices nobody named
+- **The digest in the minutes** — the bullets of what happened join the meeting file's Notes at the close
+- **Setup offers the voice model** — [`/setup`](commands/setup.md) lists the optional speaker model (about 26 MB) with the other extras
+
 ## 0.2.38
 
 **In short:** neuroflow live begins — speak, and the words appear: record yourself, a lecture or a call on your own machine, watch the transcript arrive line by line in the app or above the prompt, and turn it into notes. Speech is transcribed locally, free, in 25 European languages; the audio never leaves the machine.

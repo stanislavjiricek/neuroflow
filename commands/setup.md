@@ -282,8 +282,9 @@ offer it, and take no for an answer.
    the terminal recorder for the microphone (`sounddevice`; on Linux it also needs the PortAudio library), the
    device's sound from the terminal (`soundcard`: WASAPI on Windows with an x64 Python, the PulseAudio/PipeWire monitor
    on Linux; on macOS, the app's tab capture or a virtual audio device the person installs themselves — neuroflow
-   never installs a driver), and the other models (Whisper for languages Parakeet lacks, voices and the wake word for
-   the later live features).
+   never installs a driver), and the other models: Whisper for languages Parakeet lacks, the voice model (`speaker`,
+   about 26 MB) that tells who spoke in a meeting recorded by voice, and the spoken voices and the wake word for the
+   later live features.
 
 Audio and transcripts never leave the machine through this step; it only installs.
 

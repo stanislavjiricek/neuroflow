@@ -1256,7 +1256,7 @@ def transcripts_at_close(app, lv: app_data.Level, path: Path, live: dict, title:
     """Every closed recording of this meeting made on this machine, written as one transcript file per person into
     `meetings/transcripts/{meeting}/` (meeting_voices.py person_transcripts): a person who said no is left out, the
     voices nobody named only while nobody said no, and every line through pii_scan.py. The audio stays here."""
-    out: dict = {"written": [], "left_out": [], "removed": 0, "sessions": 0}
+    out: dict = {"written": [], "left_out": [], "removed": 0, "sessions": 0, "learned": []}
     ma, mv, ml = script("meeting_audio"), script("meeting_voices"), script("meeting_live")
     root = ma.audio_dir(app.home)
     consents: dict[str, str] = {}
@@ -1277,9 +1277,13 @@ def transcripts_at_close(app, lv: app_data.Level, path: Path, live: dict, title:
             scanner = scanner or mv.default_scanner(app.home)
             got = mv.person_transcripts(folder.name, app.home, names=names, consents=consents, roster=members,
                                         scanner=scanner, title=title)
+            # the voices the meeting named grow the profiles of the people who consented to one (the rest: nothing)
+            learned = mv.learn(folder.name, lv.key.split(":", 1)[1], lv.root,
+                               {k: v for k, v in names.items() if consents.get(v, "yes") != "no"}, app.home)
         except (mv.Finding, mv.UsageError, ma.Finding, ma.UsageError, OSError):
             continue
         out["sessions"] += 1
+        out["learned"] = sorted(set(out["learned"]) | set(learned))
         for name, text in got["files"].items():  # a second recording of the meeting continues each person's file
             files[name] = files[name] + "".join(line + "\n" for line in text.splitlines()[4:]) if name in files else text
         out["left_out"] = sorted(set(out["left_out"]) | set(got["left_out"]))
