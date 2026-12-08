@@ -112,7 +112,7 @@ test('opening a date writes its meeting with the series programme; its room chan
   await expect(app).toHaveURL(/\/meetings\/view\?level=hive(:|%3A)example-lab&file=2026-11-30-monday-meeting\.md/)
   await expect(app.locator('#ap-main h1')).toHaveText('Monday meeting')
   await expect(app.locator('.ap-pagehead__sub')).toContainText('Mon 30 Nov, 10:00 · 60 min · Example Lab · Room 301')
-  const papers = app.getByRole('region', { name: 'Papers' })
+  const papers = app.getByRole('region', { name: 'Papers', exact: true })
   await expect(papers).toContainText('One paper each week')
   await axe(app, 'an opened date')
   await app.getByRole('button', { name: 'Room and time' }).click()
