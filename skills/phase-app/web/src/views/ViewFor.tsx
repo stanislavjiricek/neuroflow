@@ -21,6 +21,7 @@ const LAB: Loader = () => import('./lab/Lab')
 const KNOWLEDGE: Loader = () => import('./knowledge/views')
 const MEETINGS: Loader = () => import('./meetings/views')
 const TEAM: Loader = () => import('./team/views')
+const LIVE: Loader = () => import('./live/views')
 
 /** Until its chunk is there (a few milliseconds, usually never seen): an empty, busy view. Never the view's
  *  heading: a heading says the view is ready, and its keys would not be registered yet. */
@@ -47,6 +48,7 @@ const AREA: Partial<Record<RouteName, [Loader, string]>> = {
   projector: [MEETINGS, 'Projector'],
   lounge: [TEAM, 'Lounge'],
   team: [TEAM, 'Team'],
+  live: [LIVE, 'Live'],
 }
 
 const AREA_VIEWS = new Map(Object.entries(AREA).map(([name, [loader, exported]]) => {

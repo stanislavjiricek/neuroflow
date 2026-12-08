@@ -540,3 +540,17 @@ When resolving attendees for any mode:
 **Never invent an email address.** An address comes from the roster (`members.md`, `collaborators:`, the person's flowie `profile.md`) or from the person, typed in this conversation — never guessed, completed or built from a name and a domain. If someone has no address there, ask; if the person does not give one, keep the attendee without `email:` and leave them out of invites.
 
 If Google Calendar MCP is not authenticated: skip the calendar step and note *"Google Calendar not configured — run `/setup` to connect."*
+
+## Audio: `scripts/meeting_audio.py` (neuroflow live)
+
+The one executable home of neuroflow live's audio: what the machine has (`check`), the models (`models`, a download
+only with `--yes` after the person agreed), recording sessions and their chunks (`new`, `add`, `record`, `stop`),
+local speech-to-text (`transcribe`), the transcript (`transcript`), and retention (`close`, `purge`). `/notes --record`,
+`/setup` (its Live step), `/doctor` and the app's Live view all run it. The audio stays in
+`~/.neuroflow/app/audio/{session}/` on the machine that recorded it and is deleted `meeting_audio_keep_days` (default
+7) after the close. Meetings by voice — live minutes, everyone's consent, a transcript per person — build on it in the
+next release; until then a meeting is typed (`--notes`, `--live`).
+
+```bash
+python <skill base dir>/scripts/meeting_audio.py check --json      # 0 ready · 1 something missing (with how) · 2 error
+```

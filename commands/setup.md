@@ -1,6 +1,6 @@
 ---
 name: setup
-description: Interactive setup wizard for neuroflow integrations. Checks Miro, Google Workspace CLI and custom LLM gateway settings, guides the missing ones without ever asking for a secret in chat, and saves non-secret settings to .neuroflow/integrations.json (per-project) or ~/.neuroflow/integrations.json (global, device-wide).
+description: Interactive setup wizard for neuroflow integrations. Checks Miro, Google Workspace CLI, custom LLM gateway settings and neuroflow live (voice, optional — a local speech engine it offers to install), guides the missing ones without ever asking for a secret in chat, and saves non-secret settings to .neuroflow/integrations.json (per-project) or ~/.neuroflow/integrations.json (global, device-wide).
 phase: utility
 reads:
   - ~/.neuroflow/integrations.json
@@ -12,6 +12,7 @@ writes:
   - ~/.neuroflow/user.yaml
   - .neuroflow/integrations.json
   - ~/.neuroflow/flowie/integrations.json
+  - ~/.neuroflow/app/models/               # neuroflow live's models, only after the person's yes (Step 4b)
   - .neuroflow/sessions/YYYY-MM-DD.md
 lifecycle: light
 ---
@@ -72,6 +73,7 @@ Google Workspace CLI     ✅ installed  (or ❌ not installed)
   └─ OAuth credentials   ✅ configured  (or ❌ not configured)
 Custom LLM gateway       ✅ configured (provider: my-gateway)  (or — not configured)
 Zotero MCP (optional)    ✅ connected  (or — not set up)
+Live, voice (optional)   ✅ ready — parakeet  (or — not set up: Step 4b)
 ```
 
 **Zotero (optional):** if the user asks about Zotero (or `/ideation` sent them here), guide them to add a community Zotero MCP server — e.g. `zotero-mcp`: install per its README (typically `claude mcp add zotero -- uvx zotero-mcp` with the Zotero desktop app running for the local API; for the web API the server needs a `ZOTERO_API_KEY` and library ID, which the user adds with `-e` in their own terminal — never in this chat). Once the server's tools are visible, `/ideation` automatically offers library-first search and saving results into Zotero collections. No credentials are stored in `integrations.json` for this — the MCP server holds its own config.
@@ -245,6 +247,48 @@ Say once before collecting anything: with a gateway, every prompt, file the mode
 
 ---
 
+## Step 4b — neuroflow live: voice (optional)
+
+neuroflow live records and transcribes on this machine: `/neuroflow:notes --record`, and the app's Live view. It needs
+a free, local speech engine and its models, and nothing else in neuroflow needs them, so it is optional: detect it,
+offer it, and take no for an answer.
+
+1. Run the check with the Python that runs neuroflow's scripts and the app:
+
+   ```bash
+   python <phase-meeting skill base dir>/scripts/meeting_audio.py check --json
+   ```
+
+   | Exit code | What to do |
+   |---|---|
+   | `0` | Ready: the status row says `✅ ready — {engine}`. Show `advice` if it is not empty, and go to step 4. |
+   | `1` | `missing` lists what live needs, each with `what`, `how` (the exact command) and `mb`; `optional` the extras; `advice` a hint for this machine (an x64 Python emulated on an ARM64 machine transcribes about five times slower than a native ARM64 one). |
+   | `2` | The check could not run: say why, and go on with Step 5. |
+
+2. Show what is missing as a short list (what, size), then ask with `AskUserQuestion`: **Install now** (first) /
+   **Not now**. On **Not now**, install nothing, and say that `/neuroflow:setup` offers it again and the app's Live
+   view shows the same list.
+3. On **Install now**, one piece at a time, each with its exact command and size said first:
+   - the speech engine: the `how` command (`… -m pip install sherpa-onnx==1.13.8 numpy`, about 30 MB), in that same
+     Python. Never with `sudo`. When pip refuses (an externally managed Python), say so, suggest a virtual
+     environment (`python -m venv`, `uv`), and stop for this piece;
+   - each missing model: `python <phase-meeting skill base dir>/scripts/meeting_audio.py models --get {name} --yes`
+     (the speech-and-pause model is under 1 MB, the speech-to-text model about 490 MB) — a download from the
+     sherpa-onnx releases on GitHub into `~/.neuroflow/app/models/`, machine-local. On a metered connection, offer to
+     do it later.
+
+   Then run the check again and show its result.
+4. The extras in `optional` are offered one line each with their command, and installed only when the person asks:
+   the terminal recorder for the microphone (`sounddevice`; on Linux it also needs the PortAudio library), the
+   device's sound from the terminal (`soundcard`: WASAPI on Windows with an x64 Python, the PulseAudio/PipeWire monitor
+   on Linux; on macOS, the app's tab capture or a virtual audio device the person installs themselves — neuroflow
+   never installs a driver), and the other models (Whisper for languages Parakeet lacks, voices and the wake word for
+   the later live features).
+
+Audio and transcripts never leave the machine through this step; it only installs.
+
+---
+
 ## Step 5 — Save and confirm
 
 **If any settings were entered:**
@@ -322,7 +366,7 @@ If the user says no, skip silently.
 
 ## Step 7 — Session log and next step
 
-**If `.neuroflow/` exists** (per the neuroflow-core lifecycle — never create it from here): append one milestone to `.neuroflow/sessions/YYYY-MM-DD.md`, e.g. `## HH:MM — [setup] Integrations updated: Miro added by user, gws skipped, custom LLM gateway (my-gateway) saved to global scope.` Never write credential values into the session log — names and statuses only.
+**If `.neuroflow/` exists** (per the neuroflow-core lifecycle — never create it from here): append one milestone to `.neuroflow/sessions/YYYY-MM-DD.md`, e.g. `## HH:MM — [setup] Integrations updated: Miro added by user, gws skipped, custom LLM gateway (my-gateway) saved to global scope, live (voice) installed.` Never write credential values into the session log — names and statuses only.
 
 Then suggest the next step:
 - If the user came from `/neuroflow`, tell them to continue with the suggested phase command.

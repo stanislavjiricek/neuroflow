@@ -10,6 +10,7 @@
 import type { ApiError, Card, CommandInfo } from '../api/types'
 import type { WriteSync } from '../api/wire'
 import { AiMock } from './ai'
+import { AudioMock } from './audio'
 import { CONTEXT_ID, makeFixtures, type Fixtures } from './fixtures'
 import { labRoute } from './lab'
 import { GliasMock } from './glias'
@@ -91,6 +92,8 @@ export class MockApi {
   machines!: MachinesMock
   /** the person's glias (mock/glias.ts) */
   glias!: GliasMock
+  /** neuroflow live's audio area (mock/audio.ts) */
+  audio!: AudioMock
 
   constructor(options: MockOptions = {}) {
     this.today = options.today ?? new Date().toISOString().slice(0, 10)
@@ -107,6 +110,8 @@ export class MockApi {
     this.ai.machines = this.machines
     this.glias = new GliasMock(event => this.emit(event), this.today)
     this.ai.glias = this.glias
+    this.audio = new AudioMock(event => this.emit(event))
+    this.audio.liveAppend = body => this.meetings.postLive(body, false)
     this.counter = 0
     this.lastContext = null
     resetTeam(this)
@@ -162,6 +167,8 @@ export class MockApi {
     if (machines) return machines
     const glias = this.glias.handle(method, path, data, screen)
     if (glias) return glias
+    const audio = this.audio.handle(method, path, q, data, screen)
+    if (audio) return audio
     switch (route) {
       case 'GET /api/health':
         return ok({ ok: true, pid: 4242, port: 47820, version: this.fx.context.version, clients: this.listenerCount })

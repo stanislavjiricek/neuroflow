@@ -364,6 +364,29 @@ top like the current phase, the last day's runs counter-clockwise and the next d
 - **Import from a meeting-notes connector** (Claude Meetings) stays in the prose (`/meeting --notes`): the app has no
   connector of its own.
 
+## Live: notes by voice (area `audio`)
+
+`scripts/app_area_audio.py` adds the Live view (`g v`, never on a shared screen): the browser records the microphone
+(`getUserMedia`, echo cancellation on, gain control and noise suppression off) and a call's or a tab's sound
+(`getDisplayMedia`), each through an AudioWorklet (a same-origin file: the CSP allows no `blob:` script) into its own
+chunker — the same one as `meeting_audio.py`'s: a chunk ends at the first 0.3 s pause after 1.5 s, or at 20 s, a pause
+being a frame within 8 dB of the room's noise floor — brought to 16 kHz and POSTed as a WAV. The server keeps every
+chunk on this machine through `meeting_audio.py` (`neuroflow:phase-meeting` → Audio) and a background transcriber
+turns it into text at once with the local engine `check` found (warmed when a session starts); each transcribed chunk
+raises an `audio` event, and the view shows the line. Nothing leaves the machine; `/neuroflow:notes --record {session}`
+turns a recording into notes.
+
+| Route | What |
+|---|---|
+| `GET /api/audio/check` | `meeting_audio.py check`: ready, the engine, what is missing with its command and size, the capture backends, advice. Never a download |
+| `POST /api/audio/session` `{kind: notes\|lecture\|meeting, title?, level?, meeting?}` | a new session (`id`); the engine starts loading |
+| `POST /api/audio/chunk` `{session, source: mic\|device, start, wav}` | one chunk, `wav` the base64 of a 16 kHz mono 16-bit WAV of at most 20 s (413 beyond); 404 an unknown session, 409 a closed one |
+| `GET /api/audio/session?id=` | the session, its chunk count, `behind` (chunks waiting), `busy`, the engine's last `error`, `stopping`, and its last 500 lines |
+| `POST /api/audio/stop` `{session}` | the session closes once its last chunk is transcribed (an `audio` event with `closed`) |
+| `POST /api/audio/consent` `{session, how: tap\|voice\|recording-start, answer: yes\|no, who?}` | one person's own answer, kept in `session.json`; a `tap` is always the person at this window, whatever `who` says |
+
+A shared screen may read a session but gets 403 on every write.
+
 ## Team (area A6)
 
 `scripts/app_area_team.py` and `web/src/views/team/`: the lounge (`/lounge`), the Team view (`/team`) and

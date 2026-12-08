@@ -73,6 +73,9 @@ export function applyEvent(event: AppEvent): void {
       invalidate('/api/glias')
       invalidate('/api/ai/centre')
       break
+    case 'audio': // neuroflow live: a chunk transcribed, a consent, a session closed (app_area_audio.py)
+      invalidate(`/api/audio/session?id=${encodeURIComponent(event.session)}`)
+      break
     case 'job':
       invalidate('/api/ai/') // the AI area: threads, the agent's queue, triage
       if (event.state === 'done') {
@@ -140,7 +143,9 @@ export function connectEvents(): void {
   document.addEventListener('visibilitychange', reportVisibility)
 }
 
-const EVENT_TYPES = ['ready', 'board', 'meeting', 'wiki', 'glia', 'project', 'sync', 'presence', 'chat', 'job', 'settings', 'news'] as const
+// every type applyEvent handles: the stream names each event by its type, and an unlisted one never arrives
+export const EVENT_TYPES = ['ready', 'board', 'meeting', 'wiki', 'glia', 'project', 'sync', 'presence', 'chat', 'job', 'settings', 'news',
+  'machines', 'glias', 'audio'] as const
 
 /** This window's id on the event stream, from its `ready` event. */
 let clientId: string | null = null

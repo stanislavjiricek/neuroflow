@@ -78,6 +78,7 @@
     "neuroflow.gliaPane",
     "neuroflow.keyAt",
     "neuroflow.keysLearned",
+    "neuroflow.liveAudio",
     "neuroflow.liveMeeting",
     "neuroflow.loginNode",
     "neuroflow.loopView",

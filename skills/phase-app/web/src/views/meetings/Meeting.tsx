@@ -24,6 +24,7 @@ import { toast } from '../../store/toasts'
 import { Loading, PageHead, Section } from '../parts'
 import { askAttr } from '../ai/ask-object'
 import { closeMeeting, following, meetingPath, meetingsApi, ownStop, sendLive, setOwnStop, shareStop, taskFromItem, tensionWrite, type CloseChoice } from './data'
+import { VoiceMeeting } from './Voice'
 import { StateMark, consentText, useNow } from './Meetings'
 import { agendaItems, countdownText, followedStop, normalizeAction, parseAction, parseShorthand, secondsUntil, step, whenText } from './model'
 import { completeMention, mentionAt } from '../team/team-model'
@@ -900,6 +901,7 @@ export function Meeting({ peek = false }: { peek?: boolean }) {
                 {!stops.length && !(d.rounds ?? []).length && <p class="ap-quiet">The agenda has no updates, tensions or open action items.</p>}
               </div>
             </div>
+            {live?.available && !d.closed && <VoiceMeeting detail={d} live={live} current={current} />}
             {live?.available && !d.closed && <LivePanel detail={d} live={live} stops={stops} current={current} onStep={move} />}
             {!d.can_live && !d.closed && <p class="ap-quiet">Live mode in the app is for team (hive) meetings, where everyone writes their own file. For this one, /neuroflow:meeting --live {d.file.replace(/\.md$/, '')} in Claude Code.</p>}
             <div class="ap-project__grid ap-meeting__grid">

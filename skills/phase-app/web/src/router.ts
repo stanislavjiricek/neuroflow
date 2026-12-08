@@ -18,6 +18,7 @@ export type RouteName =
   | 'meeting' | 'projector'
   | 'team' | 'notifications'
   | 'ai'
+  | 'live'
 
 export interface RouteInfo {
   name: RouteName
@@ -52,6 +53,8 @@ export const ROUTES: RouteInfo[] = [
   // noticed: one page. It was the Inbox (/inbox, G I) and the bell's page (G !); both still lead here.
   { name: 'notifications', path: '/notifications', aliases: ['/inbox'], label: 'Notifications', keys: 'g i', oldKeys: ['g !'], private: true, data: () => [api.inbox().url, api.settings().url] },
   { name: 'ai', path: '/ai', label: 'Claude', keys: 'g q', private: true, data: () => [AI.threads, AI.agent] },
+  // neuroflow live: record yourself, a lecture or a call and watch the transcript arrive (app_area_audio.py)
+  { name: 'live', path: '/live', label: 'Live', keys: 'g v', private: true, data: () => ['/api/audio/check'] },
   { name: 'meetings', path: '/meetings', label: 'Meetings', keys: 'g m', data: () => [meetingsApi.all().url, meetingsApi.presence().url] },
   { name: 'meeting', path: '/meetings/view', label: 'Meeting', keys: '', hidden: true, data: q => meetingData(q) },
   { name: 'projector', path: '/meetings/projector', label: 'Projector', keys: '', hidden: true, data: q => meetingData(q) },

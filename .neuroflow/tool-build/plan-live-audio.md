@@ -1,6 +1,11 @@
 # neuroflow live — meetings, notes and work by voice (design, 2026-12-08)
 
-Status: proposal, not built. Foundation shipped in 0.2.37 (tension outcomes settled live, take-back of live lines).
+Status: Phase 0 (spike) done — results below. Phase 1 built in 0.2.38: `meeting_audio.py` (check, models, sessions,
+chunks, Parakeet/Whisper through sherpa-onnx 1.13.8, the terminal recorder with `--transcribe`, `stop`, retention), the
+app's audio area and Live view (AudioWorklet capture, the shared chunker, a warm engine, the `audio` event), the mod's
+live band and spinner, `/notes --record`, `/setup` Step 4b, `/doctor`'s line. Measured end to end (browser → server →
+Parakeet on an ARM64 laptop): text 0.3 s after a pause, chunks of 3–7 s. Phases 2 and 3 next. Foundation shipped in
+0.2.37 (tension outcomes settled live, take-back of live lines).
 
 ## What the maintainer asked for
 
@@ -82,6 +87,37 @@ Audio is one new capability that extends them:
     never from the tone.
   - Raw audio is kept briefly.
 
+## Responsiveness targets (the maintainer: "it must answer fast")
+
+| From | To | Target | How |
+|---|---|---|---|
+| the end of an utterance | its text on screen | ≤ 1.5 s | a chunk ends at each pause (0.3 s after at least 1.5 s of speech, 20 s at most), and is transcribed at once: measured end to end, the text is there 0.18 s (median) and 0.3 s (at most) after the chunk ends |
+| "neuroflow" said | the ring reacts | ≤ 0.3 s after the spotter fires, ≤ 0.5 s after the utterance ends otherwise | the keyword spotter runs on 100 ms frames; the name-like match runs on each utterance's text (S0.8); a phrase-bank clip ("yes?") plays at once |
+| a question to neuroflow | the first spoken words of the answer | ≤ 3 s | a warm persistent session on a small model, the answer spoken sentence by sentence as it streams |
+| what was said | its digest and proposals | ≤ 5 s | a tick after every few utterances (debounced), not every half minute |
+
+Each one is measured in S0 and shown in the app's live view while it runs (a small latency readout), so a slow
+machine says so instead of lagging silently.
+
+## Spike results (S0, 2026-12-08)
+
+One machine (Windows on ARM64, laptop microphone), one 150 s recording of one speaker reading a script in two
+languages that switch mid-sentence. First numbers, to be re-measured on real meetings; the full report stays in the
+maintainer's workspace.
+
+| Step | Measured | Decision |
+|---|---|---|
+| Capture | PortAudio (`sounddevice`) microphone works on every build; the WASAPI loopback library crashes on native Windows ARM64 Python and works under x64. Speech on a laptop microphone sits only 3–6 dB above −45 dBFS. | No fixed silence threshold: a chunk is silent when the VAD finds no speech (or below an adaptive floor). An all-zero device chunk is dropped. |
+| Parakeet v3 int8 | Real-time factor 0.03 on the ARM64 CPU, load 1.5 s. Short utterances (0.25 s pause, 8 s at most) cut the errors from 40 % to 27 %; 0.3 s of padding around each utterance keeps word onsets. | Default engine, short utterances, padding 0.3 s. |
+| Whisper turbo int8 | Real-time factor 0.33; drops the other language's sentence in a mixed segment. | Second engine: languages Parakeet lacks, the second pass. |
+| Claude | Persistent `claude -p` stream-json session on a small model: first tick 5.8 s, then 2–3.7 s, valid JSON every time; told addressing from mention; asked when the owner was unclear. | As designed (§4, §5). |
+| Who spoke | Speaker embeddings at real-time factor 0.025: the same person 0.67–0.93 cosine, other voices below 0.15. Offline diarization split a two-voice mix perfectly at real-time factor 0.19. | Live: an embedding per utterance matched online (profiles, then the meeting's own clusters). Offline diarization only at the close, to refine. |
+| Voices | Piper voices through sherpa-onnx: a short clip in 0.1 s, a sentence in 0.35–0.6 s. | Phrase bank plus live TTS meets the 3 s target. |
+| Wake phrase | The English keyword spotter (the word as the model's own BPE tokens) caught 1 of 3 "neuroflow" (a mid-sentence mention), missed both sentence-initial addresses, no false hits, 1.4 % CPU. The speech-to-text heard the name as near misses ("neuralflow", "euroflow", "your flow"). | Two detectors (step 3.2b); the click and the key stay the sure way. |
+| End to end | The recording fed through `meeting_audio.py`'s chunker as if live, each chunk transcribed as it ends: chunks of 3–7 s, text 0.18 s (median) and 0.3 s (at most) after a chunk ends. A 0.5 s pause let chunks run to 17 s; 0.2 s split sentences. | Chunks end at a 0.3 s pause. |
+| Echo | Not measured. | Measure on the first online meeting. |
+| Versions | sherpa-onnx 1.13.8 runs all of it (2.0.3 lost the Piper voices' text front end). | Pin `sherpa-onnx==1.13.8`. |
+
 ## Design
 
 ### 1. Audio first, everything restartable
@@ -119,6 +155,27 @@ Audio is one new capability that extends them:
   - When the call plays through the speakers, the microphone hears it again. A microphone segment that matches the
     device channel at the same time (energy and timing) is dropped. Headphones avoid this altogether.
   - Whether the browser's echo cancellation removes another app's playback is measured in the spike.
+
+### 1c. Every platform: Windows, Linux and macOS (the maintainer's requirement)
+
+Everything live does runs on all three, on x64 and ARM64. Where a platform lacks a piece, `check` says so and names
+the way that works there; nothing silently does less.
+
+| Piece | Windows | Linux | macOS |
+|---|---|---|---|
+| Speech engine, VAD, spotter, embeddings, TTS | sherpa-onnx 1.13.8 wheels (x64, ARM64) | wheels (x86_64, aarch64) | wheels (arm64, x86_64) |
+| Microphone, app | `getUserMedia` (Chrome, Edge, Firefox, Safari) | the same | the same |
+| Microphone, terminal | `sounddevice` (PortAudio) | `sounddevice` (PortAudio; PipeWire or PulseAudio) | `sounddevice` (CoreAudio); the terminal app needs the microphone permission once |
+| Device sound, app | `getDisplayMedia`: a tab, or the whole system when the screen is shared (Chromium) | a tab (Chromium) | a tab (Chromium); the whole system where the browser offers it |
+| Device sound, terminal | WASAPI loopback (x64 Python; on ARM64 the x64 build or the app) | the PipeWire/PulseAudio monitor source | none built in: the app's tab capture, or a free virtual audio device the person installs themselves |
+| Playback (phrase bank, answers) | the app's audio, or `sounddevice` | the same | the same |
+
+- **Paths** come from `Path.home()`; files are written with `\n` line endings on every platform.
+- **Python** is found as `python3`, then `python`; on Windows ARM64 a native ARM64 Python is preferred (the speech
+  engine runs about five times slower under x64 emulation), and `check` says which one runs.
+- **CI** runs the tests on Linux, macOS and Windows: they use stub engines and need no audio device.
+- **A device-specific fallback** (the x64 loopback on Windows ARM64, a virtual device on macOS) is offered by
+  `check` with its exact command; neuroflow never installs a driver.
 
 ### 2. Speech-to-text, chosen per machine
 
@@ -386,12 +443,18 @@ Opened in a project, live is not a recorder: it is the person's voice as Claude 
 | Raw audio | `~/.neuroflow/app/audio/…` on the recording machine | machine-local, deleted N days after the close |
 | Transcript, per person | `meetings/transcripts/{meeting}/{handle}.md`, one file per person (`_unmapped.md` for voices nobody named) | the meeting's level, committed and synced like the meeting file (the maintainer's decision) |
 | Digest bullets, confirmed items | live events, then the meeting file | the meeting's level |
+| Proposals not yet answered | `extract.jsonl` beside the audio | machine-local until a person accepts one |
 | Per person: their update, their commitments | the Updates lines by person, the tasks' `meeting_note` | the meeting's level |
 | What I said and was asked | optionally in the person's own flowie | private |
 | Work mode | nothing: the words become a prompt | not stored |
 
 - **The transcript rule changes.** The transcript at the meeting's level replaces the phase-meeting rule "never
   store a transcript at hive level", but only for a transcript made with everyone's recorded consent (§7).
+- **Synced in the background, like every live line** (the maintainer's requirement): an accepted proposal is the
+  same live event a typed line is (`app/live/{meeting}/{handle}.jsonl`, under the person's `app_live` consent), a task
+  it makes lands in the hive's inbox, and the digest is a `digest` live event of the person recording. The app's sync
+  engine pushes them as it does every live line, so the others see the tasks, decisions and outcomes in their own app,
+  in the projector and in `--close`, a few seconds or minutes later — whoever was not at the recording machine.
 - **Git keeps history:** a pushed transcript goes away only by rewriting history, and the consent says so.
 - **`pii_scan.py`** runs on the transcript, the digest and the proposals before they reach a shared repository,
   for participant ids said aloud.
@@ -546,18 +609,25 @@ claude in CI: stub engines and a fake claude), its prose and docs. A step marked
     end, take back.
   - It repeats the command and waits for a yes.
 - **3.2b The wake phrase "neuroflow"** (in 0.2.40, the maintainer's decision). Two stages, both local:
-  - **Spotting the word:** a light keyword spotter (sherpa-onnx keyword spotting, the word given as tokens) runs on a
-    rolling buffer of 2 s held in memory only. It never writes audio, and spends little CPU or battery. "neuroflow"
-    sounds the same in every language, so one spotter serves all of them.
-  - **Deciding:** on a hit, the next utterance is transcribed in full, and the model decides whether it is spoken
-    *to* neuroflow (§5) or only mentions it. A mention is ignored; when in doubt, a quiet "was that for me?" on
-    screen.
+  - **Spotting the word:** two detectors, and either one opens a candidate (S0.8: the spotter alone missed
+    sentence-initial addresses):
+    - a light keyword spotter (sherpa-onnx keyword spotting) on a rolling buffer of 2 s held in memory only. The
+      keyword's tokens are made from the model's own `bpe.model` at `models --get`, never written by hand. It never
+      writes audio, and spends about 1.5 % of a CPU;
+    - a name-like match on each utterance's text (the speech-to-text already runs on short utterances at a real-time
+      factor of 0.03): one or two joined words within a small edit distance of "neuroflow". It catches the near
+      misses the recogniser makes of a name it does not know. It is the product's own name, matched by sound, not a
+      list of words in any language.
+  - **Deciding:** on a candidate, the utterance and its neighbours go to the model, which decides whether it is
+    spoken *to* neuroflow (§5) or only mentions it. A mention is ignored; when in doubt, a quiet "was that for me?"
+    on screen.
   - **Switching it:**
     - off by default, switched on per machine (`live_wake: on`), and shown as its own ring state ("listening for
       'neuroflow'");
     - paused while the person types, and when the app or the session is not in front;
     - false starts are counted, so the threshold can be tuned.
-  - **Measured in S0.8:** misses, false starts per hour of meeting talk, and CPU use on the ARM64 laptop.
+  - **Measured in S0.8:** the spotter 1 of 3, no false start, 1.4 % CPU; re-measured with both detectors on real
+    meetings.
 - **3.3 The voice.**
   - `voice --prepare`: the phrase bank per language, local.
   - Playback, with live TTS for any other sentence.

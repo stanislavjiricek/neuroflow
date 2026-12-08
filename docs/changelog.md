@@ -6,6 +6,19 @@ title: Changelog
 
 Every neuroflow release, newest first. The README on GitHub shows only the newest one.
 
+## 0.2.38
+
+**In short:** neuroflow live begins — speak, and the words appear: record yourself, a lecture or a call on your own machine, watch the transcript arrive line by line in the app or above the prompt, and turn it into notes. Speech is transcribed locally, free, in 25 European languages; the audio never leaves the machine.
+**Try:** `/neuroflow:setup` (its Live step), then `/neuroflow:notes --record`, or `/neuroflow:app` and `g v`
+
+- **Notes by voice** — [`/notes --record`](commands/notes.md#recording-by-voice-record) records the microphone, a call's sound or both, transcribes as it records, and writes the notes (key points, decisions, action items, questions, references) with the transcript beside them in `notes/transcripts/`; typed lines join the recording by time, a misheard word is marked `[?]`, and someone else's talk needs their permission first
+- **The Live view in the app** — `g v` opens a large breathing ring, `REC` and the time, a level meter per source, and the transcript arriving line by line, usually within half a second of a pause, with a readout of how fast; the microphone and a call's tab are captured in the browser and sent only to the app server on this machine ([`/app`](commands/app.md#live-notes-by-voice))
+- **Live in the terminal** — while a terminal recording runs, the [mod](concepts/mods.md)'s band shows a pulsing ring, `REC`, the time, a level and the last words heard, and Claude Code's spinner says `neuroflow live`
+- **Local speech-to-text, set up when you want it** — [`/setup`](commands/setup.md) checks the machine, lists what is missing with its size and installs it one piece at a time after your yes (the `sherpa-onnx` engine and the Parakeet v3 model); [`/doctor`](commands/doctor.md) and the `/neuroflow` welcome say whether it is ready; nothing else needs it
+- **Windows, Linux and macOS** — one script, `skills/phase-meeting/scripts/meeting_audio.py`, checks the machine, downloads models, records (PortAudio for the microphone; WASAPI or the PulseAudio/PipeWire monitor for a call's sound), transcribes and deletes old audio; it says on each platform how to capture what it cannot
+- **The audio is kept briefly** — recordings stay in `~/.neuroflow/app/audio/` on the recording machine and are deleted 7 days after they end (`meeting_audio_keep_days` in `~/.neuroflow/user.yaml`)
+- **Fixed: the app missed three kinds of live update** — the event stream now also listens for `machines`, `glias` and `audio` events, so another machine's state and a glia's results refresh without a reload
+
 ## 0.2.37
 
 **In short:** in a team meeting the group settles each tension the moment it agrees, any line said by mistake can be taken back (its task goes to the archive), the agenda reads round by round in large type for the room, and a glia script that fails can hand its job to Claude Code.

@@ -18,6 +18,7 @@ import type { NfOptions } from '../lib/options'
 import { neuroWord, newPlan, nextTurn, verbPhase } from '../lib/verbs'
 import type { SpinnerPlan } from '../lib/verbs'
 import { TURN_ENDS } from '../lib/matchers'
+import { liveSpinnerWord } from './live'
 import { isQuiet } from './scope'
 
 const scopeAtom = atom({ plugin: 'neuroflow', key: 'scope' } as const, null)
@@ -52,6 +53,9 @@ export const registerSpinner = (on: On, opts: NfOptions): void => {
 
   on('ui.render', { component: 'Spinner' }, async ($, e, next) => {
     if (e.surface !== 'terminal' || e.props.message !== null) return next(e)
+    // a terminal recording runs (features/live.tsx): the spinner says so, in every folder, every turn
+    const live = await liveSpinnerWord($)
+    if (live !== null) return next({ ...e, props: { ...e.props, ...live } })
     const scope = await read($, scopeAtom)
     if (!scope?.isActive) return next(e)
     const command = await read($, activeCommandAtom)

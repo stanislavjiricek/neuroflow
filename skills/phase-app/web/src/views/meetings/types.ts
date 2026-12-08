@@ -256,6 +256,7 @@ export interface TensionResult {
 
 // ── GET /api/meetings/live ────────────────────────────────────────────────────────────────────
 export type LiveKind = 'join' | 'leave' | 'note' | 'action' | 'decision' | 'tension' | 'goto' | 'present' | 'start' | 'end' | 'task' | 'outcome' | 'undo'
+  | 'digest' | 'recording' | 'consent' | 'heard'
 
 export interface LiveEvent {
   /** {handle}:{line} of that person's file */
@@ -270,6 +271,9 @@ export interface LiveEvent {
   on?: boolean
   /** an `outcome` event: what the tension (`of`) came to */
   outcome?: string
+  /** a `consent` spoken for someone, or a `heard` person: their handle or name, and how */
+  who?: string
+  how?: string
 }
 
 export interface LiveLine {
@@ -350,6 +354,31 @@ export interface LiveState {
   /** how many lines were taken back */
   undone: number
   task_info: Record<string, TaskInfo>
+  /** neuroflow live: what is happening, a bullet at a time, from the person recording (each with its stop, `of`) */
+  digest?: LiveLine[]
+  /** who records this meeting now, since when (null: nobody) */
+  recording?: { by: string; since: string } | null
+  /** each person's own answer to the recording (`tap`: their own line), and a spoken yes recorded for them (`voice`) */
+  consents?: VoiceConsent[]
+  /** the people the recording heard: by their own voice profile, or a name they introduced themselves with or were addressed by */
+  heard?: Heard[]
+}
+
+export interface Heard {
+  /** a handle, or the name of a guest */
+  who: string
+  how: 'voice-profile' | 'introduced' | 'addressed'
+  /** the person recording */
+  by: string
+  since: string
+}
+
+export interface VoiceConsent {
+  who: string
+  by: string
+  answer: 'yes' | 'no'
+  how: 'tap' | 'voice'
+  at: string
 }
 
 export interface LiveResult {

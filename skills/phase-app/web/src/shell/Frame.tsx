@@ -78,7 +78,7 @@ export function Header() {
 /** The navigation's sections, in order: your work first, then the team, knowledge, the lab and neuroflow itself. */
 export const NAV_SECTIONS: { label: string | null; names: string[] }[] = [
   { label: null, names: ['home', 'project', 'board', 'notifications', 'ai'] },
-  { label: 'Together', names: ['meetings', 'lounge', 'team'] },
+  { label: 'Together', names: ['meetings', 'live', 'lounge', 'team'] },
   { label: 'Knowledge', names: ['wiki', 'search', 'decisions', 'paper', 'figures', 'integrity', 'release', 'finance', 'glia'] },
   { label: 'Lab', names: ['lab'] },
   { label: 'neuroflow', names: ['news', 'health', 'settings'] },

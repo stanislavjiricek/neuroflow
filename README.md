@@ -20,11 +20,11 @@
 </div>
 
 <a id="whats-new"></a>
-## What's new in 0.2.37
+## What's new in 0.2.38
 
-- **Meetings settled live** — in a team meeting each tension gets its outcome the moment the group agrees, and any line said by mistake can be taken back (its task goes to the archive); the agenda reads round by round, in large type for the room ([`/meeting`](commands/meeting.md), [`/app`](commands/app.md))
-- **glia hands a failed script to Claude** — a script rule's `on_failure` starts one capped Claude Code run with the error and the log, under the same limits and safety rules; a job it finishes is marked for your review ([`/glia`](commands/glia.md))
-- **0.2.36: updates in one key** — when a newer neuroflow is out, the band says so and `u` installs it, reloads and starts [`/migrate`](commands/migrate.md)
+- **neuroflow live: notes by voice** — record yourself, a lecture or a call, and the words appear as you speak: in the app's Live view (`g v`) or above the prompt; `/notes --record` turns the transcript into notes. Transcribed locally and free, in 25 European languages, on Windows, Linux and macOS; the audio never leaves your machine ([`/notes`](commands/notes.md), [`/app`](commands/app.md))
+- **Set up when you want it** — [`/setup`](commands/setup.md) checks the machine and installs the local speech engine after your yes; nothing else needs it
+- **0.2.37: meetings settled live** — each tension gets its outcome the moment the group agrees, and a line said by mistake can be taken back ([`/meeting`](commands/meeting.md))
 
 Every earlier release is in the [changelog](https://stanislavjiricek.github.io/neuroflow/changelog/).
 

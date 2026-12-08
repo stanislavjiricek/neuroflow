@@ -21,7 +21,7 @@ Defines the shared structure and lifecycle that every neuroflow command and agen
 ├── boards/                          ← machine-local cache of other repositories' task boards (shallow, sparse clones holding only .neuroflow/tasks/), written by projects.py view/refresh, never synced
 ├── glia/                            ← this machine's glia service (glia): the launcher, the list of projects, the machine budget ledger, the glias deployed here (agents.json, agents/, agent-local/) — never synced
 ├── glias/                           ← the app's viewer clones of the person's own glia repositories, one per `glias:` entry (glia) — machine-local
-├── app/                             ← this machine's neuroflow app (/app): token, state.json, contexts.json, cache/, requests.jsonl, sessions/, ai/, inbox.jsonl, machines.json, server.log — never synced (The app's folders)
+├── app/                             ← this machine's neuroflow app (/app): token, state.json, contexts.json, cache/, requests.jsonl, sessions/, ai/, inbox.jsonl, machines.json, server.log, models/ and audio/ (neuroflow live) — never synced (The app's folders)
 ├── flowie-sync.log                  ← one line per failed flowie auto-sync, plus one per sync the neuroflow mod attempts (its `synced` lines are no failure), machine-local, cleared by /flowie --sync
 ├── index/                           ← the recall index (recall.sqlite): derived from your memory, machine-local, rebuildable, never synced (Recall index)
 ├── flowie/                          ← ONE global clone of github.com/{handle}/flowie
@@ -139,6 +139,7 @@ glia_limits:                      # optional: this person's glia limits on this 
 app_live: [example-lab/hive]       # optional: the hives whose live sync this person allows (Sharing tiers → Live sync); absent means none
 app_live_all: []                  # optional: the hives where everything this person changes in the app leaves on its own (Live sync → Everything live); absent means none
 app_presence: on                  # optional: on | off — show others in those hives that this person has the app open; absent means off
+meeting_audio_keep_days: 7        # optional: days neuroflow live keeps a closed recording's audio on this machine (phase-meeting → Audio); absent means 7
 app_hives: project               # optional: project | all — inside a project, the app shows the project's own hives (default) or every hive this person joined
 machines:                         # optional: this person's other machines, reached over ssh by the app (commands/app.md → Other machines)
   - label: lab-server             #   the name the app shows (letters, digits, . _ -)
@@ -381,7 +382,7 @@ The app keeps its shared files in an `app/` folder at the flowie's and each hive
 | `~/.neuroflow/private/participants/{project}.json` | the app's participant code → identity key: outside every repository, never on a shared screen, never to a model unless `ai_processing` allows it | `local` |
 | flowie `app/settings.json` | the person's app preferences (notifications, layout) | the person's flowie |
 | flowie `app/inbox.jsonl`, `app/views/`, `app/threads/`, `app/scratchpad.md` | quick capture, saved views, Claude threads, a scratchpad | the person's flowie |
-| `~/.neuroflow/app/` | `token`, `state.json`, `contexts.json`, `cache/` (rebuildable), `requests.jsonl` (the bridge to the live session), `sessions/` (the live Claude Code sessions' heartbeats, `{session, cwd, at, version}`), `ai/` (the agent's queue, run ledger, logs and worktrees; `worker.json`, the lock of the worker that runs tasks another machine gave), `inbox.jsonl` (the agent's questions for the person), `machines.json` (the last probe of each of the person's other machines, with its time), `server.log` | `local` |
+| `~/.neuroflow/app/` | `token`, `state.json`, `contexts.json`, `cache/` (rebuildable), `requests.jsonl` (the bridge to the live session), `sessions/` (the live Claude Code sessions' heartbeats, `{session, cwd, at, version}`), `ai/` (the agent's queue, run ledger, logs and worktrees; `worker.json`, the lock of the worker that runs tasks another machine gave), `inbox.jsonl` (the agent's questions for the person), `machines.json` (the last probe of each of the person's other machines, with its time), `server.log`, `models/` (neuroflow live's speech models, downloaded only after a yes), `audio/` (neuroflow live's recordings: one folder per session with its chunks, its transcript lines and `session.json`; `live.json` while a terminal recording runs — deleted `meeting_audio_keep_days` after the close; phase-meeting → Audio) | `local` |
 
 The `.jsonl` files merge with `merge=union` (**Merge safety**). Consents never live in these folders: they are the person's, in `user.yaml`.
 

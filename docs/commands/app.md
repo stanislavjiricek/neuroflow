@@ -238,6 +238,16 @@ changes it with *Room and time*. While a team meeting runs, the app checks its h
 shows on the projector within seconds of their push. The same script does this for `/meeting` ([`/meeting`](meeting.md)
 → A recurring meeting).
 
+## Live: notes by voice
+
+The **Live** view (`g v`, never on a shared screen) records from the browser — the microphone, a call's or a tab's
+sound, or both, never mixed — and shows the transcript line by line as you speak. The audio goes only to the app server
+on this machine, which transcribes it with the local speech engine ([`/setup`](setup.md) installs it); the large ring
+breathes while it listens and swells with the voice, `REC` and the time run under it, each source has a level meter,
+and a readout says how soon text follows a pause. `r` starts, `s` stops, `n` starts again. A lecture or a talk starts
+only after you tick that you have the speaker's permission. When you stop, the view shows the command that turns the
+recording into notes: [`/neuroflow:notes --record {session}`](notes.md#recording-by-voice-record).
+
 ## The team
 
 - **Lounge:** your hive's chat, in rooms. Write `@` and a handle to mention someone: they get a notification.

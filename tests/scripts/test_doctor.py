@@ -360,3 +360,16 @@ class RecallIndexTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LiveTest(unittest.TestCase):
+    """neuroflow live is optional: one information line, never a warning."""
+
+    def test_live_is_one_information_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            checks: list[dict] = []
+            doctor.check_live(checks, Path(tmp))
+            self.assertEqual([c["id"] for c in checks], ["live"])
+            self.assertIn(checks[0]["status"], ("info", "ok"))
+            if checks[0]["status"] == "info":
+                self.assertIn("/neuroflow:setup offers it", checks[0]["message"])
