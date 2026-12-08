@@ -4,35 +4,15 @@
 // until /neuroflow:notes turns them into notes. Never on a shared screen (the route is private).
 
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { DIAL, PHASES, dot, num, ringArcs } from '../../design/ring-geometry'
 import { clock, meter } from '../../lib/audio'
 import { register } from '../../shell/keys'
 import { Kbd } from '../../shell/Link'
 import { PageHead, Section } from '../parts'
 import { audioApi, type AudioCheck, type AudioKind, type AudioSource, type Segment } from './api'
 import { addSource, canRecord, dropSource, median, noteLatency, rec, resetRecording, startRecording, stopRecording } from './recorder'
+import { LiveRing } from './Ring'
 
 const SOURCE_WORD: Record<AudioSource, string> = { mic: 'Microphone', device: 'Call or tab sound' }
-
-/** The big ring: the brand ring at the live view's size. `level` (0..1) swells the voice disc. */
-function LiveRing({ state, level, speaking }: { state: 'idle' | 'listening' | 'working' | 'done'; level: number; speaking: boolean }) {
-  const R = DIAL
-  const c = R.box / 2
-  return (
-    <svg class={`ap-livering is-${state}${speaking ? ' is-speaking' : ''}`} viewBox={`0 0 ${R.box} ${R.box}`} role="img"
-      aria-label={state === 'listening' ? 'Recording' : state === 'working' ? 'Transcribing' : 'Not recording'}>
-      <circle class="ap-livering__voice" cx={c} cy={c} r={150} style={{ transform: `scale(${(0.35 + 0.65 * level).toFixed(3)})` }} />
-      <g class="ap-livering__turn">
-        <path class="ap-livering__line" d={ringArcs(R)} stroke-width={R.ringW * 2} />
-        {Array.from({ length: PHASES }, (_, i) => {
-          const [x, y] = dot(R, i)
-          return <circle key={i} class="ap-livering__dot" cx={num(x)} cy={num(y)} r={i === 0 ? 7 : 4} style={{ animationDelay: `${i * 80}ms` }} />
-        })}
-      </g>
-      {state === 'listening' && <circle class="ap-livering__rec" cx={c} cy={c - R.r} r={9} />}
-    </svg>
-  )
-}
 
 function Meter({ source }: { source: AudioSource }) {
   const s = rec.sources.value[source]
@@ -123,7 +103,7 @@ export function Live() {
   useEffect(() => register([
     { id: 'live.start', keys: 'r', label: 'Start recording', group: 'Live', run: () => start(), when: () => rec.state.value === 'idle' },
     { id: 'live.stop', keys: 's', label: 'Stop recording', group: 'Live', run: () => { void stopRecording() }, when: () => rec.state.value === 'recording' },
-    { id: 'live.new', keys: 'n', label: 'A new recording', group: 'Live', run: () => resetRecording(), when: () => rec.state.value === 'done' },
+    { id: 'live.new', keys: 'n', label: 'A new recording', group: 'Live', run: () => resetRecording(), when: () => rec.state.value === 'done' && !document.querySelector('.ap-liveover') },
   ]), [canStart, kind, title, want, permission])
 
   const sources = rec.sources.value

@@ -5,7 +5,8 @@
 // recorder's (skills/phase-meeting/scripts/meeting_audio.py → Chunker): a chunk ends at the first 0.3 s pause after
 // 1.5 s, or at 20 s; a pause is a frame within 8 dB of the room's noise floor, which the chunker follows (no fixed
 // level: a laptop microphone's speech sits only a few dB above any fixed threshold). A chunk with no speech is
-// dropped. Each chunk becomes a 16-bit WAV, base64, for POST /api/audio/chunk.
+// dropped. Each chunk becomes a 16-bit WAV, base64, for POST /api/audio/chunk. A spoken command (views/live/voice.ts)
+// takes its own pause (UTTERANCE): it ends only when the speaker has stopped, not at a breath between words.
 
 export const RATE = 16000
 export const FRAME_S = 0.1
@@ -16,6 +17,17 @@ export const FLOOR_START_DBFS = -60
 export const FLOOR_RISE_DB_PER_S = 0.5
 export const VOICE_MARGIN_DB = 8
 export const DIGITAL_SILENCE_DBFS = -90
+
+/** When a chunk ends: after `minS` at the first pause of `pauseS`, or at `maxS`. */
+export interface ChunkRule {
+  minS: number
+  pauseS: number
+  maxS: number
+}
+/** A meeting recording: short chunks, stitched later. */
+export const MEETING_CHUNKS: ChunkRule = { minS: CHUNK_MIN_S, pauseS: PAUSE_S, maxS: CHUNK_MAX_S }
+/** One spoken command or question: it ends when the speaker has stopped (a thinking pause does not end it). */
+export const UTTERANCE: ChunkRule = { minS: 0.8, pauseS: 1.4, maxS: 15 }
 const EPS = 1e-6
 
 /** The level of a block in dBFS (−180 for digital silence). */
@@ -64,7 +76,7 @@ export class Chunker {
   /** the last frame's level, dBFS, for the meter */
   level = -180
 
-  constructor(private readonly emit: (chunk: Chunk) => void, offset = 0) {
+  constructor(private readonly emit: (chunk: Chunk) => void, offset = 0, private readonly rule: ChunkRule = MEETING_CHUNKS) {
     this.t = offset
   }
 
@@ -86,7 +98,9 @@ export class Chunker {
       this.voiced = true
     }
     const seconds = this.length / RATE
-    if ((seconds >= CHUNK_MIN_S - EPS && this.quiet >= PAUSE_S - EPS) || seconds >= CHUNK_MAX_S - EPS) this.flush()
+    const { minS, pauseS, maxS } = this.rule
+    // silence alone is flushed unsent: a command waits for its speaker's first word
+    if ((seconds >= minS - EPS && this.quiet >= pauseS - EPS) || seconds >= maxS - EPS) this.flush()
   }
 
   /** Whether the last frame was speech (for the meter's colour). */
@@ -155,4 +169,29 @@ export function clock(seconds: number): string {
 /** A meter's fill (0..1) for a level in dBFS: −70 dBFS empty, −10 full. */
 export function meter(level: number): number {
   return Math.max(0, Math.min(1, (level + 70) / 60))
+}
+
+/** One voice's utterances this close together read as one turn (meeting_audio.py → turns). */
+export const TURN_GAP_S = 2.0
+const TURN_GAP_UNLABELLED_S = 0.8
+const TURN_MAX_S = 90
+
+interface Utterance { start: number; end: number; text: string; source: string; speaker: string | null }
+
+/** Consecutive utterances of one voice, each within TURN_GAP_S of the previous one's end, as one turn: the transcript
+ *  reads as continuous speech, not as the recogniser's pieces. Without a voice label only a short gap joins. */
+export function turns<T extends Utterance>(rows: readonly T[]): T[] {
+  const out: T[] = []
+  for (const r of rows) {
+    const text = r.text.trim()
+    if (!text) continue
+    const last = out[out.length - 1]
+    const gap = r.speaker ? TURN_GAP_S : Math.min(TURN_GAP_S, TURN_GAP_UNLABELLED_S)
+    if (last && last.speaker === r.speaker && last.source === r.source && r.start - last.end <= gap && r.end - last.start <= TURN_MAX_S) {
+      out[out.length - 1] = { ...last, text: `${last.text} ${text}`, end: Math.max(last.end, r.end) }
+    } else {
+      out.push({ ...r, text })
+    }
+  }
+  return out
 }

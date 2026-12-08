@@ -69,10 +69,11 @@ describe('paths', () => {
 
 describe('options', () => {
   test('unknown values fall back to the quiet defaults', () => {
-    expect(readOptions({})).toEqual({ runtime: 'observe', guards: 'warn', band: 'quiet', citations: false, neuroVerbs: 'on' })
-    expect(readOptions({ runtime: 'loud', guards: 'enforce', band: 'normal', citations: true, neuro_verbs: 'loud' }))
-      .toEqual({ runtime: 'observe', guards: 'enforce', band: 'normal', citations: true, neuroVerbs: 'on' })
+    expect(readOptions({})).toEqual({ runtime: 'observe', guards: 'warn', band: 'quiet', citations: false, neuroVerbs: 'on', appRequests: 'run' })
+    expect(readOptions({ runtime: 'loud', guards: 'enforce', band: 'normal', citations: true, neuro_verbs: 'loud', app_requests: 'yolo' }))
+      .toEqual({ runtime: 'observe', guards: 'enforce', band: 'normal', citations: true, neuroVerbs: 'on', appRequests: 'run' })
     expect(readOptions({ neuro_verbs: 'off' }).neuroVerbs).toBe('off')
+    expect(readOptions({ app_requests: 'offer' }).appRequests).toBe('offer')
   })
 })
 

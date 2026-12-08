@@ -103,6 +103,32 @@ export interface SessionState {
   segments: Segment[]
 }
 
+/** What a spoken command was read as (POST /api/audio/command): nothing of it is kept on the server. */
+export type Intent = 'start_meeting' | 'start_notes' | 'next' | 'end' | 'undo' | 'question' | 'work' | 'confirm' | 'none'
+export type CommandMode = 'wake' | 'command' | 'confirm'
+
+export interface CommandReading {
+  said: string
+  heard: { text: string; lang: string; seconds: number } | null
+  addressed: boolean
+  intent: Intent
+  meeting: { level: string; file: string } | null
+  series: { level: string; series: string; date: string } | null
+  new: { title: string; level: string; date: string } | null
+  /** question and work: the request */
+  text: string | null
+  answer: 'yes' | 'no' | null
+  /** the sentence live repeats the command with, in the speaker's language */
+  say: string
+  /** start_meeting, start_notes: the question to everyone here about the recording */
+  consent: string
+  lang: string | null
+  ms: number
+  error: string | null
+}
+
+export type PhraseKey = 'listening' | 'meeting' | 'notes' | 'ended' | 'consent' | 'who' | 'write' | 'written' | 'undone' | 'for_me' | 'again' | 'done'
+
 const enc = encodeURIComponent
 
 export const audioApi = {
@@ -116,4 +142,12 @@ export const audioApi = {
   stop: (session: string) => postJson<{ session: string; stopping: boolean }>('/api/audio/stop', { session }),
   consent: (body: { session: string; how: 'tap' | 'voice' | 'recording-start'; answer: 'yes' | 'no'; who?: string }) =>
     postJson<{ consent: unknown }>('/api/audio/consent', body),
+  command: (body: { wav?: string; text?: string; mode: CommandMode; asked?: string }) => postJson<CommandReading>('/api/audio/command', body),
+  warm: () => postJson<{ warm: boolean }>('/api/audio/command', { warm: true }),
+  say: (body: { key?: PhraseKey; text?: string; lang?: string | null }) => postJson<{ wav: string; voice: string; from: string }>('/api/audio/say', body),
+  /** A question asked aloud: the warm answering session reads and answers (`say` is the plain spoken part). */
+  answer: (body: { text: string; lang?: string | null; session?: string }) => postJson<{ answer: string; say: string; ms: number; thread: string | null }>('/api/audio/answer', body),
+  newMeeting: (body: { level: string; title: string; date?: string }) => postJson<{ file: string; created: boolean; level: string }>('/api/meetings/new', body),
+  openDate: (body: { level: string; series: string; date: string }) =>
+    postJson<{ file: string; created: boolean; level: string }>('/api/meetings/occurrence', { action: 'open', ...body }),
 }

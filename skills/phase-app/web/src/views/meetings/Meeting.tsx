@@ -819,6 +819,26 @@ export function Meeting({ peek = false }: { peek?: boolean }) {
   const { stops, current, following: isFollowing, move, pick } = useStops(detail, live, false)
   const latest = useRef({ detail, stops, current, move })
   latest.current = { detail, stops, current, move }
+  const liveRef = useRef(live)
+  liveRef.current = live
+
+  // neuroflow live's spoken "next" and "take that back" (views/live/voice.ts), after the person's yes
+  useEffect(() => {
+    if (peek) return undefined
+    const onVoice = (e: Event) => {
+      const intent = (e as CustomEvent<{ intent: string }>).detail?.intent
+      const { detail: d, move: step } = latest.current
+      const l = liveRef.current
+      if (!d || d.closed) return
+      if (intent === 'next') step(1)
+      if (intent === 'undo' && l?.me) {
+        const mine = [...l.events].reverse().find(ev => ev.by === l.me && ['note', 'action', 'decision', 'outcome', 'digest'].includes(ev.kind))
+        if (mine) void sendLive(d.level, d.file, 'undo', { of: mine.id })
+      }
+    }
+    window.addEventListener('nf-voice', onVoice)
+    return () => window.removeEventListener('nf-voice', onVoice)
+  }, [peek])
 
   useEffect(() => {
     if (peek) return

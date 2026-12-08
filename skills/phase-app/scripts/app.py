@@ -9,6 +9,8 @@
     status   whether a server runs, its port, process and version, and how many windows are open.
     mark     record that a request the app sent to the live session was taken or dismissed: one line appended to
              requests.jsonl under its lock (the neuroflow mod and the prose use this; nothing rewrites a line).
+             --if-pending writes only while the request is still pending (exit 1 otherwise): a session claims a
+             request before it runs it, so two live sessions of one project never both run it.
     session-end  remove a live session's heartbeat (~/.neuroflow/app/sessions/{session}.json): the neuroflow mod
              writes it on every look at the bridge and runs this when the session ends.
     machine  this machine's side of the person's other machine, which runs it over ssh (app_area_machines.py):
@@ -24,7 +26,7 @@ Usage:
     python app.py serve [--root DIR] [--screen] [--port N] [--idle-hours H] [--offline] [--no-sync]
     python app.py stop [--json]
     python app.py status [--json]
-    python app.py mark --id r-… --status taken|dismissed [--by mod] [--json]
+    python app.py mark --id r-… --status taken|dismissed [--by mod] [--if-pending] [--json]
     python app.py session-end --session ID [--json]
     python app.py machine probe --json
     python app.py machine give --project CARD (--slug SLUG | --title TEXT [--notes TEXT]) --json
@@ -306,6 +308,15 @@ def cmd_serve(args, home: Path) -> int:
 
 
 def cmd_mark(args, home: Path) -> int:
+    if args.if_pending:
+        at = app_server.utc_iso()
+        got = app_server.claim_request(home, args.id, args.status, args.by, at)
+        if got != "written":
+            emit(args, {"marked": False, "id": args.id, "why": got},
+                 f"{args.id}: {'no such request' if got == 'gone' else 'already taken or dismissed'}")
+            return 1
+        emit(args, {"marked": True, "id": args.id, "at": at, "status": args.status, "by": args.by}, f"{args.id}: {args.status}")
+        return 0
     if not any(row["id"] == args.id for row in app_server.read_requests(home)):
         emit(args, {"marked": False, "id": args.id}, f"no request {args.id}")
         return 1
@@ -391,6 +402,8 @@ def build_parser() -> argparse.ArgumentParser:
     mark.add_argument("--id", required=True, help="the request's id (r-…)")
     mark.add_argument("--status", required=True, choices=("taken", "dismissed"))
     mark.add_argument("--by", default="prose", choices=("mod", "prose"), help="who took or dismissed it")
+    mark.add_argument("--if-pending", action="store_true",
+                      help="only while it is still pending (exit 1 when another session or the app settled it)")
     sub.choices["session-end"].add_argument("--session", required=True, help="the Claude Code session's id")
     machine = sub.add_parser("machine", help="this machine's side of another machine's app (it runs this over ssh)")
     msub = machine.add_subparsers(dest="machine_command", required=True)

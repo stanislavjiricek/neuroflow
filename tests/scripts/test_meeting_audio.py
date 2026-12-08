@@ -332,5 +332,89 @@ class CheckTest(Base):
         self.assertEqual(ma.main(["--home", str(self.home), "nosuchcommand"]), 2)
 
 
+class SpeechTextTest(unittest.TestCase):
+    """What the voice reads, and transcripts as turns rather than the recogniser's pieces."""
+
+    def test_speakable_reads_no_markdown(self) -> None:
+        text = ("## Tasks\n\n**Three** tasks wait:\n- *Write* the abstract (`paper/abstract.md`)\n"
+                "- [Hive meeting](https://example.org/x) on Tuesday\n1. First\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n"
+                "```python\nx = 1\n```\nDone")
+        self.assertEqual(ma.speakable(text), "Tasks. Three tasks wait: Write the abstract (paper/abstract.md). "
+                                             "Hive meeting on Tuesday. First. a, b. 1, 2. Done.")
+        self.assertEqual(ma.speakable(""), "")
+        self.assertEqual(ma.first_sentences("One. Two! Three? Four.", 2), "One. Two!")
+        self.assertTrue(ma.first_sentences("word " * 200, 3, 50).endswith("…"))
+
+    def test_turns_join_one_voice(self) -> None:
+        rows = [{"start": 0.0, "end": 1.0, "text": "So the data", "speaker": "S1", "source": "mic"},
+                {"start": 2.5, "end": 3.0, "text": "from the pilot.", "speaker": "S1", "source": "mic"},
+                {"start": 3.2, "end": 4.0, "text": "Good.", "speaker": "S2", "source": "mic"},
+                {"start": 9.0, "end": 9.5, "text": "And then?", "speaker": "S2", "source": "mic"},
+                {"start": 9.8, "end": 10.0, "text": " ", "speaker": "S2", "source": "mic"},
+                {"start": 10.6, "end": 11.0, "text": "unlabelled", "speaker": None, "source": "mic"},
+                {"start": 11.3, "end": 11.6, "text": "split", "speaker": None, "source": "mic"},
+                {"start": 13.0, "end": 13.4, "text": "later", "speaker": None, "source": "mic"}]
+        got = [(t["speaker"], t["text"], t["start"], t["end"]) for t in ma.turns(rows)]
+        self.assertEqual(got, [("S1", "So the data from the pilot.", 0.0, 3.0), ("S2", "Good.", 3.2, 4.0),
+                               ("S2", "And then?", 9.0, 9.5), (None, "unlabelled split", 10.6, 11.6), (None, "later", 13.0, 13.4)])
+        self.assertEqual(rows[0]["text"], "So the data", "the rows are not changed")
+
+
+class VoiceTest(Base):
+    """The voice without a model: names, the language lookup, the phrase bank with a fake speaker, a clip heard."""
+
+    def install(self, name: str) -> None:
+        d = ma.models_dir(self.home) / f"vits-piper-{name}"
+        d.mkdir(parents=True)
+        (d / "tokens.txt").write_text("a 1", encoding="utf-8")
+
+    def test_a_voice_is_a_named_piper_model_and_nothing_else(self) -> None:
+        spec = ma.model_spec("voice:en_US-lessac-medium-int8")
+        self.assertTrue(spec["url"].endswith("/tts-models/vits-piper-en_US-lessac-medium-int8.tar.bz2"))
+        self.assertEqual(spec["check"], "vits-piper-en_US-lessac-medium-int8/tokens.txt")
+        for bad in ("voice:../../x", "voice:en_US-lessac", "voice:en-lessac-medium", "voice:"):
+            with self.assertRaises(ma.UsageError):
+                ma.model_spec(bad)
+        with self.assertRaises(ma.Finding):
+            ma.get_model("voice:en_US-lessac-medium", False, self.home)
+
+    def test_the_voice_for_a_language(self) -> None:
+        self.install("en_US-lessac-medium-int8")
+        self.install("de_DE-thorsten-medium")
+        self.assertEqual(ma.voice_for("en", self.home), "en_US-lessac-medium-int8")
+        self.assertEqual(ma.voice_for("de-DE", self.home), "de_DE-thorsten-medium")
+        self.assertEqual(ma.voice_for("de_AT", self.home), "de_DE-thorsten-medium", "the language when the region differs")
+        self.assertIsNone(ma.voice_for("fr", self.home))
+        self.assertIsNone(ma.voice_for(None, self.home))
+
+    def test_the_phrase_bank_keeps_only_known_keys_in_the_voices_language(self) -> None:
+        self.install("de_DE-thorsten-medium")
+        said = []
+
+        class Fake:
+            def say(self, text, name):
+                said.append((text, name))
+                return ma.wav_bytes(ma.pcm16([0.0] * 160))
+        got = ma.prepare_voice("de_DE-thorsten-medium", {"written": "Geschrieben.", "evil": "x", "done": ""}, self.home, Fake())
+        self.assertEqual(got["phrases"], ["written"])
+        self.assertEqual(said, [("Geschrieben.", "de_DE-thorsten-medium")])
+        self.assertIsNotNone(ma.phrase_wav("written", "de", self.home))
+        self.assertIsNone(ma.phrase_wav("done", "de", self.home), "a key it lacks is never spoken in another language")
+        self.assertIsNone(ma.phrase_wav("written", "fr", self.home))
+        with self.assertRaises(ma.UsageError):
+            ma.prepare_voice("../x", None, self.home, Fake())
+
+    def test_a_clip_is_heard_without_a_trace(self) -> None:
+        ma.StubEngine.heard.append("neuroflow next item")
+        try:
+            got = ma.hear(wav(1.0), ma.StubEngine())
+        finally:
+            ma.StubEngine.heard.clear()
+        self.assertEqual((got["text"], got["seconds"]), ("neuroflow next item", 1.0))
+        self.assertFalse(ma.audio_dir(self.home).exists())
+        with self.assertRaises(ma.UsageError):
+            ma.hear(wav(16.0), ma.StubEngine())
+
+
 if __name__ == "__main__":
     unittest.main()

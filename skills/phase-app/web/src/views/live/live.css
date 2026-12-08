@@ -9,25 +9,6 @@
   .ap-live__left { position: static; }
 }
 
-/* ── the ring ───────────────────────────────────────────────────────────────────────────── */
-.ap-livering { width: min(320px, 70vw); height: auto; overflow: visible; color: var(--ap-ink); }
-.ap-livering__line { fill: none; stroke: currentColor; opacity: .5; }
-.ap-livering__dot { fill: currentColor; opacity: .53; transform-box: fill-box; transform-origin: center; }
-.ap-livering__voice { fill: var(--ap-wash); transform-box: fill-box; transform-origin: center; transition: transform var(--ap-fast) linear; opacity: .9; }
-.ap-livering__rec { fill: var(--ap-warn); animation: ap-live-rec 1.2s var(--ap-ease) infinite; transform-box: fill-box; transform-origin: center; }
-.ap-livering__turn { transform-box: view-box; transform-origin: center; }
-
-.ap-livering.is-idle .ap-livering__voice { transform: scale(.35); }
-.ap-livering.is-listening .ap-livering__turn { animation: ap-live-breathe 4.8s var(--ap-ease) infinite; }
-.ap-livering.is-speaking .ap-livering__dot { animation: ap-live-spike 1.52s steps(1, end) infinite; }
-.ap-livering.is-working .ap-livering__turn { animation: ap-live-turn 6s linear infinite; }
-.ap-livering.is-working .ap-livering__dot { animation: ap-live-spike 1.52s steps(1, end) infinite; }
-.ap-livering.is-done .ap-livering__dot:first-of-type { fill: var(--ap-good); opacity: 1; }
-
-@keyframes ap-live-breathe { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(.975); opacity: .8; } }
-@keyframes ap-live-turn { to { transform: rotate(360deg); } }
-@keyframes ap-live-spike { 0% { opacity: 1; transform: scale(1.6); } 6%, 100% { opacity: .53; transform: scale(1); } }
-@keyframes ap-live-rec { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 
 .ap-live__doing { display: flex; align-items: center; gap: var(--ap-2); margin: 0; color: var(--ap-ink); font-size: var(--ap-t-body); }
 .ap-live__dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ap-quieter); }

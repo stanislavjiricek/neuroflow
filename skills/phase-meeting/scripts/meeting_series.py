@@ -30,6 +30,9 @@ or a hive clone):
     set --series S --date D [--location L] [--time HH:MM]
                                           another room or time for that date (an empty value goes back to the
                                           series'), and the meeting file's frontmatter when the file exists
+    new --title T --date D [--time HH:MM] [--level L] [--duration N] [--location R]
+                                          a one-off meeting file, meetings/{D}-{slug}.md, with an empty agenda;
+                                          one already there is found, never overwritten
     define --slug S [--name ...] [--weekday ...] [--time ...] ...
                                           adds a series to config.json or updates one, keeping every other key
 
@@ -529,6 +532,34 @@ def open_date(root: Path, slug: str, value, level: str | None = None) -> dict:
     return {"action": "open", "created": True, "written": [rel(root, path)], "file": path.name, "occurrence": occ}
 
 
+def new_meeting(root: Path, title, day, time: str | None = None, level: str = "project", duration: int = 60,
+                location: str | None = None) -> dict:
+    """A one-off meeting file (no series): `meetings/{date}-{slug}.md` with an empty agenda, the same head as a series'
+    date. A file of that name already there is found, never overwritten (neuroflow live: "start the meeting X" when X
+    is new)."""
+    title = one_line(title, "title", 120)
+    if not title:
+        raise UsageError("a meeting needs a title")
+    day = parse_day(day)
+    start = f"{day.isoformat()}T{parse_time(time) if time else '09:00'}"
+    if level not in LEVELS:
+        raise UsageError(f"level is one of {', '.join(LEVELS)}")
+    if not isinstance(duration, int) or isinstance(duration, bool) or not 5 <= duration <= 600:
+        raise UsageError("duration is 5-600 minutes")
+    slug = slugify(title) or "meeting"
+    path = root / "meetings" / f"{day.isoformat()}-{slug}.md"
+    if path.exists():
+        return {"action": "new", "created": False, "written": [], "file": path.name}
+    head = ["---", f"title: {scalar(title)}", f"date: {start}:00", f"duration: {duration}"]
+    if location:
+        head.append(f"location: {scalar(one_line(location, 'location', 120))}")
+    head += ["attendees: []", f"level: {level}", "tags: []", "linked_tasks: []", 'closed: ""', 'calendar_event_id: ""',
+             "---", ""]
+    body = ["## Agenda", "", "## Notes", "", "## Decisions", "", "## Action Items", ""]
+    write_text(path, "\n".join(head + body))
+    return {"action": "new", "created": True, "written": [rel(root, path)], "file": path.name}
+
+
 # ── define ──────────────────────────────────────────────────────────────────────────────────────
 
 def define(root: Path, fields: dict, today: date | None = None) -> dict:
@@ -617,6 +648,8 @@ def render(result: dict) -> str:
         return "\n".join(lines)
     if result["action"] == "define":
         return f"Series {'added' if result['created'] else 'updated'}: {result['series']['slug']}"
+    if result["action"] == "new":
+        return f"{'Written' if result['created'] else 'Exists'}: meetings/{result['file']}"
     occ = result["occurrence"]
     if result["action"] == "open":
         return f"{'Written' if result['created'] else 'Exists'}: meetings/{result['file']}"
@@ -653,6 +686,14 @@ def build_parser() -> argparse.ArgumentParser:
         if name == "set":
             p.add_argument("--location", help="the room for this date ('' = the series' room)")
             p.add_argument("--time", help="HH:MM for this date ('' = the series' time)")
+    p = sub.add_parser("new", help="a one-off meeting file with an empty agenda (found, never overwritten)")
+    common(p)
+    p.add_argument("--title", required=True)
+    p.add_argument("--date", required=True, help="YYYY-MM-DD")
+    p.add_argument("--time", help="HH:MM (default 09:00)")
+    p.add_argument("--level", choices=LEVELS, default="project")
+    p.add_argument("--duration", type=int, default=60, help="minutes")
+    p.add_argument("--location")
     p = sub.add_parser("define", help="add or update a series in meetings/config.json")
     common(p)
     p.add_argument("--slug", help="the series' slug (default: from --name)")
@@ -691,6 +732,8 @@ def run(args: argparse.Namespace) -> dict:
         return restore(root, args.series, args.date)
     if args.command == "set":
         return set_date(root, args.series, args.date, args.location, args.time)
+    if args.command == "new":
+        return new_meeting(root, args.title, args.date, args.time, args.level, args.duration, args.location)
     fields = {"slug": args.slug, "name": args.name, "weekday": args.weekday, "time": args.time,
               "interval": args.interval, "starts": args.starts, "until": args.until, "duration": args.duration,
               "location": args.location, "level": args.level, "agenda_template": args.agenda, "tags": args.tags}

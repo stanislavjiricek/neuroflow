@@ -4,7 +4,7 @@
 import type { On } from 'claude-code'
 import { describe, expect, mock, test } from 'claude-code/testing'
 
-import { BRIDGE_POLL_MS, REQUEST_MAX_AGE_MS, SESSION_FRESH_MS, appAnswer, appArgs, appMode, foldRequests, heartbeatPath, heartbeatText, isSessionId, markRequest, offeredRequest, pendingRequests, requestText, sessionEndArgs, statusLine } from '../lib/app'
+import { AUTO_MAX_AGE_MS, BRIDGE_POLL_MS, REQUEST_MAX_AGE_MS, SESSION_FRESH_MS, appAnswer, appArgs, appMode, autoRequest, foldRequests, heartbeatPath, heartbeatText, isAutoCommand, isSessionId, markRequest, offeredRequest, pendingRequests, requestText, sessionEndArgs, statusLine } from '../lib/app'
 import type { ScriptRun } from '../lib/scripts'
 import { buttons, keyProblems, lines } from './drawn'
 import { fakeFs } from './fakefs'
@@ -114,14 +114,14 @@ const FILES: Record<string, string> = {
 const BAND = { plugin: 'neuroflow', surface: 'terminal', component: 'AbovePrompt', props: { hasSurvey: false, isWorking: false, maxRows: 4, bodyColumns: 140, scroll: { offset: 0, bodyRows: 4 }, view: {} } }
 const TURN = { reason: 'answer', answer: 'done', durationMs: 1, isAborted: false, turnId: 't1' }
 
-type Seen = { fs: FakeFs; clock: ReturnType<typeof mock.clock>; toasts: string[]; filled: string[]; prose: string[]; scripts: string[][] }
+type Seen = { fs: FakeFs; clock: ReturnType<typeof mock.clock>; toasts: string[]; filled: string[]; prose: string[]; scripts: string[][]; submitted: string[] }
 
 /** A project, requests.jsonl as given, app.py answering `answer`, and what goes into the prompt, the prose and the toasts. */
 const setUp = (on: On, requests: string | null, answer: { exitCode: number; stdout: string; stderr?: string } = { exitCode: 0, stdout: '{}' }, store: Record<string, unknown> = {}): Seen => {
   const fs = fakeFs(on, requests === null ? FILES : { ...FILES, [REQUESTS]: requests }, ROOT)
   mock.env(on, { HOME })
   mock.store(on, store)
-  const seen: Seen = { fs, clock: mock.clock(on, { now: NOW }), toasts: [], filled: [], prose: [], scripts: [] }
+  const seen: Seen = { fs, clock: mock.clock(on, { now: NOW }), toasts: [], filled: [], prose: [], scripts: [], submitted: [] }
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('session.id', () => ({ value: SESSION }))
   on('session.end', ($, e) => ({ sessionId: e.sessionId }))
@@ -134,6 +134,10 @@ const setUp = (on: On, requests: string | null, answer: { exitCode: number; stdo
   on('prompt.fill', ($, e) => {
     seen.filled.push(e.text)
     return { isFilled: true, text: e.text, cursor: e.text.length }
+  })
+  on('prompt.submit', ($, e) => {
+    seen.submitted.push(e.text)
+    return { text: e.text }
   })
   on('command.run', ($, e) => {
     seen.prose.push(`${e.command} ${e.args}`.trim())
@@ -152,6 +156,10 @@ const setUp = (on: On, requests: string | null, answer: { exitCode: number; stdo
       // app.py mark: the status line appended under the server's lock, as the real script does.
       const id = must(argv[argv.indexOf('--id') + 1])
       const status = must(argv[argv.indexOf('--status') + 1]) as 'taken' | 'dismissed'
+      // --if-pending: only while the request's last line is still pending (another session may have claimed it)
+      if (argv.includes('--if-pending') && foldRequests(fs.files[REQUESTS] ?? null).get(id)?.status !== 'pending') {
+        return { value: { exitCode: 1, stdout: '{"marked": false, "why": "settled"}', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+      }
       fs.files[REQUESTS] = `${fs.files[REQUESTS] ?? ''}${statusLine(id, status, NOW)}\n`
       return { value: { exitCode: 0, stdout: '{"marked": true}', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
@@ -264,6 +272,77 @@ describe('the bridge on the band', () => {
     await seen.clock.advance(BRIDGE_POLL_MS)
     expect(JSON.stringify((await band($)).tree)).not.toContain('app asks')
     expect(seen.fs.writes).toEqual([])
+  })
+})
+
+describe('the person\'s own question or task runs on its own', () => {
+  test('only a question or a task given to the session, for this project, under ten minutes old, oldest first', () => {
+    expect(['/neuroflow:app --ask t-20261208-6660d7', '/neuroflow:tasks --agent rerun-ica', '/neuroflow:app --ask t-1; rm -rf /',
+      '/neuroflow:app --ask ../x', '/neuroflow:tasks --level hive', '/neuroflow:app --status', '/neuroflow:tasks --agent Rerun'].map(isAutoCommand))
+      .toEqual([true, true, false, false, false, false, false])
+    const req = (id: string, command: string, project: string | null, at: number) => ({ id, command, project, at })
+    const list = [req('r-3', '/neuroflow:app --ask t-3', ROOT, NOW - MIN), req('r-2', '/neuroflow:app --ask t-2', ROOT, NOW - 2 * MIN),
+      req('r-1', '/neuroflow:wiki', ROOT, NOW - 3 * MIN), req('r-0', '/neuroflow:app --ask t-0', ROOT, NOW - AUTO_MAX_AGE_MS - 1),
+      req('r-x', '/neuroflow:app --ask t-x', null, NOW), req('r-o', '/neuroflow:app --ask t-o', '/work/other', NOW)]
+    expect(autoRequest(list, [], ROOT, NOW)?.id).toBe('r-2')
+    expect(autoRequest(list, ['r-2'], ROOT, NOW)?.id).toBe('r-3')
+    expect(autoRequest(list, ['r-2', 'r-3'], ROOT, NOW)).toBeNull()
+    expect(autoRequest(list, [], null, NOW)).toBeNull()
+  })
+
+  test('a question from the app runs as its own turn, claimed first, with a toast; the band never offers it', { options: { runtime: 'observe', band: 'quiet' } }, async ($, on) => {
+    const seen = setUp(on, null)
+    await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+    seen.fs.files[REQUESTS] = `${pending('r-1', '/neuroflow:app --ask t-20261208-6660d7', ROOT, NOW)}\n`
+    await seen.clock.advance(BRIDGE_POLL_MS)
+    // submitted as a turn of its own once the session is idle ($.prompt.submit; the kit keeps it queued)
+    expect(seen.toasts).toEqual(['neuroflow: running /neuroflow:app --ask t-20261208-6660d7 from the app'])
+    const mark = must(seen.scripts.find(argv => argv.includes('mark')))
+    expect(mark.slice(mark.indexOf('mark'))).toEqual(['mark', '--id', 'r-1', '--status', 'taken', '--by', 'mod', '--if-pending', '--home', HOME, '--json'])
+    expect(JSON.parse(must((seen.fs.files[REQUESTS] ?? '').trim().split('\n').pop()))).toMatchObject({ id: 'r-1', status: 'taken' })
+    expect((await band($)).rows.some(row => row.startsWith('app asks'))).toBe(false)
+    // looked at again: it never runs twice
+    await seen.clock.advance(BRIDGE_POLL_MS * 2)
+    expect(seen.toasts).toHaveLength(1)
+    expect(seen.scripts.filter(argv => argv.includes('mark'))).toHaveLength(1)
+  })
+
+  test('not while a turn runs: it waits for the turn to end', { options: { runtime: 'observe', band: 'quiet' } }, async ($, on) => {
+    const seen = setUp(on, null)
+    await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+    await $.turn.start({ text: 'hello', turnId: 't1' } as never)
+    seen.fs.files[REQUESTS] = `${pending('r-1', '/neuroflow:tasks --agent rerun-ica', ROOT, NOW)}\n`
+    await seen.clock.advance(BRIDGE_POLL_MS * 2)
+    expect(seen.toasts).toEqual([])
+    expect(seen.scripts.some(argv => argv.includes('mark'))).toBe(false)
+    await $.turn.complete(TURN as never)
+    expect(seen.toasts).toEqual(['neuroflow: running /neuroflow:tasks --agent rerun-ica from the app'])
+  })
+
+  test('claimed by another session first: nothing runs here', { options: { runtime: 'observe', band: 'quiet' } }, async ($, on) => {
+    const seen = setUp(on, null)
+    await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+    // the other session's claim lands between this session's read and its own claim
+    seen.fs.files[REQUESTS] = `${pending('r-1', '/neuroflow:app --ask t-1', ROOT, NOW)}\n${JSON.stringify({ id: 'r-1', at: iso(NOW), status: 'taken', by: 'mod' })}\n`
+    await seen.clock.advance(BRIDGE_POLL_MS)
+    expect(seen.toasts).toEqual([])
+    expect(seen.submitted).toEqual([])
+  })
+
+  test('another command, an old request and app_requests: offer go to the band', { options: { runtime: 'observe', band: 'quiet', app_requests: 'offer' } }, async ($, on) => {
+    const seen = setUp(on, `${pending('r-1', '/neuroflow:app --ask t-1', ROOT, NOW)}\n`)
+    await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+    await seen.clock.advance(BRIDGE_POLL_MS)
+    expect(seen.toasts).toEqual([])
+    expect((await band($)).rows).toContain('app asks: /neuroflow:app --ask t-1')
+  })
+
+  test('with run, an old question and another command wait on the band', { options: { runtime: 'observe', band: 'quiet' } }, async ($, on) => {
+    const seen = setUp(on, `${pending('r-1', '/neuroflow:app --ask t-1', ROOT, NOW - AUTO_MAX_AGE_MS - MIN)}\n${pending('r-2', '/neuroflow:wiki', ROOT, NOW)}\n`)
+    await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+    await seen.clock.advance(BRIDGE_POLL_MS)
+    expect(seen.toasts).toEqual([])
+    expect((await band($)).rows).toContain('app asks: /neuroflow:wiki (+1)')
   })
 })
 

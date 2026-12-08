@@ -389,12 +389,16 @@ def person_transcripts(session: str, home: Path | None = None, names: dict[str, 
         lines = [f"# {shown} — {title or session}", "",
                  "Transcribed on the recording machine with everyone's consent at the start; the audio stayed there. "
                  "A person who said no is not in it.", ""]
-        for r in rows:
+        scrubbed = []
+        for r in rows:  # each utterance is checked on its own, then one voice's utterances read as one turn
             text = str(r.get("text") or "").replace("\n", " ").strip()
             if scanner is not None and scanner.scan_text(text):
                 kinds = sorted({kind for _, kind in scanner.scan_text(text)})
                 text = f"[removed: {', '.join(kinds)}]"
                 removed += 1
+            scrubbed.append({**r, "text": text})
+        for r in ma.turns(scrubbed):
+            text = r["text"]
             s = int(r.get("start", 0))
             speaker = f" ({r['speaker']})" if key == UNMAPPED and r.get("speaker") else ""
             lines.append(f"- [{s // 3600:d}:{s % 3600 // 60:02d}:{s % 60:02d}]{speaker} {text}")

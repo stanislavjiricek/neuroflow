@@ -4,8 +4,28 @@ Status: Phase 0 (spike) done — results below. Phase 1 built in 0.2.38: `meetin
 chunks, Parakeet/Whisper through sherpa-onnx 1.13.8, the terminal recorder with `--transcribe`, `stop`, retention), the
 app's audio area and Live view (AudioWorklet capture, the shared chunker, a warm engine, the `audio` event), the mod's
 live band and spinner, `/notes --record`, `/setup` Step 4b, `/doctor`'s line. Measured end to end (browser → server →
-Parakeet on an ARM64 laptop): text 0.3 s after a pause, chunks of 3–7 s. Phases 2 and 3 next. Foundation shipped in
-0.2.37 (tension outcomes settled live, take-back of live lines).
+Parakeet on an ARM64 laptop): text 0.3 s after a pause, chunks of 3–7 s. Foundation shipped in 0.2.37 (tension
+outcomes settled live, take-back of live lines).
+
+Phase 2 built in 0.2.39: `meeting_live.py` (the persistent extractor, proposals on a yes), `meeting_voices.py` (speaker
+labels, `heard` participants, opt-in voice profiles with the person's consent file, `learn`, the transcript per person
+at the close after pii_scan), the app's Voice panel and close, `/meeting --live --record` in the terminal.
+
+Phase 3 built in 0.2.40: the ring over the app (`Orb.tsx`, `voice.ts`), spoken commands read against what exists
+(`meeting_live.py command`, `CommandReader`; measured on haiku: correct on start / new / mention / question, 3–5 s
+cold, a warm session in the app), the wake phrase's first stage as the name-like match plus the model's addressed
+judgement, `meeting_series.py new`, the local voice (`voice:` models, `voice --say|--prepare`, Web Audio playback,
+the browser's local voice as fallback), questions answered read-only and spoken, work to the live session.
+After the maintainer's first trial: a warm answering session (`meeting_live.py ask`, `Answerer`, Read/Glob/Grep only;
+1–4 s warm, plain spoken sentences, `speakable` strips markdown), meeting questions answered aloud from the meeting's
+lines, barge-in (the name said while it speaks stops it; echo ignored), commands end at a 1.4 s stop (`UTTERANCE`),
+the name alone opens the ring, transcripts as turns, the extractor reading the lines before each tick, participants
+by who named whom with corrections, and the mod running the person's own app requests at once (`app_requests: run`,
+claimed with `mark --if-pending`). Scenarios against haiku (scratch harness): 28 of 28 after two prompt fixes, three
+runs in a row.
+Not built yet: the keyword spotter as a second wake detector on clips (3.2b), roster names rendered alone in the
+phrase bank, `voices --check|--export|--import` (3.6), the meeting pane in the terminal (2.7), the second pass on a
+GPU server through glia and display names from calls (3.7).
 
 ## What the maintainer asked for
 

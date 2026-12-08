@@ -153,10 +153,12 @@ python <skill base dir>/scripts/meeting_series.py open    --root <level root> --
 python <skill base dir>/scripts/meeting_series.py cancel  --root <level root> --series <slug> --date <YYYY-MM-DD> [--reason "…"] --json
 python <skill base dir>/scripts/meeting_series.py restore --root <level root> --series <slug> --date <YYYY-MM-DD> --json
 python <skill base dir>/scripts/meeting_series.py set     --root <level root> --series <slug> --date <YYYY-MM-DD> [--location "…"] [--time HH:MM] --json
+python <skill base dir>/scripts/meeting_series.py new     --root <level root> --title "…" --date <YYYY-MM-DD> [--time HH:MM] [--level hive] --json
 python <skill base dir>/scripts/meeting_series.py define  --root <level root> --slug <slug> [--name …] [--weekday mon] [--time 10:00] [--interval 1] [--starts …] [--until …] [--duration 60] [--location …] [--agenda …] [--tags a,b] --json
 ```
 
 - `occurrences` lists every series' dates (default: 14 days back, 60 ahead), each with its time, room, `cancelled` and `reason`, and its meeting `file` when one exists; `problems` names a schedule it cannot read.
+- `new` writes a one-off meeting (no series) with an empty agenda, `meetings/{date}-{slug}.md`; one of that name already there is found, never overwritten.
 - `open` is idempotent: a second run finds the file and writes nothing. `set --location ""` or `--time ""` goes back to the series' own value.
 - `define` adds a series or updates one, and keeps every other key of it, every other template and every other key of `config.json`.
 - Exit `0`: done; `written` lists the files it wrote (relative to the level root). Exit `1`: a finding to show the person (a cancelled date to open, a date that is not one of the series', no such series). Exit `2`: bad input — report it and stop.
@@ -613,14 +615,18 @@ A meeting by voice adds two scripts beside it:
 
 - **`scripts/meeting_live.py`** — the extractor (`run`, `state`, `answer`). One persistent `claude -p` session per
   recording (a small, fast model; no tools) reads the new transcript lines every few seconds with the meeting's
-  agenda, roster and tensions, and answers with a digest bullet per agenda stop and proposals. It never writes to a
+  agenda, roster and tensions — and the eight lines before them, since the recogniser splits speech at short pauses
+  — and answers with a digest bullet per agenda stop and proposals. The people heard follow who said what: a person
+  who says their own name gets that voice (S1, S2), one named by someone else is heard without a voice, the person
+  recording is named in the input, and a correction ("S3 is not Robert") takes a voice back. It never writes to a
   meeting: a proposal becomes a line only on a person's yes, through the same path as a typed line, so `undo` works
   for it. Its files (`extract.jsonl`, `answers.jsonl`) stay beside the audio. In the app, the digest and every
   accepted line are live events, synced through the hive like a typed line (`app_live`), so the others see the tasks
   and decisions in their own app a little later; only the audio and the proposals nobody answered stay on the
   recording machine.
 - **`scripts/meeting_voices.py`** — who spoke (`label`), the people heard, voice profiles (`consent`, `profiles`,
-  `forget`) and the transcript per person (`transcripts`).
+  `forget`) and the transcript per person (`transcripts`). Every transcript reads as turns: one voice's pieces less
+  than two seconds apart join into one line (`meeting_audio.py` `turns`).
 
 **Who spoke.** Within one recording, voices are told apart by their embeddings (`S1`, `S2`); a name said in the room
 ("Dana, from the second lab") names a label. The people heard join the meeting as participants — not as a presence,
@@ -647,3 +653,55 @@ file in the hive, `consents/voice-profile/{handle}.md`:
 It is the one transcript kept at a meeting's level, and only with everyone's recorded consent: a person who said no
 is left out, the voices nobody named only while nobody said no, and every line passes `pii_scan.py` with the person's
 own `pii_config` first. Git keeps history: once pushed, a transcript goes away only by rewriting it.
+
+### neuroflow live: spoken commands and the voice
+
+In the app, a ring sits above *Ask Claude* in every private window: press it (or `l`) and speak, or switch on the
+wake phrase on that machine and say "neuroflow, …". The commands:
+
+- **start a meeting** — one that exists, a series' date (`meeting_series.py open`), or a new one with an empty agenda
+  (`meeting_series.py new --title … --date …`, found and never overwritten when it is there already);
+- **start notes**, **the next item**, **end the recording**, **take back the last line** (the meeting being recorded);
+- **a question** — answered read-only from the team's memory, out loud and on screen;
+- **work** in the open project — handed to the live Claude Code session through the bridge, as if typed.
+
+How it works, and what it never does:
+
+- **The clip is heard and dropped.** It goes only to the app server on the machine, which transcribes it in memory
+  (`hear` in `meeting_audio.py`) and keeps no audio and no text.
+- **The wake phrase is two stages.** A name that sounds like "neuroflow" (`meeting_live.py wake`: one word, or two or
+  three said apart, within a small edit distance; the product's own name, never a word list of any language) only
+  opens a candidate. The model then decides whether it was spoken *to* neuroflow; a mere mention ("we put it in
+  neuroflow") is no command, and the app shows a quiet "was that for me?". It is off by default, switched per machine,
+  paused while the person types and while the window is hidden.
+- **Read against what exists.** `meeting_live.py command` reads the words with the meetings that can be started, the
+  series' dates, the levels and whether a project is open (`--context`); a meeting the model names that is not listed
+  is refused. The reading carries one sentence that repeats the command in the speaker's language, and for a recording
+  one that asks everyone here for their consent.
+- **Nothing without a yes.** Live says the command back and waits for a yes, said or tapped; a recording waits for the
+  room's consent too, and that yes is a line of the meeting. A question writes nothing.
+- **A question is answered by a reading session.** `meeting_live.py ask` answers in at most three plain spoken
+  sentences (no markdown, no file names) in the language asked, with Read, Glob and Grep only, in the folder it runs in
+  and each `--dir`; asked in a meeting, from the meeting's lines first. The app keeps one such session warm per project
+  (`POST /api/audio/answer`), so an answer takes a few seconds, and the voice reads it through `speakable`.
+
+```bash
+python <skill base dir>/scripts/meeting_live.py --json wake --text "neural flow, next item"       # {"candidate": true}
+python <skill base dir>/scripts/meeting_live.py --json command --text "…" --mode command --context ctx.json
+python <skill base dir>/scripts/meeting_live.py --json ask --text "when is the abstract due?" --dir ~/.neuroflow/flowie
+```
+
+**The voice.** Live speaks with a local voice: a Piper voice through sherpa-onnx when one for the language is
+installed, else the browser's own *local* voice (never one that sends the text away), else it only shows the
+sentence.
+
+- A voice is a model like the others, downloaded only after the person's yes:
+  `meeting_audio.py models --get voice:{lang_REGION-name-quality} --yes`. Names and sizes (about 60 MB each) are in
+  sherpa-onnx's `tts-models` release.
+- `meeting_audio.py voice` lists the installed voices and the phrase catalog; `voice --say "…" --lang {lang} --out
+  file.wav` speaks one sentence.
+- **The phrase bank:** `voice --prepare --voice {name} [--phrases FILE]` renders what live says most (`PHRASES`: yes?,
+  written, taken back, was that for me?, …) once, into `~/.neuroflow/app/voice/{voice}/`, so it plays at once. The
+  catalog in the script is English; for a voice in another language, write `FILE` — the same keys, each sentence
+  translated into that language — and pass it. A key the file lacks is never spoken in another language.
+- Exit codes as everywhere: `0` done, `1` a finding (no voice for the language: the command to get one), `2` usage.

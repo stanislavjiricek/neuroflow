@@ -6,6 +6,23 @@ title: Changelog
 
 Every neuroflow release, newest first. The README on GitHub shows only the newest one.
 
+## 0.2.40
+
+**In short:** neuroflow live listens: press the ring above Ask Claude (or `l`), or say "neuroflow, …" with the wake phrase on, and speak — start a meeting, start notes, move to the next item, end, take a line back, ask the team's memory a question, or hand work to Claude in the project. It says the command back in your language and acts only on your yes; the clip is heard on your machine and dropped.
+**Try:** `/neuroflow:app`, press `l`, and say "start the lab meeting"
+
+- **Talk to neuroflow** — a ring above *Ask Claude* in every window of yours; the large ring opens over the view, listens, says back what it understood and waits for a yes (said, or `y`), then does it through the app's own routes ([`/app`](commands/app.md#talk-to-neuroflow))
+- **Start a meeting by voice** — "start the lab meeting" finds the meeting, a series' date ("Monday's journal club") or creates a new one with an empty agenda; it asks whether everyone here agrees before it records, and that yes is a line of the meeting ([`/meeting`](commands/meeting.md#a-meeting-by-voice))
+- **Read against what exists** — a small, fast model reads the words with the meetings, series and levels you have; a meeting it names that does not exist is refused, and nothing happens without a yes
+- **"neuroflow, …" hands-free** — off by default, switched per machine; a name that sounds like "neuroflow" (also "neural flow", "neuro flow") only opens a candidate, and the model decides whether it was spoken *to* neuroflow — a mention is no command, at most a quiet *Was that for me?*; paused while you type and while the window is hidden
+- **Questions out loud, quickly** — "when is the grant deadline?" is answered by a warm, read-only session in a few plain spoken sentences in your language (the screen shows it all, the AI area keeps it as a thread), and a follow-up keeps the context; in a meeting, "neuroflow, who is speaking?" is answered out loud from what was said
+- **Stop it by its name** — say "neuroflow" while it answers (or press the ring, or `Esc`) and it stops talking and listens; a command ends when you stop speaking, not at a pause to think
+- **Work by voice, and app requests run on their own** — in a project, a spoken request, a question sent from the app and a task given to the session run in your Claude Code session at once, as if typed; one session claims each, and the mod's `app_requests: offer` brings back the offer on the band
+- **Meetings read better** — the transcript joins one voice's pieces into turns, the extractor reads each new line with the lines before it, and the people heard follow who named whom: your own name gives your voice, a name said by someone else does not, and "S3 is not Robert" corrects it
+- **A local voice** — live speaks with a Piper voice for your language when [`/setup`](commands/setup.md) added one (its phrase bank rendered ahead, so the usual sentences play at once), else your browser's own local voice, else it only shows the sentence
+- **New meetings from scripts too** — `meeting_series.py new` writes a one-off meeting with an empty agenda and never overwrites one that is there
+- **Not yet:** the keyword spotter as a second wake detector, names in the phrase bank, moving voice profiles between machines, the meeting pane in the terminal
+
 ## 0.2.39
 
 **In short:** a team meeting by voice — once everyone agrees, the room is transcribed on the recording machine and every few seconds neuroflow proposes the tasks, decisions and outcomes it heard; nothing is written until someone says yes. The people heard join the meeting, voice profiles exist only for those who ask for one, and the close writes the transcript per person.

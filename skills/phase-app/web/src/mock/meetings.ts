@@ -1117,6 +1117,27 @@ export class MeetingsMock {
   }
 
   // ── POST /api/meetings/occurrence ──
+  /** POST /api/meetings/new: a one-off meeting with an empty agenda; one of that name already there is opened. */
+  newMeeting(data: Record<string, unknown>, screen: boolean): Response {
+    if (screen) return err(403, 'not on a shared screen: start a meeting from your own window')
+    const lv = this.level(data['level'], screen)
+    if ('status' in lv) return lv
+    const title = typeof data['title'] === 'string' ? data['title'].trim() : ''
+    if (!title || title.length > 120 || /[\x00-\x1f]/.test(title)) return err(400, 'a meeting needs a title of one line')
+    const day = typeof data['date'] === 'string' && data['date'] ? data['date'] : this.nowIso().slice(0, 10)
+    if (!validDay(day)) return err(400, 'date must be YYYY-MM-DD')
+    const name = `${day}-${title.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'meeting'}.md`
+    if (this.state.files.some(f => f.level === lv.key && f.file === name)) {
+      return ok({ level: lv.key, action: 'new', created: false, written: [], file: name, sync: 'none', needs_push: false })
+    }
+    this.state.files.push({
+      level: lv.key, file: name, title, date: `${day}T09:00:00`, duration: 60, location: null, attendees: [], tags: [], closed: null,
+      template: null, facts: [], updates: [], tensions: [], actions: [], notes: [], decisions: [], linked: [], blocks: [], cancelled: null,
+    })
+    const sync = this.wrote(lv.key, [`meetings/${name}`])
+    return ok({ level: lv.key, action: 'new', created: true, written: [`meetings/${name}`], file: name, ...sync })
+  }
+
   changeDate(data: Record<string, unknown>, screen: boolean): Response {
     const action = data['action']
     if (action !== 'open' && action !== 'cancel' && action !== 'restore' && action !== 'set') return err(400, 'action is one of open, cancel, restore, set')
@@ -1298,6 +1319,7 @@ export class MeetingsMock {
       case 'POST /api/meetings/close': return this.close(data, screen)
       case 'POST /api/meetings/tension': return this.tension(data, screen)
       case 'POST /api/meetings/occurrence': return this.changeDate(data, screen)
+      case 'POST /api/meetings/new': return this.newMeeting(data, screen)
       case 'POST /api/meetings/series': return this.define(data, screen)
       case 'GET /api/presence': return this.presence(q.get('level'), screen)
       default: return null

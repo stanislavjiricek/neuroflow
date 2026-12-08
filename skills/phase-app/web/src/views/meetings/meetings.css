@@ -267,6 +267,7 @@ button.ap-mrow__link:hover .ap-mrow__title { text-decoration: underline; }
 .ap-voice__stop li { animation: ap-rise var(--ap-slow) var(--ap-ease) both; }
 .ap-voice__now { margin: 0 0 var(--ap-2); color: var(--ap-ink); }
 .ap-voice__question { margin: 0 0 var(--ap-2); color: var(--ap-ink); font-size: var(--ap-t-data); }
+.ap-voice__answer { margin: 0 0 var(--ap-3); padding-left: var(--ap-3); border-left: 2px solid var(--ap-rule-strong); color: var(--ap-ink); }
 .ap-voice__props, .ap-voice__done, .ap-voice__points { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--ap-2); }
 .ap-vprop { padding: var(--ap-3); border: 1px solid var(--ap-rule-strong); border-radius: var(--ap-r-field); background: var(--ap-stage); animation: ap-slide var(--ap-slow) var(--ap-ease) both; }
 .ap-vprop.is-first { border-color: var(--ap-ink); }

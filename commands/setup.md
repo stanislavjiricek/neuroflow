@@ -282,9 +282,18 @@ offer it, and take no for an answer.
    the terminal recorder for the microphone (`sounddevice`; on Linux it also needs the PortAudio library), the
    device's sound from the terminal (`soundcard`: WASAPI on Windows with an x64 Python, the PulseAudio/PipeWire monitor
    on Linux; on macOS, the app's tab capture or a virtual audio device the person installs themselves — neuroflow
-   never installs a driver), and the other models: Whisper for languages Parakeet lacks, the voice model (`speaker`,
-   about 26 MB) that tells who spoke in a meeting recorded by voice, and the spoken voices and the wake word for the
-   later live features.
+   never installs a driver), and the other models: Whisper for languages Parakeet lacks, and the voice model
+   (`speaker`, about 26 MB) that tells who spoke in a meeting recorded by voice.
+5. **A voice to answer in** (optional). Live speaks its questions and answers; without a voice of its own it uses the
+   browser's local voice for the language, or only shows the sentence. Offer, with `AskUserQuestion` (**Add a voice**
+   / **Not now**), a local voice in the language the person speaks to it:
+   - pick the Piper voice for that language and region from sherpa-onnx's `tts-models` release (name
+     `{lang_REGION-name-quality}`, about 60 MB), say its name and size, and on a yes run
+     `meeting_audio.py models --get voice:{name} --yes`;
+   - then the phrase bank: write a JSON file with the keys of `meeting_audio.py --json voice` → `phrases`, each sentence
+     in that language (for an English voice, skip the file), and run
+     `meeting_audio.py voice --prepare --voice {name} [--phrases {file}]`; delete the file afterwards. Exit `1`: the
+     voice is not installed — say so.
 
 Audio and transcripts never leave the machine through this step; it only installs.
 

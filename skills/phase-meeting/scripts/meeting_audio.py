@@ -318,12 +318,26 @@ def catalog(home: Path | None = None) -> list[dict]:
             for n, s in CATALOG.items()]
 
 
+VOICE_RE = re.compile(r"^[a-z]{2,3}_[A-Z]{2}-[A-Za-z0-9_]{1,40}-(?:x_low|low|medium|high)(?:-int8)?$")
+VOICE_MB = 64  # a Piper voice, roughly
+
+
+def model_spec(name: str) -> dict:
+    """A catalog model, or `voice:{name}` — a Piper voice from the sherpa-onnx TTS releases (`en_US-lessac-medium`,
+    `de_DE-thorsten-medium`, …; the list: https://github.com/k2-fsa/sherpa-onnx/releases/tag/tts-models)."""
+    if name in CATALOG:
+        return CATALOG[name]
+    if name.startswith("voice:") and VOICE_RE.match(name[6:]):
+        folder = f"vits-piper-{name[6:]}"
+        return {"for": "a voice to speak in", "url": f"{RELEASES}/tts-models/{folder}.tar.bz2", "mb": VOICE_MB,
+                "check": f"{folder}/tokens.txt", "required": False}
+    raise UsageError(f"no model {name!r}: one of {', '.join(CATALOG)}, or voice:{{lang_REGION-name-quality}}")
+
+
 def get_model(name: str, yes: bool, home: Path | None = None, opener=urllib.request.urlopen) -> dict:
     """Download one model into the models folder (a .tar.bz2 is unpacked and removed). Only with --yes: the prose
     names the file and its size first and asks."""
-    if name not in CATALOG:
-        raise UsageError(f"no model {name!r}: one of {', '.join(CATALOG)}")
-    spec = CATALOG[name]
+    spec = model_spec(name)
     root = models_dir(home)
     if (root / spec["check"]).exists():
         return {"model": name, "action": "present", "path": str(root / spec["check"])}
@@ -492,6 +506,12 @@ class StubEngine:
     """For tests and dry runs: a chunk's text comes from a `.txt` next to its WAV (one utterance per line, `start|end|
     lang|text`, or plain text for the whole chunk)."""
     name = "stub"
+    heard: list[str] = []  # what transcribe_bytes hears next, one entry per call (tests)
+
+    def transcribe_bytes(self, wav: bytes, chunk: dict | None = None) -> list[Segment]:
+        read_wav(wav)
+        text = StubEngine.heard.pop(0) if StubEngine.heard else ""
+        return [Segment(0, "mic", 0.0, 1.0, text, "")] if text else []
 
     def transcribe(self, wav_path: Path, chunk: dict) -> list[Segment]:
         side = wav_path.with_suffix(".txt")
@@ -584,8 +604,13 @@ class SherpaEngine:
         return out
 
     def transcribe(self, wav_path: Path, chunk: dict) -> list[Segment]:
+        return self.transcribe_bytes(wav_path.read_bytes(), chunk)
+
+    def transcribe_bytes(self, wav: bytes, chunk: dict | None = None) -> list[Segment]:
+        """The same from a WAV in memory (a spoken command: never written anywhere)."""
         import numpy as np
-        pcm, rate = read_wav(wav_path.read_bytes())
+        chunk = chunk or {"n": 0, "source": "mic", "start": 0.0}
+        pcm, rate = read_wav(wav)
         samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0
         rec = self.recognizer()
         pad = int(UTTERANCE_PAD_S * rate)
@@ -658,9 +683,37 @@ def segments(session: str, home: Path | None = None) -> list[dict]:
     return sorted(out, key=lambda r: (r.get("start", 0), r.get("source", "")))
 
 
+TURN_GAP_S = 2.0  # one voice's utterances this close together read as one turn
+TURN_GAP_UNLABELLED_S = 0.8  # without voice labels only a sentence the recogniser split is joined
+TURN_MAX_S = 90.0
+
+
+def turns(rows: list[dict], gap: float = TURN_GAP_S, max_s: float = TURN_MAX_S) -> list[dict]:
+    """Consecutive utterances of one voice, each starting within `gap` of the previous one's end, as one turn (the
+    first one's start, the last one's end, the texts joined): a transcript reads as continuous speech, not as the
+    recogniser's pieces. Utterances without a voice label are joined only across a short gap."""
+    out: list[dict] = []
+    for r in rows:
+        text = str(r.get("text") or "").strip()
+        if not text:
+            continue
+        last = out[-1] if out else None
+        start = float(r.get("start") or 0)
+        end = float(r.get("end") or start)
+        limit = gap if r.get("speaker") else min(gap, TURN_GAP_UNLABELLED_S)
+        if (last is not None and last.get("speaker") == r.get("speaker") and last.get("source") == r.get("source")
+                and start - float(last.get("end") or last.get("start") or 0) <= limit
+                and end - float(last.get("start") or 0) <= max_s):
+            last["text"] = f"{last['text']} {text}"
+            last["end"] = max(float(last.get("end") or 0), end)
+        else:
+            out.append({**r, "text": text})
+    return out
+
+
 def render_transcript(session: str, home: Path | None = None, by_person: bool = False) -> str:
     path, info = load_session(session, home)
-    rows = segments(session, home)
+    rows = turns(segments(session, home))
     title = info.get("title") or info.get("meeting") or session
     head = [f"# Transcript — {title}", "", f"Recorded {info.get('created', '')} · {info.get('kind')} · engine "
             f"{info.get('engine') or '—'}", ""]
@@ -899,6 +952,164 @@ def frames_of(source: str, stop):
             yield [float(row[0]) if hasattr(row, "__len__") else float(row) for row in data]
 
 
+# ── hearing a command, and the voice ────────────────────────────────────────────────────────────
+
+def hear(wav: bytes, engine) -> dict:
+    """A short clip transcribed in memory — a spoken command or the wake phrase: nothing is written, the clip is
+    dropped."""
+    pcm, rate = read_wav(wav)
+    if rate != RATE:
+        raise UsageError(f"a clip is {RATE} Hz")
+    if len(pcm) > 2 * RATE * 15:
+        raise UsageError("a clip is at most 15 s")
+    segs = engine.transcribe_bytes(wav)
+    return {"text": " ".join(s.text for s in segs).strip(), "lang": next((s.lang for s in segs if s.lang), ""),
+            "seconds": round(len(pcm) / 2 / rate, 2)}
+
+
+# What live says most, rendered ahead (`voice --prepare`) so it plays at once. English here; a bank in another
+# language gets its sentences from a JSON file of the same keys (the prose writes it in the person's language).
+PHRASES = {
+    "listening": "Yes?",
+    "meeting": "Meeting mode. I am listening.",
+    "notes": "Notes mode. Recording.",
+    "ended": "The meeting has ended. The minutes wait for your check.",
+    "consent": "Someone new is speaking. Do you agree to the recording and its transcript?",
+    "who": "Who takes it?",
+    "write": "Shall I write it?",
+    "written": "Written.",
+    "undone": "Taken back.",
+    "for_me": "Was that for me?",
+    "again": "Sorry, I did not catch that.",
+    "done": "Done.",
+}
+
+_FENCE_RE = re.compile(r"```.*?(```|$)", re.S)
+_LINK_RE = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
+_URL_RE = re.compile(r"\b(?:https?://|www\.)\S+")
+_LINE_MARK_RE = re.compile(r"(?m)^[ \t]*(?:#{1,6}[ \t]+|>[ \t]?|[-*+•][ \t]+|\d{1,3}[.)][ \t]+)")
+_RULE_RE = re.compile(r"(?m)^[ \t]*(?:[-*_=|:][ \t]*){3,}$")
+_EMPH_RE = re.compile(r"(\*{1,3}|_{2,3}|~~|`+)")
+
+
+def speakable(text: str) -> str:
+    """What a voice reads aloud: the text without its markdown — no code blocks, links read as their words, no URLs,
+    no heading, list or quote marks, no emphasis stars, underscores or backticks, table bars read as pauses."""
+    text = _FENCE_RE.sub(" ", text or "")
+    text = _LINK_RE.sub(r"\1", text)
+    text = _URL_RE.sub(" ", text)
+    text = _RULE_RE.sub(" ", text)
+    text = _LINE_MARK_RE.sub("", text)
+    text = _EMPH_RE.sub("", text)
+    text = re.sub(r"[ \t]*\|[ \t]*", ", ", text)
+    text = re.sub(r"(?m)^[, ]+|[, ]+$", "", text)
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    # a line that ends without a stop gets one, so the voice pauses between list items
+    return " ".join(line if line[-1] in ".!?:;…" else line + "." for line in lines)
+
+
+def first_sentences(text: str, count: int = 2, limit: int = 300) -> str:
+    """The first `count` sentences of a spoken text, at most `limit` characters (cut at a word)."""
+    parts = re.split(r"(?<=[.!?…])\s+", " ".join(text.split()))
+    out = " ".join(parts[:count])
+    return out if len(out) <= limit else out[:limit].rsplit(" ", 1)[0] + "…"
+
+
+def voice_dir(home: Path | None = None) -> Path:
+    return neuroflow_home(home) / "app" / "voice"
+
+
+def voices(home: Path | None = None) -> list[dict]:
+    """The Piper voices installed (models --get voice:{name}), each with its language."""
+    root = models_dir(home)
+    out = []
+    for path in sorted(root.glob("vits-piper-*")) if root.is_dir() else []:
+        name = path.name[len("vits-piper-"):]
+        if VOICE_RE.match(name) and (path / "tokens.txt").exists():
+            out.append({"voice": name, "lang": name.split("-", 1)[0].replace("_", "-"),
+                        "bank": (voice_dir(home) / name / "phrases.json").exists()})
+    return out
+
+
+def voice_for(lang: str | None, home: Path | None = None) -> str | None:
+    """An installed voice for a language (`en`, `en-US`, `de_DE`): the same language and region first."""
+    want = (lang or "").replace("_", "-").lower()
+    have = voices(home)
+    for v in have:
+        if v["lang"].lower() == want:
+            return v["voice"]
+    for v in have:
+        if want and v["lang"].lower().split("-")[0] == want.split("-")[0]:
+            return v["voice"]
+    return None
+
+
+class Speaker:
+    """Piper voices through sherpa-onnx, loaded once each; `say` gives a WAV."""
+
+    def __init__(self, home: Path | None = None) -> None:
+        self.home = home
+        self.loaded: dict[str, object] = {}
+        self.lock = threading.Lock()
+
+    def engine(self, name: str):
+        with self.lock:
+            if name not in self.loaded:
+                try:
+                    import sherpa_onnx
+                except ImportError as exc:
+                    raise Finding(f"the speech engine is not installed ({exc.name})") from exc
+                d = models_dir(self.home) / f"vits-piper-{name}"
+                onnx = next((p for p in sorted(d.glob("*.onnx"))), None)
+                if onnx is None or not (d / "tokens.txt").exists():
+                    raise Finding(f"the voice {name} is not installed: meeting_audio.py models --get voice:{name} --yes")
+                cfg = sherpa_onnx.OfflineTtsConfig(model=sherpa_onnx.OfflineTtsModelConfig(
+                    vits=sherpa_onnx.OfflineTtsVitsModelConfig(model=str(onnx), tokens=str(d / "tokens.txt"),
+                                                               data_dir=str(d / "espeak-ng-data")),
+                    num_threads=2), max_num_sentences=2)
+                self.loaded[name] = sherpa_onnx.OfflineTts(cfg)
+            return self.loaded[name]
+
+    def say(self, text: str, name: str) -> bytes:
+        text = speakable(text)[:400]
+        if not text:
+            raise UsageError("nothing to say")
+        audio = self.engine(name).generate(text, sid=0, speed=1.0)
+        import numpy as np
+        pcm = (np.clip(np.asarray(audio.samples, dtype=np.float32), -1.0, 1.0) * 32767).astype("<i2").tobytes()
+        return wav_bytes(pcm, audio.sample_rate)
+
+
+def prepare_voice(name: str, phrases: dict | None = None, home: Path | None = None, speaker: Speaker | None = None) -> dict:
+    """The phrase bank of one voice: each sentence rendered once into ~/.neuroflow/app/voice/{voice}/{key}.wav (this
+    machine only). `phrases` (the same keys, in the voice's language) replaces the English catalog; a key it lacks is
+    left out, never spoken in another language."""
+    if not VOICE_RE.match(name or ""):
+        raise UsageError(f"not a voice name: {name!r}")
+    bank = {k: v for k, v in (phrases if phrases is not None else PHRASES).items()
+            if k in PHRASES and isinstance(v, str) and v.strip()}
+    speaker = speaker or Speaker(home)
+    folder = voice_dir(home) / name
+    folder.mkdir(parents=True, exist_ok=True)
+    for key, text in bank.items():
+        tmp = folder / f"{key}.wav.tmp"
+        tmp.write_bytes(speaker.say(text, name))
+        os.replace(tmp, folder / f"{key}.wav")
+    write_json(folder / "phrases.json", bank)
+    return {"voice": name, "phrases": sorted(bank), "folder": str(folder)}
+
+
+def phrase_wav(key: str, lang: str | None, home: Path | None = None) -> bytes | None:
+    """A prepared clip of the voice for that language, or None (the caller speaks the sentence another way)."""
+    name = voice_for(lang, home)
+    if name is None or key not in PHRASES:
+        return None
+    try:
+        return (voice_dir(home) / name / f"{key}.wav").read_bytes()
+    except OSError:
+        return None
+
+
 # ── command line ────────────────────────────────────────────────────────────────────────────────
 
 def build_parser() -> argparse.ArgumentParser:
@@ -939,6 +1150,13 @@ def build_parser() -> argparse.ArgumentParser:
     pu = sub.add_parser("purge", help="delete old sessions' audio")
     pu.add_argument("--days", type=int)
     pu.add_argument("--dry-run", action="store_true")
+    vo = sub.add_parser("voice", help="the voices installed, a sentence spoken, the phrase bank")
+    vo.add_argument("--say", metavar="TEXT", help="speak this sentence into --out (a WAV)")
+    vo.add_argument("--lang", help="the language to speak in (the installed voice for it)")
+    vo.add_argument("--voice", help="a voice name (lang_REGION-name-quality)")
+    vo.add_argument("--out", help="the WAV to write (--say)")
+    vo.add_argument("--prepare", action="store_true", help="render the phrase bank of --voice (or of --lang's voice)")
+    vo.add_argument("--phrases", help="a JSON file: the bank's sentences in the voice's language, by key")
     return p
 
 
@@ -970,6 +1188,27 @@ def run(args: argparse.Namespace) -> tuple[int, object]:
         return 0, close_session(args.session, home)
     if args.cmd == "purge":
         return 0, purge(args.days, args.dry_run, home)
+    if args.cmd == "voice":
+        name = args.voice or (voice_for(args.lang, home) if args.lang else None)
+        if (args.say or args.prepare) and name is None:
+            raise Finding(f"no voice installed for {args.lang or 'that language'}: meeting_audio.py models --get "
+                          "voice:{lang_REGION-name-quality} --yes (the list: sherpa-onnx's tts-models release)")
+        if args.prepare:
+            phrases = None
+            if args.phrases:
+                try:
+                    phrases = json.loads(Path(args.phrases).read_text(encoding="utf-8"))
+                except ValueError as exc:
+                    raise UsageError(f"--phrases is not JSON: {exc}") from exc
+                if not isinstance(phrases, dict):
+                    raise UsageError("--phrases is a JSON object of key: sentence")
+            return 0, prepare_voice(name, phrases, home)
+        if args.say:
+            if not args.out:
+                raise UsageError("--say needs --out")
+            Path(args.out).write_bytes(Speaker(home).say(args.say, name))
+            return 0, {"voice": name, "out": args.out}
+        return 0, {"voices": voices(home), "phrases": PHRASES}
     raise UsageError(f"unknown subcommand {args.cmd}")
 
 

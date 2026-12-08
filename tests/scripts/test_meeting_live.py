@@ -163,6 +163,76 @@ class StateTest(unittest.TestCase):
                 ml.answer(folder, "p-2", "maybe", "ana")
 
 
+class ParticipantTest(unittest.TestCase):
+    """Who is here: a voice belongs to a name only when the person said it themselves; a correction takes it back."""
+
+    def tick(self, folder: Path, n: int, people: list[dict]) -> None:
+        kept, _ = ml.validate({"participants": people}, set(), {"stan", "jana"})
+        ma.append_jsonl(folder / "extract.jsonl", {"tick": n, "upto": n, **kept})
+
+    def test_names_voices_and_corrections(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            self.tick(folder, 1, [{"label": "S1", "name": "Stan", "handle": "@stan", "how": "introduced"},
+                                  {"label": None, "name": "Robert", "how": "addressed"},
+                                  {"label": "nobody knows", "name": "Eva", "how": "introduced"},
+                                  {"label": "S4", "name": "", "how": "introduced"}])
+            st = ml.state(folder)
+            got = {(p["handle"] or p["name"]): p["label"] for p in st["participants"]}
+            self.assertEqual(got, {"stan": "S1", "Robert": "", "Eva": ""}, "a label is a voice or a handle, never words")
+            self.tick(folder, 2, [{"label": "S3", "name": "Robert", "how": "introduced"}])
+            self.tick(folder, 3, [{"label": None, "name": "Robert", "how": "addressed"}])
+            got = {(p["handle"] or p["name"]): p["label"] for p in ml.state(folder)["participants"]}
+            self.assertEqual(got["Robert"], "S3", "a later mention keeps the voice already known")
+            self.tick(folder, 4, [{"label": "S3", "name": "Robert", "how": "not"},
+                                  {"label": "S3", "name": "Jana", "handle": "jana", "how": "introduced"}])
+            got = {(p["handle"] or p["name"]): p["label"] for p in ml.state(folder)["participants"]}
+            self.assertEqual((got["Robert"], got["jana"]), ("", "S3"), "the correction moves the voice")
+            self.tick(folder, 5, [{"label": "S1", "name": "Jana", "handle": "jana", "how": "introduced"}])
+            got = {(p["handle"] or p["name"]): p["label"] for p in ml.state(folder)["participants"]}
+            self.assertEqual((got["stan"], got["jana"]), ("", "S1"), "one voice is one person")
+            kept, _ = ml.validate({"participants": [{"label": None, "name": "Robert", "how": "not"}]}, set(), set())
+            self.assertEqual(kept["participants"], [], "a correction names the voice it takes back")
+
+    def test_the_tick_names_the_recorder_the_people_and_the_lines_before(self) -> None:
+        ctx = {"title": "Lab meeting", "recorded_by": "@stan (Stan Example)", "roster": [], "stops": []}
+        st = {"digest": [], "proposals": [], "participants": [{"label": "S1", "handle": "stan", "name": "Stan"},
+                                                             {"label": "", "handle": None, "name": "Robert"}]}
+        earlier = [{"n": 1, "at": "0:01", "speaker": "S1", "text": "So the data from"}]
+        text = ml.tick_input(ctx, [{"n": 2, "at": "0:03", "speaker": "S1", "text": "the pilot is in."}], st, earlier=earlier)
+        for part in ("Recording: @stan (Stan Example)", "S1 = @stan", "voice not known = Robert",
+                     "Earlier lines (context only", "[1] 0:01 S1: So the data from", "New lines:\n[2] 0:03 S1: the pilot is in."):
+            self.assertIn(part, text)
+        self.assertLess(text.index("[1] 0:01"), text.index("New lines:"), "the earlier lines come before the new ones")
+
+
+class AnswererTest(unittest.TestCase):
+    def test_the_answering_session_only_reads_and_answers_in_text(self) -> None:
+        argv = ml.claude_argv("haiku", "claude", system=ml.ANSWER_SYSTEM, read=True, dirs=["/flowie", "/hive"])
+        self.assertEqual(argv[argv.index("--tools") + 1], "Read,Glob,Grep")
+        self.assertEqual(argv[argv.index("--max-turns") + 1], str(ml.ANSWER_TURNS))
+        self.assertEqual([argv[i + 1] for i, a in enumerate(argv) if a == "--add-dir"], ["/flowie", "/hive"])
+        for flag in ("--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"):
+            self.assertIn(flag, argv)
+        plain = ml.claude_argv("haiku", "claude", system="x", dirs=["/flowie"])
+        self.assertEqual(plain[plain.index("--tools") + 1], "", "without read: no tools and no folders")
+        self.assertNotIn("--add-dir", plain)
+
+        class Session:
+            def __init__(self) -> None:
+                self.sent = []
+
+            def ask(self, text, timeout):
+                self.sent.append(json.loads(text))
+                return "  It is due on Friday.  ", 1.5, None
+        session = Session()
+        out = ml.Answerer(session).answer("When is it due?", {"today": "2026-12-08"})
+        self.assertEqual(out, {"answer": "It is due on Friday.", "ms": 1500, "error": None})
+        self.assertEqual(session.sent[0], {"question": "When is it due?", "context": {"today": "2026-12-08"}})
+        with self.assertRaises(ml.UsageError):
+            ml.Answerer(session).answer("  ", {})
+
+
 class SessionTest(unittest.TestCase):
     def test_one_process_answers_many_asks_and_starts_fresh_now_and_then(self) -> None:
         spawned: list[FakeProc] = []
@@ -254,6 +324,59 @@ class ExtractorTest(unittest.TestCase):
             self.assertRegex(lines[1], r"^\[p-[0-9a-f]{10}\] task: Rerun the ICA → @ana due:2026-12-11$")
             self.assertEqual(lines[2], "? When is the deadline?")
             self.assertEqual(result["ticks"], 1)
+
+
+class CommandTest(unittest.TestCase):
+    CONTEXT = {"today": "2026-12-03", "levels": [{"key": "hive:lab", "kind": "hive", "name": "Lab"}],
+               "meetings": [{"level": "hive:lab", "file": "2026-12-03-lab.md", "title": "Lab meeting"}],
+               "series": [{"level": "hive:lab", "series": "journal", "dates": ["2026-12-07"]}], "project": False}
+
+    def test_the_name_said_apart_or_misheard_is_a_candidate(self) -> None:
+        for said in ("neuroflow, start the meeting", "Neural flow, next", "nero flow", "hey neuro flow what is due",
+                     "Neuroflows"):
+            self.assertTrue(ml.wake_match(said), said)
+        for said in ("start the meeting", "a new workflow for the data", "the overflow", ""):
+            self.assertFalse(ml.wake_match(said), said)
+
+    def read(self, answer: dict, mode: str = "command", context: dict | None = None) -> dict:
+        return ml.parse_command(json.dumps(answer), context or self.CONTEXT, mode)
+
+    def test_a_reading_holds_only_to_what_exists(self) -> None:
+        got = self.read({"intent": "start_meeting", "series": {"level": "hive:lab", "series": "journal", "date": "2026-12-07"},
+                         "say": "Open Monday's journal club?", "lang": "en"})
+        self.assertEqual(got["series"], {"level": "hive:lab", "series": "journal", "date": "2026-12-07"})
+        self.assertEqual(self.read({"intent": "start_meeting", "series": {"level": "hive:lab", "series": "journal",
+                                                                          "date": "2026-12-08"}})["intent"], "none")
+        got = self.read({"intent": "start_meeting", "new": {"title": "  Grant   kickoff ", "level": "hive:lab"}})
+        self.assertEqual(got["new"], {"title": "Grant kickoff", "level": "hive:lab", "date": "2026-12-03"})
+        self.assertEqual(self.read({"intent": "start_meeting", "new": {"title": "x", "level": "hive:other"}})["intent"], "none")
+        self.assertEqual(self.read({"intent": "work", "text": "rerun it"})["intent"], "none", "work needs a project")
+        self.assertEqual(self.read({"intent": "work", "text": "rerun it"}, context={**self.CONTEXT, "project": True})["text"],
+                         "rerun it")
+        self.assertEqual(self.read({"intent": "launch_rockets"})["intent"], "none")
+        self.assertEqual(self.read({"intent": "next", "lang": "not a language!"})["lang"], None)
+        self.assertEqual(ml.parse_command("no json here", self.CONTEXT, "command")["intent"], "none")
+
+    def test_wake_needs_the_model_to_say_it_was_addressed(self) -> None:
+        self.assertEqual(self.read({"intent": "next"}, mode="wake")["intent"], "none")
+        self.assertEqual(self.read({"addressed": True, "intent": "next"}, mode="wake")["intent"], "next")
+        self.assertEqual(self.read({"intent": "next"}, mode="command")["intent"], "next", "a press on the ring addresses it")
+
+    def test_the_reader_asks_only_for_a_candidate(self) -> None:
+        asked = []
+
+        class Session:
+            def ask(self, text, timeout):
+                asked.append(json.loads(text))
+                return json.dumps({"addressed": True, "intent": "end"}), 0.4, None
+        reader = ml.CommandReader(Session())
+        self.assertEqual(reader.read("we said it in the meeting", "wake", self.CONTEXT)["intent"], "none")
+        self.assertEqual(asked, [])
+        got = reader.read("neuroflow, end the meeting", "wake", self.CONTEXT)
+        self.assertEqual((got["intent"], got["ms"]), ("end", 400))
+        self.assertEqual(asked[0]["said"], "neuroflow, end the meeting")
+        with self.assertRaises(ml.UsageError):
+            reader.read("x", "yell", self.CONTEXT)
 
 
 if __name__ == "__main__":

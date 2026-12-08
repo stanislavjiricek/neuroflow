@@ -56,7 +56,9 @@ Every tension of a level is one line of its `meetings/tensions.md`, whoever adde
 ## A meeting by voice
 
 `/meeting --live <slug> --record`, or **Record this meeting** in the app's meeting view, runs the meeting with neuroflow
-live listening.
+live listening. In the app you can also just say it: press the ring above *Ask Claude* (or `l`) and say "start the
+lab meeting" — it finds that meeting (or a series' date), or creates a new one with an empty agenda, asks everyone's
+consent and starts recording ([`/app`](app.md#talk-to-neuroflow)).
 
 - **Everyone agrees first.** Nothing is recorded until everyone in the room has said yes. Each person's answer is a
   line of the meeting (in the app, a tap in their own window, or a yes said aloud); a person who says no is left out

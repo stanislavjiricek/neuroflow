@@ -7,13 +7,14 @@
 
 import { useEffect, useState } from 'preact/hooks'
 import { Glyph } from '../../design/Glyph'
-import { clock } from '../../lib/audio'
+import { clock, turns } from '../../lib/audio'
 import { register } from '../../shell/keys'
 import { Kbd } from '../../shell/Link'
 import { invalidate } from '../../store/query'
 import { toast } from '../../store/toasts'
 import { audioApi, type Proposal } from '../live/api'
 import { median, rec, startRecording, stopRecording } from '../live/recorder'
+import { answerInMeeting } from '../live/voice'
 import { sendLive } from './data'
 import type { LiveState, MeetingDetail, Stop } from './types'
 
@@ -72,15 +73,32 @@ function ProposalCard({ p, detail, sid, first }: { p: Proposal; detail: MeetingD
 }
 
 /** The recording window's three columns. */
+/** The last question answered out loud, per recording (a re-render or a remount never answers it twice). */
+const answered = new Map<string, number>()
+
 function Columns({ detail, live, sid, current }: { detail: MeetingDetail; live: LiveState; sid: string; current: string | null }) {
   const sq = audioApi.session(sid)
   const lq = audioApi.live(sid)
   useEffect(() => { void sq.load(); void lq.load() }, [sid])
   const segments = sq.data.value?.segments ?? []
+  const shown = turns(segments.slice(-120)).slice(-60)
   const extract = lq.data.value
   useEffect(() => { void lq.load(true) }, [segments.length])
   const pending = (extract?.state.proposals ?? []).filter(p => p.status === 'pending').reverse()
   const done = (extract?.state.proposals ?? []).filter(p => p.status === 'accepted').slice(-6).reverse()
+  // a question asked to neuroflow here is answered out loud, once; one asked before this window opened is not
+  const question = extract?.state.question ?? null
+  const [answer, setAnswer] = useState<{ tick: number; text: string | null } | null>(null)
+  useEffect(() => {
+    if (!extract) return
+    const tick = question?.addressed && question.text ? question.tick : 0
+    const seen = answered.get(sid)
+    if (seen === undefined) { answered.set(sid, tick); return } // asked before this window opened
+    if (!question?.text || tick <= seen) return
+    answered.set(sid, tick)
+    setAnswer({ tick, text: null })
+    void answerInMeeting(sid, question.text, question.lang).then(text => setAnswer({ tick, text }))
+  }, [sid, !!extract, question?.tick])
   const digest = live.digest ?? []
   const byStop = new Map<string, typeof digest>()
   for (const d of digest) {
@@ -89,7 +107,8 @@ function Columns({ detail, live, sid, current }: { detail: MeetingDetail; live: 
   }
   useEffect(() => {
     const top = () => document.querySelector<HTMLElement>('.ap-vprop.is-first')
-    const typing = () => ['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName ?? '')
+    // the live ring's own question (Yes / No) takes y and n while it is open
+    const typing = () => ['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName ?? '') || !!document.querySelector('.ap-liveover')
     return register([
       { id: 'voice.y', keys: 'y', label: 'Write the first proposal', group: 'Meetings', when: () => !!top() && !typing(),
         run: () => { top()?.querySelector<HTMLButtonElement>('.ap-vprop__act .ap-btn:not(.is-quiet)')?.click() } },
@@ -103,7 +122,7 @@ function Columns({ detail, live, sid, current }: { detail: MeetingDetail; live: 
         <h3 class="ap-voice__head">Transcript</h3>
         <ol class="ap-voice__lines" aria-live="polite">
           {!segments.length && <li class="ap-quiet">The words appear here as soon as someone pauses.</li>}
-          {segments.slice(-60).map((s, i) => (
+          {shown.map((s, i) => (
             <li key={`${s.chunk}-${i}`} class="ap-voice__line">
               <span class="ap-voice__at">{clock(s.start)}</span>
               <span class="ap-voice__who">{s.speaker ?? (s.source === 'mic' ? 'room' : 'call')}</span>
@@ -128,6 +147,9 @@ function Columns({ detail, live, sid, current }: { detail: MeetingDetail; live: 
         <p class="ap-voice__now"><Glyph name="current" /> {stopTitle(detail.stops, current)}</p>
         {extract?.state.question?.addressed && extract.state.question.text && (
           <p class="ap-voice__question"><Glyph name="next" /> Asked: “{extract.state.question.text}”</p>
+        )}
+        {answer && answer.tick === question?.tick && (
+          <p class="ap-voice__answer" aria-live="polite">{answer.text ?? 'Looking it up…'}</p>
         )}
         {!pending.length && <p class="ap-quiet">Proposals appear here: nothing is written until you say yes.</p>}
         <ul class="ap-voice__props">{pending.map((p, i) => <ProposalCard key={p.id} p={p} detail={detail} sid={sid} first={i === 0} />)}</ul>

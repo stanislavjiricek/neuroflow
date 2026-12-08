@@ -347,6 +347,22 @@ def occurrence_write(app, ctx, query, body) -> dict:
     return series_call(app, lv, f"meeting: {action} {str(series)[:80]} {str(day)[:10]}", call)
 
 
+def new_write(app, ctx, query, body) -> dict:
+    """A one-off meeting at a level (meeting_series.py new): `meetings/{date}-{slug}.md` with an empty agenda; one of
+    that name already there is opened, never overwritten. neuroflow live's "start the meeting X" when X is new."""
+    if ctx.screen:
+        raise DataError(403, "not on a shared screen: start a meeting from your own window")
+    lv = writable_level(app, ctx, body.get("level"))
+    for name in ("title", "date", "time", "location"):
+        if body.get(name) is not None and not isinstance(body.get(name), str):
+            raise DataError(400, f"{name} must be text")
+    day = body.get("date") or now_local(app).date().isoformat()
+    title = body.get("title")
+    return series_call(app, lv, f"meeting: new {str(title)[:80]}",
+                       lambda ms: ms.new_meeting(lv.root, title, day, body.get("time"), lv.kind,
+                                                 location=body.get("location")))
+
+
 def series_write(app, ctx, query, body) -> dict:
     if ctx.screen:
         raise DataError(403, "not on a shared screen: define a series from your own window")
@@ -1631,5 +1647,6 @@ ROUTES = {
     ("POST", "/api/meetings/close"): close,
     ("POST", "/api/meetings/occurrence"): occurrence_write,
     ("POST", "/api/meetings/series"): series_write,
+    ("POST", "/api/meetings/new"): new_write,
     ("GET", "/api/presence"): presence,
 }

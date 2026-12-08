@@ -61,6 +61,15 @@ function slug(text: string): string {
   return text.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60)
 }
 
+const PHRASE_KEYS = ['listening', 'meeting', 'notes', 'ended', 'consent', 'who', 'write', 'written', 'undone', 'for_me', 'again', 'done']
+const QUIET = { addressed: false, intent: 'none', meeting: null, series: null, new: null, text: null, answer: null, say: '', consent: '', lang: null, ms: 0, error: null }
+
+/** What the mock "hears" in a clip: the fake microphone says nothing the mock can read, so a command is the lab
+ *  meeting, a confirmation is a yes, and a wake clip is no name. */
+function heardIn(mode: string): string {
+  return mode === 'command' ? 'neuroflow, start the lab meeting' : mode === 'confirm' ? 'yes' : ''
+}
+
 export class AudioMock {
   sessions = new Map<string, MockSession>()
   /** false: the check says the speech engine and its models are missing (Settings, the live view's setup) */
@@ -73,6 +82,32 @@ export class AudioMock {
 
   constructor(private readonly emit: (event: Record<string, unknown>) => void, private readonly me = 'ana') {}
 
+  /** POST /api/audio/command: read with a few rules, as the model would (the real reader is tested in Python). */
+  private command(data: Record<string, unknown>): MockAnswer {
+    if (data['warm'] === true) return ok({ warm: true })
+    const mode = String(data['mode'] ?? 'command')
+    if (!['wake', 'command', 'confirm'].includes(mode)) return err(400, 'mode is one of wake, command, confirm')
+    const said = typeof data['text'] === 'string' ? data['text'] : typeof data['wav'] === 'string' ? heardIn(mode) : null
+    if (said === null) return err(400, 'text is what was said, or send wav')
+    const words = said.toLowerCase()
+    const named = /neuro ?flow/.test(words)
+    const base = { ...QUIET, said, heard: typeof data['wav'] === 'string' ? { text: said, lang: 'en', seconds: 1.5 } : null, candidate: mode !== 'wake' || named }
+    if (!said.trim() || (mode === 'wake' && !named)) return ok({ ...base, candidate: false })
+    if (mode === 'confirm') {
+      const answer = /\b(yes|yeah|go|do it)\b/.test(words) ? 'yes' : /\b(no|stop|cancel)\b/.test(words) ? 'no' : null
+      return ok(answer ? { ...base, addressed: true, intent: 'confirm', answer, lang: 'en' } : base)
+    }
+    const addressed = mode === 'command' || /^\W*(hey )?neuro ?flow\b/.test(words)
+    if (!addressed) return ok(base)
+    if (/start.*lab meeting/.test(words)) {
+      return ok({ ...base, addressed, intent: 'start_meeting', meeting: { level: 'hive:example-lab', file: '2026-11-27-lab-meeting.md' },
+                  say: 'Start the lab meeting now?', consent: 'Does everyone here agree to the recording and its transcript?', lang: 'en' })
+    }
+    if (/\bnext\b/.test(words)) return ok({ ...base, addressed, intent: 'next', say: 'Next item?', lang: 'en' })
+    if (/\?|when|what|who/.test(words)) return ok({ ...base, addressed, intent: 'question', text: said.replace(/^\W*neuro ?flow,?\s*/i, ''), lang: 'en' })
+    return ok({ ...base, addressed })
+  }
+
   private state(s: MockSession) {
     const { chunks, segments, done, proposals: _p, digest: _d, ...session } = s
     return { session, chunks: chunks.length, behind: chunks.length - done, busy: done < chunks.length, error: null,
@@ -82,7 +117,7 @@ export class AudioMock {
   handle(method: string, path: string, q: URLSearchParams, data: Record<string, unknown>, screen: boolean): MockAnswer | null {
     if (!path.startsWith('/api/audio/')) return null
     const route = `${method} ${path}`
-    const writes = ['POST /api/audio/session', 'POST /api/audio/chunk', 'POST /api/audio/stop', 'POST /api/audio/consent']
+    const writes = ['POST /api/audio/session', 'POST /api/audio/chunk', 'POST /api/audio/stop', 'POST /api/audio/consent', 'POST /api/audio/command', 'POST /api/audio/say', 'POST /api/audio/answer']
     if (screen && writes.includes(route)) return err(403, 'not on a shared screen: record from your own window')
     switch (route) {
       case 'GET /api/audio/check':
@@ -184,6 +219,16 @@ export class AudioMock {
         }, this.delayMs * 2)
         return ok({ session: id, stopping: true })
       }
+      case 'POST /api/audio/command': return this.command(data)
+      case 'POST /api/audio/answer': {
+        const text = String(data['text'] ?? '').trim()
+        if (!text || text.length > 600) return err(400, 'text is the question (at most 600 characters)')
+        const answer = '**The abstract** is due on Friday. Jana owns it.'
+        return ok({ answer, say: 'The abstract is due on Friday. Jana owns it.', ms: 900, thread: null })
+      }
+      case 'POST /api/audio/say':
+        if (data['key'] !== undefined && !PHRASE_KEYS.includes(String(data['key']))) return err(400, `key is one of ${PHRASE_KEYS.join(', ')}`)
+        return err(404, 'no local voice for that language: the browser\'s own voice speaks it')
       case 'POST /api/audio/consent': {
         const id = String(data['session'] ?? '')
         const how = String(data['how'] ?? '')
