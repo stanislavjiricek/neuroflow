@@ -66,7 +66,8 @@ import app_data  # noqa: E402
 import app_sync  # noqa: E402
 from app_data import DataError, script  # noqa: E402
 
-KINDS = ("join", "leave", "note", "action", "decision", "tension", "goto", "present", "start", "end", "task")
+KINDS = ("join", "leave", "note", "action", "decision", "tension", "goto", "present", "start", "end", "task",
+         "outcome", "undo")
 TEXT_KINDS = ("note", "action", "decision", "tension")
 HANDLE_RE = re.compile(r"^[A-Za-z0-9-]{1,39}$")
 STOP_RE = re.compile(r"^(?:[uta]\d{1,5}|t-[0-9a-f]{8})$")  # an agenda line, or a tension of tensions.md
@@ -742,7 +743,7 @@ def read_live(lv: app_data.Level, path: Path) -> list[dict]:
             event = {"id": f"{log.stem}:{n}", "by": log.stem, "at": str(row.get("at") or ""), "kind": row["kind"]}
             if isinstance(text, str):
                 event["text"] = text[:TEXT_MAX]
-            for name in ("item", "of", "ref"):
+            for name in ("item", "of", "ref", "outcome"):
                 if isinstance(row.get(name), str):
                     event[name] = row[name]
             if isinstance(row.get("on"), bool):
@@ -760,8 +761,19 @@ def consent(app, lv: app_data.Level) -> dict:
             "presence": app_sync.person_presence(app.home)}
 
 
+def undone_ids(events: list[dict]) -> set[str]:
+    """The events their own author took back (#297): an `undo` names one of that person's own lines by its id; the
+    `task` event that recorded a task made from such a line goes with it."""
+    undone = {e["of"] for e in events if e["kind"] == "undo" and e.get("of") and e["of"].split(":")[0] == e["by"]}
+    undone |= {e["id"] for e in events if e["kind"] == "task" and e.get("of") in undone}
+    return undone
+
+
 def merge_live(events: list[dict]) -> dict:
+    undone = undone_ids(events)
+    events = [e for e in events if e["id"] not in undone and e["kind"] != "undo"]
     here: dict[str, bool] = {}
+    settled: dict[str, dict] = {}
     presenting: dict[str, bool] = {}
     positions: dict[str, dict] = {}
     tasks: dict[str, str] = {}
@@ -783,6 +795,9 @@ def merge_live(events: list[dict]) -> dict:
             started, ended = started or e["at"], None
         elif kind == "end":
             ended = e["at"]
+        elif kind == "outcome" and e.get("of") and e.get("outcome") in OUTCOMES:
+            # a tension settled live (#297): the newest word on it counts; --close confirms it
+            settled[e["of"]] = {k: e[k] for k in ("id", "by", "at", "outcome", "text") if k in e}
         elif kind == "task" and e.get("of") and e.get("ref"):
             tasks[e["of"]] = e["ref"]  # the newest; a tension can have several, all in made[]
             made.setdefault(e["of"], []).append(e["ref"])
@@ -792,8 +807,11 @@ def merge_live(events: list[dict]) -> dict:
     presenter = None
     if on:  # the one who started presenting last
         presenter = max(on, key=lambda h: max(e["at"] for e in events if e["by"] == h and e["kind"] == "present"))
+    task_events = {e["of"]: e["id"] for e in events if e["kind"] == "task" and e.get("of")}
     for row in lists["action"]:  # an action item is one task
         row["task"] = tasks.get(row["id"])
+        if row["task"]:
+            row["task_event"] = task_events.get(row["id"])
     for row in lists["tension"]:  # a tension talked through can end in several (an older app's live `t:` line)
         row["tasks"] = made.get(row["id"], [])
         row["task"] = tasks.get(row["id"])
@@ -815,7 +833,9 @@ def merge_live(events: list[dict]) -> dict:
             "position": positions.get(presenter) if presenter else None, "positions": positions,
             "state": "ended" if ended else "running" if started else "idle", "started": started, "ended": ended,
             "notes": lists["note"], "actions": lists["action"], "decisions": lists["decision"],
-            "tensions": lists["tension"], "tasks": tasks, "made": made, "outcomes": outcomes}
+            "tensions": lists["tension"], "tasks": tasks, "made": made, "outcomes": outcomes, "settled": settled,
+            "made_by": {e["ref"]: {"event": e["id"], "by": e["by"]} for e in events if e["kind"] == "task" and e.get("ref")},
+            "undone": len(undone)}
 
 
 def live_state(app, ctx, query, body) -> dict:
@@ -903,6 +923,17 @@ def live_append(app, ctx, query, body) -> dict:
         row["item"] = item
     elif kind == "present":
         row["on"] = body.get("on") is not False
+    elif kind == "outcome":  # a tension settled while the team talks it through (#297); --close confirms it
+        of, outcome = body.get("of"), body.get("outcome")
+        if not isinstance(of, str) or not ((STOP_RE.match(of) and of.startswith("t")) or EVENT_ID_RE.match(of)):
+            raise DataError(400, "of must be the tension an outcome is for")
+        if outcome not in OUTCOMES:
+            raise DataError(400, f"outcome is one of {', '.join(OUTCOMES)}")
+        row.update({"of": of, "outcome": outcome})
+        if outcome == "decision" and isinstance(body.get("text"), str) and body["text"].strip():
+            row["text"] = one_line(body["text"], "decision", 500)
+    elif kind == "undo":  # take back one of your own lines (#297); a task made from it goes to the archive
+        return undo_live(app, ctx, lv, path, body.get("of"))
     answer = append_live(app, lv, path, row)
     if kind == "action":  # an action with an owner is that person's task at once, in the hive inbox (#285)
         mc = script("meeting_close")
@@ -918,6 +949,43 @@ def live_append(app, ctx, query, body) -> dict:
                 answer["task_error"] = exc.message if hasattr(exc, "message") else str(exc)
         elif item.action == "error":
             answer["task_error"] = item.message
+    return answer
+
+
+def undo_live(app, ctx, lv: app_data.Level, path: Path, of) -> dict:
+    """An `undo` of one of the person's own live lines (a note, an action, a decision, an outcome, or the record of a
+    task made at the meeting). A task the line made is moved to the archive through tasks.py — never deleted — so a
+    wrong line leaves nothing open on the board; the board's history keeps it."""
+    me = app.data.handle()
+    if not isinstance(of, str) or not EVENT_ID_RE.match(of):
+        raise DataError(400, "of must be a live line's id (handle:number)")
+    if of.split(":")[0] != me:
+        raise DataError(403, "you can take back only your own lines")
+    events = read_live(lv, path)
+    target = next((e for e in events if e["id"] == of), None)
+    if target is None or target["kind"] not in ("note", "action", "decision", "outcome", "task"):
+        raise DataError(404, "no such line of yours in this meeting")
+    if of in undone_ids(events):
+        raise DataError(409, "that line was taken back already")
+    refs = [target["ref"]] if target["kind"] == "task" and target.get("ref") else         [e["ref"] for e in events if e["kind"] == "task" and e.get("of") == of and e.get("ref")]
+    answer = append_live(app, lv, path, {"v": 1, "at": utc_iso(app), "kind": "undo", "of": of})
+    answer["archived"] = []
+    tk = script("tasks")
+    for ref in refs:
+        level, _, slug = ref.partition(":")
+        if level != "hive":
+            continue
+        with app.engine.locked(app.sync_key(lv)):
+            try:
+                move = tk.move("hive", lv.root, slug, "archive", app.data.today().isoformat(), commit=False,
+                               home=app.home)
+            except (tk.Finding, tk.UsageError):
+                continue
+            if move.moved:
+                row = asdict(move)
+                record(app, lv, [row["path_from"], row["path_to"]], f"tasks: move {slug} → archive (taken back)", "task")
+                answer["archived"].append(ref)
+        app.data.invalidate(lv)
     return answer
 
 
@@ -1074,11 +1142,29 @@ def tension_list(entries: list[dict], live: dict) -> list[dict]:
     for e in entries:
         got = live["outcomes"].get(e["id"], {})
         out.append({"id": e["id"], "text": e["text"], "by": e["by"], "legacy": False, "tasks": got.get("tasks", []),
-                    "decisions": [d["text"] for d in got.get("decisions", [])]})
+                    "decisions": [d["text"] for d in got.get("decisions", [])], "settled": live["settled"].get(e["id"])})
     for t in live["tensions"]:
         got = live["outcomes"].get(t["id"], {})
         out.append({"id": t["id"], "text": t["text"], "by": t["by"], "legacy": True, "tasks": t.get("tasks", []),
-                    "decisions": [d["text"] for d in got.get("decisions", [])]})
+                    "decisions": [d["text"] for d in got.get("decisions", [])], "at": t.get("at", ""),
+                    "settled": live["settled"].get(t["id"])})
+    return out
+
+
+def settled_choices(tensions: list[dict], choices: dict[str, dict]) -> dict[str, dict]:
+    """The outcomes settled live (#297) for the tensions the close was not given one for: the close confirms them. A
+    decision settled without its words counts only when decisions were said about the tension."""
+    out = dict(choices)
+    for t in tensions:
+        got = t.get("settled")
+        if t["id"] in out or not got:
+            continue
+        text = got.get("text") or None
+        if got["outcome"] == "decision" and not text and not t["decisions"]:
+            continue
+        if got["outcome"] == "tasks" and not t["tasks"]:
+            continue
+        out[t["id"]] = {"outcome": got["outcome"], "text": text}
     return out
 
 
@@ -1134,13 +1220,15 @@ def close(app, ctx, query, body) -> dict:
     live = merge_live(read_live(lv, path)) if lv.kind == "hive" else merge_live([])
     entries, _ = tensions_here(app, lv, path)
     tensions = tension_list(entries, live)
-    choices = tension_choices(body, tensions)
-    records, more_decisions, legacy, ticks, carries = [], [], {}, [], []
+    choices = settled_choices(tensions, tension_choices(body, tensions))
+    records, more_decisions, legacy, ticks, carries, joins = [], [], {}, [], [], []
     for t in tensions:
         choice = choices.get(t["id"])
+        words = outcome_words(t, choice) if choice is not None else None
+        if t["legacy"]:  # an older app's live `t:` line joins the level's one list too (#298), ticked or carried
+            joins.append((t, words, choice is not None))
         if choice is None:
             continue
-        words = outcome_words(t, choice)
         if choice["outcome"] == "decision" and choice["text"]:
             more_decisions.append(choice["text"])
         if t["legacy"]:
@@ -1191,11 +1279,21 @@ def close(app, ctx, query, body) -> dict:
             raise DataError(409, str(exc)) from exc
         answer["written"] = True
         written: dict[str, list[str]] = {}
-        if ticks or carries:  # each tension's outcome in the one list (#286), or on to the next meeting
+        if ticks or carries or joins:  # each tension's outcome in the one list (#286), or on to the next meeting
             mt = script("meeting_tensions")
             series = series_of_meeting(lv, fm)
             when = str(fm.get("date") or today)[:10]
             with app.engine.locked(app.sync_key(lv)):
+                for t, words, chosen in joins:  # added as its author's, for this meeting, then like every other
+                    try:
+                        day = t.get("at", "")[:10] if re.match(r"^\d{4}-\d{2}-\d{2}", t.get("at", "")) else when
+                        tid = mt.add(lv.root, t["text"][:mt.TEXT_MAX], t["by"], day, meeting=path.stem)["tension"]["id"]
+                    except (mt.Finding, mt.UsageError, ValueError):
+                        continue
+                    if words:
+                        ticks.append((tid, words))
+                    elif chosen:
+                        carries.append(tid)
                 for tid, words in ticks:
                     try:
                         mt.outcome(lv.root, tid, words, when)

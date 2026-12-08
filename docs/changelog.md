@@ -6,6 +6,18 @@ title: Changelog
 
 Every neuroflow release, newest first. The README on GitHub shows only the newest one.
 
+## 0.2.37
+
+**In short:** in a team meeting the group settles each tension the moment it agrees, any line said by mistake can be taken back (its task goes to the archive), the agenda reads round by round in large type for the room, and a glia script that fails can hand its job to Claude Code.
+**Try:** `/neuroflow:app`, open a team meeting, and press `b`
+
+- **Settle a tension live** — in the [app](commands/app.md)'s live meeting each tension offers *Decision…*, *Information only*, *Stays open* (and *Settled by its tasks* once it has tasks); [`/meeting --live`](commands/meeting.md) takes `info` and `open` while a tension is the current item; the close offers what was settled first and only confirms it (#297)
+- **Take back a line said by mistake** — *Take back* on your own live lines, settled outcomes and the tasks you made at the meeting, and `undo` in `/meeting --live`; a task the line made moves to the hive's `archive` (never deleted), and nothing taken back reaches the meeting file (#297)
+- **The agenda by rounds, readable in the room** — the meeting view shows every round as its own numbered section with its minutes and its items under it, and *Room view* (`b`) sets it in large type to read at a distance (#297)
+- **Every live tension joins the one list** — a tension a participant's older app wrote into its own live file is added to the hive's `meetings/tensions.md` as its author's at the close, and ticked or carried like every other (#298)
+- **When a glia script fails, Claude can finish the job** — a script rule's `run.on_failure` (`{prompt, allowed_tools}`) starts one capped Claude Code run with the exit code, the end of stderr and the log; it keeps the rule's limits, the ethics gate and the no-commit, no-push rules, and a job it finishes is `recovered`, for you to review ([`/glia`](commands/glia.md), #299)
+- **neuroflow's project section survives another plugin** — where a plugin of an organization's managed tier continues past every person's own hook on the system prompt, the [mod](concepts/mods.md) notices after the first prompt, says so once, and sends the same section with your next prompt instead (#295)
+
 ## 0.2.36
 
 **In short:** neuroflow now tells you when a newer version is out and takes you through the whole update with one key — Claude Code installs it, the plugins reload and `/neuroflow:migrate` brings your project up to date — and, if you like, `/neuroflow:migrate` starts on its own whenever a project is behind.

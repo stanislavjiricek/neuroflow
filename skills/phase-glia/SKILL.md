@@ -148,6 +148,7 @@ Each tick (and between the service's sleeps), for each deployed glia:
 | `settle` | when a match is complete: `{"seconds": N, "scope": "file"}` (the file unchanged for N seconds — default 120), `{"seconds": N, "scope": "folder"}` (nothing in the file's folder changed for N seconds; one job per folder), or `{"marker": ".done"}` (the folder holds that file; one job per folder) |
 | `schedule` | instead of `watch`: `{"every": "hour" \| "day" \| "week" \| "month", "at": "HH:MM", "weekday": "mon", "day": 1}`, local time; one run per period, the current one only (a machine that was off does not catch up every missed slot) |
 | `run.script` + `args` | a script inside the project (`.py` runs with the service's Python); placeholders `{file}`, `{folder}`, `{name}`, `{rule}` |
+| `run.on_failure` | a script rule only: `{prompt, allowed_tools, command?}`, one Claude Code run when the script fails (below) |
 | `run.command` + `prompt` + `allowed_tools` | a Claude Code run: `claude -p "<command> <prompt>"` with exactly these tools; each Bash entry has a pattern (`Bash(python scripts/qc/*)`), never bare `Bash`, `Bash(*)` or `Bash(git:*)` |
 | `allow_network` | `true` lets a command rule list web or MCP tools; absent, glia allows none |
 | `runs_on` | the `glia_host` label of the one machine that runs it; absent, any machine where the rule is approved |
@@ -158,7 +159,29 @@ Each tick (and between the service's sleeps), for each deployed glia:
 
 `glia.py validate` checks all of it; unknown keys are errors (a typo would otherwise be ignored silently). A file with `glia_schema` above 1 was written by a newer neuroflow: do not edit it — update neuroflow.
 
-**Idempotence.** `.neuroflow/glia/local/state.json` records each file or folder (by a fingerprint of its paths, sizes and times) and each schedule slot once its job finished — `done`, `failed` or `limit`. A restart never runs them again; a failed one waits for `glia.py resume --retry-failed`. A job a crash interrupted is recorded as failed, never silently rerun: its side effects are unknown.
+**When the script fails: `on_failure`.** A script rule may hand a failed run to Claude Code: routine work stays a script, and Claude steps in only when it breaks.
+
+```json
+"run": {
+  "script": "scripts/qc/intake_qc.py", "args": ["{file}"],
+  "on_failure": {"prompt": "Find why QC failed on {file} and finish the report in results/qc/.",
+                 "allowed_tools": ["Read", "Grep", "Edit", "Bash(python scripts/qc/*)"]}
+}
+```
+
+- **When:** only after the script exits with an error. A timeout, the kill switch or an interrupted job starts no fallback.
+- **What it is told:** the prompt (its `command` first, when there is one), then the facts: the rule, the unit, the exit code, the last 40 lines of stderr and the job's log.
+- **Its limits:**
+  - one run per failed job;
+  - the rule's per-run caps and the time left of `timeout_minutes`;
+  - the same tool rules as a command rule: no commit, no push, no network unless `allow_network`.
+- **The ethics gate:** the fallback is a model run, so the gate decides as for a command rule, from the rule's `data`. A refusal leaves the job failed, with the reason in the run.
+- **Approval:** `on_failure` is part of the rule, so of its approval hash. A changed fallback pauses the rule until it is approved again.
+- **The result:**
+  - When Claude finishes, the run is `recovered`. It is not run again, and `status`, the mod and the app ask the person to review it: what was wrong and what Claude changed is the end of the job's log.
+  - When it does not, the run stays `failed`, its `fallback` says why, and it waits for `resume --retry-failed` like any failed run.
+
+**Idempotence.** `.neuroflow/glia/local/state.json` records each file or folder (by a fingerprint of its paths, sizes and times) and each schedule slot once its job finished — `done`, `recovered`, `failed` or `limit`. A restart never runs them again; a failed one waits for `glia.py resume --retry-failed`. A job a crash interrupted is recorded as failed, never silently rerun: its side effects are unknown.
 
 ## Limits
 

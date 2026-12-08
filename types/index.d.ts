@@ -458,6 +458,9 @@ export type NfUpdate = { step: 'notice' | 'updating' | 'installed'; running: str
  */
 export type NfRecall = { state: 'warming' | 'ready' | 'off'; python: string[] | null; reason: string | null }
 
+/** neuroflow's prompt.compose hook as the session saw it run (#295); times from $.clock. */
+export type NfCompose = { ran: number | null; sent: number | null; skipped: boolean; carried: boolean; told: boolean }
+
 /** The neuroflow command running in this turn, if any. */
 export type NfActiveCommand = { name: string; phase: string; lifecycle: string; startedAt: number }
 
@@ -496,6 +499,12 @@ declare module 'claude-code' {
       profileDigest: string | null
       /** The recall index for prompt-time snippets: null until the session started it. */
       recall: NfRecall | null
+      /**
+       * Whether neuroflow's prompt.compose hook runs (#295): when it last ran, when the last typed prompt was sent,
+       * whether a turn ended with no compose since its prompt (a plugin of a managed tier continued past neuroflow),
+       * and whether the project section rode on a prompt since then (cleared by a compaction).
+       */
+      compose: NfCompose
       // </feature:context>
       // <feature:bookkeeping>
       /** Lines in the command's reasoning log when it started (to see whether a decision was logged). */

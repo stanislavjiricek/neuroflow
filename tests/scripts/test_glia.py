@@ -332,6 +332,73 @@ class RunTest(Base):
         self.assertEqual([e["unit"] for e in self.tick()], ["week-2026-11-30"])
 
 
+FALLBACK = {"prompt": "find why QC failed on {file} and finish the report", "allowed_tools": ["Read", "Bash(python scripts/qc.py *)"]}
+
+
+class OnFailureTest(Base):
+    """#299: a failed script run is handed to one capped Claude Code run (run.on_failure)."""
+
+    def setUp(self):
+        super().setUp()
+        self.config("nf_schema: 1\nproject_name: Example\nactive_phase: data\nethics: not-applicable\n")
+        self.rules({**SCRIPT_RULE, "run": {**SCRIPT_RULE["run"], "on_failure": FALLBACK}})
+        self.data_file("sourcedata/sub-01/eeg/run1.xdf")
+        self.approve()
+
+    def reply(self, script, claude):
+        self.runner.reply = lambda argv: claude if argv[0] == "claude" else script
+
+    def test_claude_finishes_what_the_script_could_not(self):
+        self.reply(glia.RunResult(1, "", "Traceback\nValueError: no channels"), glia.RunResult(0, claude_json(turns=5, usd=0.4), ""))
+        (entry,) = self.tick()
+        self.assertEqual(entry["status"], "recovered")
+        self.assertEqual(entry["fallback"]["status"], "done")
+        self.assertEqual((entry["turns"], entry["usd"]), (5, 0.4))
+        prompt = self.runner.calls[1]["argv"][2]
+        self.assertIn("find why QC failed on sourcedata/sub-01/eeg/run1.xdf", prompt)
+        self.assertIn("exit code 1", prompt)
+        self.assertIn("ValueError: no channels", prompt)
+        self.assertIn("Do not commit or push", prompt)
+        self.assertIn("Bash(git push:*)", self.runner.calls[1]["argv"], "never a push")
+        self.assertEqual(self.state()["units"]["intake-qc"]["sourcedata/sub-01/eeg/run1.xdf"]["status"], "recovered")
+        self.assertEqual(self.tick(), [], "a recovered unit is not run again")
+        self.assertEqual(glia.build_status(self.ctx, self.root)["since_seen"]["recovered"], 1)
+
+    def test_a_failed_fallback_leaves_the_run_failed(self):
+        self.reply(glia.RunResult(2, "", "boom"), glia.RunResult(1, claude_json(ok=False, subtype="error_max_turns"), ""))
+        (entry,) = self.tick()
+        self.assertEqual(entry["status"], "failed")
+        self.assertEqual(entry["fallback"]["status"], "failed")
+        self.assertEqual(entry["error"], "boom")
+
+    def test_no_fallback_for_a_success_a_timeout_or_the_kill_switch(self):
+        self.reply(glia.RunResult(0, "", ""), glia.RunResult(0, claude_json(), ""))
+        self.assertEqual(self.tick()[0]["status"], "done")
+        self.data_file("sourcedata/sub-02/eeg/run1.xdf")
+        self.reply(glia.RunResult(-1, "", "", stopped=True), glia.RunResult(0, claude_json(), ""))
+        self.assertNotIn("fallback", self.tick()[0])
+        self.assertTrue(all(c["argv"][0] != "claude" for c in self.runner.calls))
+
+    def test_the_ethics_gate_decides_as_for_a_command_rule(self):
+        self.config("nf_schema: 1\nproject_name: Example\nactive_phase: data\n")
+        self.reply(glia.RunResult(1, "", "boom"), glia.RunResult(0, claude_json(), ""))
+        (entry,) = self.tick()
+        self.assertEqual(entry["status"], "failed")
+        self.assertEqual(entry["fallback"]["status"], "skipped")
+        self.assertIn("no fallback", entry["fallback"]["error"])
+        self.assertTrue(all(c["argv"][0] != "claude" for c in self.runner.calls))
+
+    def test_validation(self):
+        ok = {**SCRIPT_RULE, "run": {**SCRIPT_RULE["run"], "on_failure": FALLBACK}}
+        self.assertEqual(glia.validate_rule(ok, 0), [])
+        bad = {**SCRIPT_RULE, "run": {**SCRIPT_RULE["run"], "on_failure": {"prompt": "", "allowed_tools": ["Bash"], "x": 1}}}
+        errors = " ".join(glia.validate_rule(bad, 0))
+        for part in ("unknown key `x`", "on_failure.prompt", "allows any shell command"):
+            self.assertIn(part, errors)
+        on_command = {**COMMAND_RULE, "run": {**COMMAND_RULE["run"], "on_failure": FALLBACK}}
+        self.assertIn("on_failure belongs to a script rule", " ".join(glia.validate_rule(on_command, 0)))
+
+
 class EthicsGateTest(Base):
     RAW = {**COMMAND_RULE, "id": "raw-notes", "watch": "sourcedata", "pattern": "*.xdf", "data": "participant"}
 
@@ -582,7 +649,7 @@ class StatusTest(Base):
         self.tick()
         status = glia.read_json(self.root / ".neuroflow" / "glia" / "local" / "status.json", {})
         self.assertEqual(status["glia_status"], 1)
-        self.assertEqual(status["since_seen"], {"done": 1, "failed": 1, "usd": 0.0})
+        self.assertEqual(status["since_seen"], {"done": 1, "recovered": 0, "failed": 1, "usd": 0.0})
         self.assertEqual(status["last_error"]["message"], "boom")
         self.assertEqual([r["status"] for r in status["recent"]], ["done", "failed"])
         self.assertFalse(status["service"]["running"])
@@ -591,7 +658,7 @@ class StatusTest(Base):
         self.assertTrue(any("failed run" in line for line in out["attention"]))
         self.clock.t += 10
         code, out = self.cli("status", "--since-seen")
-        self.assertEqual(out["since_seen"], {"done": 0, "failed": 0, "usd": 0.0})
+        self.assertEqual(out["since_seen"], {"done": 0, "recovered": 0, "failed": 0, "usd": 0.0})
 
     def test_running_job_queue_and_heartbeat(self):
         self.rules(SCRIPT_RULE)

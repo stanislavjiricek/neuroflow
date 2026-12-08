@@ -287,10 +287,12 @@ export const parseGliaPane = (stdout: string, rulesJson: string | null, nowMs: n
   return { status, rules, queue, runs, attention, detail: null, at: null, loadedAt: nowMs }
 }
 
-/** A job's result as a glyph and a word: `✔ done`, `✖ failed`, `⚠ limit`, `· waiting`. */
+/** A job's result as a glyph and a word: `✔ done`, `⚠ recovered by Claude · review`, `✖ failed`, `⚠ limit`, `· waiting`. */
 export const jobResult = (status: string): { glyph: string; word: string; tone: GliaTone } =>
   status === 'done'
     ? { glyph: '✔', word: 'done', tone: 'text' }
+    : status === 'recovered'  // #299: the script failed and an on_failure run finished it — the person reviews it
+      ? { glyph: '⚠', word: 'recovered by Claude · review', tone: 'warning' }
     : status === 'failed'
       ? { glyph: '✖', word: 'failed', tone: 'error' }
       : status === 'limit' || status === 'usage-limit'

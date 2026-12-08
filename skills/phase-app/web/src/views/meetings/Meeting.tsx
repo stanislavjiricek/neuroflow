@@ -27,7 +27,7 @@ import { closeMeeting, following, meetingPath, meetingsApi, ownStop, sendLive, s
 import { StateMark, consentText, useNow } from './Meetings'
 import { agendaItems, countdownText, followedStop, normalizeAction, parseAction, parseShorthand, secondsUntil, step, whenText } from './model'
 import { completeMention, mentionAt } from '../team/team-model'
-import type { CloseResult, CloseTension, LiveLine, LiveState, MeetingDetail, MeetingState, Person, Stop, TaskInfo, TensionOutcomeKind } from './types'
+import type { CloseResult, CloseTension, LiveLine, LiveState, MeetingDetail, MeetingState, Person, Round, Stop, TaskInfo, TensionOutcomeKind } from './types'
 import { DateDialog, dateFor, dateOfDetail, seriesDialog } from './Series'
 
 // ── what the view has open ────────────────────────────────────────────────────────────────────
@@ -92,7 +92,7 @@ export function draftFrom(detail: MeetingDetail, source: { id?: string; kind?: s
 const KIND_WORD = { update: 'update', tension: 'tension', action: 'action item' } as const
 
 /** One task a meeting made, as its board has it now: title, board, owner and column. */
-function TaskLine({ ref_, info, hiveName }: { ref_: string; info?: TaskInfo; hiveName: string }) {
+function TaskLine({ ref_, info, hiveName, onUndo }: { ref_: string; info?: TaskInfo; hiveName: string; onUndo?: () => void }) {
   if (info?.missing) return <li class="ap-outcome is-task"><Glyph name="warn" /> <span class="ap-mono">{ref_}</span> <span class="ap-error">no such task (renamed or removed?)</span></li>
   const kind = info?.level ?? ref_.split(':')[0]
   const level = kind === 'hive' ? hiveName : kind === 'flowie' ? 'your flowie' : kind
@@ -101,12 +101,64 @@ function TaskLine({ ref_, info, hiveName }: { ref_: string; info?: TaskInfo; hiv
       <span class="ap-outcome__kind">task</span>
       <span class="ap-outcome__text">{info?.title ?? ref_}</span>
       <span class="ap-quiet">{level}{info?.column ? ` · ${info.column}` : ''}{info?.owner ? ` · @${info.owner}` : ''}</span>
+      {onUndo && info?.column !== 'archive' && <button type="button" class="ap-btn is-quiet is-small" onClick={onUndo} title="Made by mistake: the task goes to the archive">Take back</button>}
     </li>
   )
 }
 
+const OUTCOME_WORD: Record<TensionOutcomeKind, string> = { decision: 'decision', tasks: 'tasks', info: 'information only', open: 'stays open' }
+
+/** Settle a tension while the team talks it through (#297): decision, information only, or stays open; tasks come
+ * from Make tasks. What is settled shows under it, and --close only confirms it. */
+function Settle({ stop, detail, live }: { stop: Stop; detail: MeetingDetail; live: LiveState }) {
+  const [deciding, setDeciding] = useState(false)
+  const [words, setWords] = useState('')
+  const got = live.settled?.[stop.id]
+  const send = (outcome: TensionOutcomeKind, text?: string) =>
+    void sendLive(detail.level, detail.file, 'outcome', { of: stop.id, outcome, ...(text ? { text } : {}) }).then(() => {
+      setDeciding(false)
+      setWords('')
+    })
+  return (
+    <div class="ap-settle">
+      {got && (
+        <p class={`ap-settle__now is-${got.outcome}`}>
+          <Glyph name="visited" /> <span class="ap-outcome__kind">settled</span>
+          <span class="ap-outcome__text">{OUTCOME_WORD[got.outcome]}{got.text ? `: ${got.text}` : ''}</span>
+          <span class="ap-quiet">@{got.by}</span>
+          {got.by === live.me && !got.id.startsWith('pending-') && (
+            <button type="button" class="ap-btn is-quiet is-small" onClick={() => void sendLive(detail.level, detail.file, 'undo', { of: got.id })}>Take back</button>
+          )}
+        </p>
+      )}
+      {deciding
+        ? (
+          <form class="ap-settle__decide" onSubmit={e => { e.preventDefault(); if (words.trim()) send('decision', words.trim()) }}>
+            <label class="ap-field"><span class="ap-sr">The decision on “{stop.text}”</span>
+              <input type="text" maxLength={500} value={words} autoFocus placeholder="what the group decided, in one line"
+                onInput={e => setWords((e.currentTarget as HTMLInputElement).value)}
+                onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setDeciding(false) } }} />
+            </label>
+            <button type="submit" class="ap-btn is-small" disabled={!words.trim()}>Settle</button>
+            <button type="button" class="ap-btn is-quiet is-small" onClick={() => setDeciding(false)}>Cancel</button>
+          </form>
+        )
+        : (
+          <span class="ap-settle__choices" role="group" aria-label={`Settle “${stop.text}”`}>
+            <button type="button" class="ap-btn is-quiet is-small" aria-pressed={got?.outcome === 'decision'} onClick={() => setDeciding(true)}>Decision…</button>
+            <button type="button" class="ap-btn is-quiet is-small" aria-pressed={got?.outcome === 'info'} onClick={() => send('info')}>Information only</button>
+            <button type="button" class="ap-btn is-quiet is-small" aria-pressed={got?.outcome === 'open'} onClick={() => send('open')}>Stays open</button>
+            {(live.outcomes?.[stop.id]?.tasks.length ?? 0) > 0 && (
+              <button type="button" class="ap-btn is-quiet is-small" aria-pressed={got?.outcome === 'tasks'} onClick={() => send('tasks')}>Settled by its tasks</button>
+            )}
+          </span>
+        )}
+    </div>
+  )
+}
+
 /** What a tension came to, listed under it (#288): the tasks made from it, the decisions and actions said about it. */
-function Outcomes({ stop, live, hiveName }: { stop: Stop; live: LiveState | undefined; hiveName: string }) {
+function Outcomes({ stop, live, hiveName, detail }: { stop: Stop; live: LiveState | undefined; hiveName: string; detail?: MeetingDetail }) {
   const got = live?.outcomes?.[stop.id]
   const tasks = got?.tasks ?? live?.made?.[stop.id] ?? []
   const decisions = got?.decisions ?? []
@@ -115,15 +167,19 @@ function Outcomes({ stop, live, hiveName }: { stop: Stop; live: LiveState | unde
   return (
     <ul class="ap-outcomes" aria-label={`What “${stop.text}” came to`}>
       {decisions.map(d => <li key={d.id} class="ap-outcome is-decision"><span class="ap-outcome__kind">decision</span> <span class="ap-outcome__text">{d.text}</span> <span class="ap-quiet">@{d.by}</span></li>)}
-      {tasks.map(ref => <TaskLine key={ref} ref_={ref} info={live?.task_info?.[ref]} hiveName={hiveName} />)}
+      {tasks.map(ref => {
+        const mine = live?.made_by?.[ref]
+        const undo = detail && !detail.closed && mine && mine.by === live?.me ? () => void sendLive(detail.level, detail.file, 'undo', { of: mine.event }) : undefined
+        return <TaskLine key={ref} ref_={ref} info={live?.task_info?.[ref]} hiveName={hiveName} onUndo={undo} />
+      })}
       {actions.map(a => <li key={a.id} class="ap-outcome is-action"><span class="ap-outcome__kind">action</span> <span class="ap-outcome__text">{a.text}</span> <span class="ap-quiet">no task yet</span></li>)}
     </ul>
   )
 }
 
-function StopRow({ stop, level, current, onPick, onTask, canTask, live, onPark, hiveName = 'hive' }: {
+function StopRow({ stop, level, current, onPick, onTask, canTask, live, onPark, hiveName = 'hive', detail }: {
   stop: Stop; level: string; current: boolean; onPick: () => void; onTask: () => void; canTask: boolean
-  live?: LiveState; onPark?: () => void; hiveName?: string
+  live?: LiveState; onPark?: () => void; hiveName?: string; detail?: MeetingDetail
 }) {
   const made = stop.kind === 'tension' && ((live?.outcomes?.[stop.id]?.tasks.length ?? 0) > 0)
   return (
@@ -145,7 +201,8 @@ function StopRow({ stop, level, current, onPick, onTask, canTask, live, onPark, 
         {canTask && (!stop.ref || stop.kind === 'tension') && <button type="button" class="ap-btn is-quiet is-small" onClick={onTask}>{stop.kind === 'tension' ? (made ? 'Another task' : 'Make tasks') : 'Make a task'}</button>}
         {onPark && <button type="button" class="ap-btn is-quiet is-small" onClick={onPark} title="Not at this meeting: it waits, parked, until someone brings it to one">Park</button>}
       </span>
-      {stop.kind === 'tension' && <Outcomes stop={stop} live={live} hiveName={hiveName} />}
+      {stop.kind === 'tension' && <Outcomes stop={stop} live={live} hiveName={hiveName} detail={detail} />}
+      {stop.kind === 'tension' && detail && live?.available && !detail.closed && !detail.screen && <Settle stop={stop} detail={detail} live={live} />}
     </li>
   )
 }
@@ -170,7 +227,7 @@ function underTension(line: LiveLine, tensions: Set<string>): boolean {
   return !!line.of && tensions.has(line.of)
 }
 
-function LiveStream({ live, onTask, tensions }: { live: LiveState; onTask: (line: LiveLine, kind: 'action' | 'tension') => void; tensions: Set<string> }) {
+function LiveStream({ live, onTask, tensions, onUndo }: { live: LiveState; onTask: (line: LiveLine, kind: 'action' | 'tension') => void; tensions: Set<string>; onUndo: (line: LiveLine) => void }) {
   const lines = [
     ...live.notes.map(l => ({ ...l, kind: 'note' as const })),
     ...live.actions.filter(l => !underTension(l, tensions)).map(l => ({ ...l, kind: 'action' as const })),
@@ -194,6 +251,10 @@ function LiveStream({ live, onTask, tensions }: { live: LiveState; onTask: (line
               {(l.tasks ?? []).map(ref => <span key={ref} class="ap-chip"><Glyph name="visited" /> task {ref}</span>)}
               {!l.id.startsWith('pending-') && <button type="button" class="ap-btn is-quiet is-small" onClick={() => onTask(l, 'tension')}>{l.tasks?.length ? 'Another task' : 'Make tasks'}</button>}
             </>}
+            {l.kind !== 'tension' && l.by === live.me && !l.id.startsWith('pending-') && (
+              <button type="button" class="ap-btn is-quiet is-small" onClick={() => onUndo(l)}
+                title={l.kind === 'action' && l.task ? 'Said by mistake: the line goes, and its task goes to the archive' : 'Said by mistake: the line goes'}>Take back</button>
+            )}
           </span>
         </li>
       ))}
@@ -325,10 +386,46 @@ function LivePanel({ detail, live, stops, current, onStep }: {
         </ul>
       )}
       <LiveStream live={live} tensions={new Set(stops.filter(s => s.kind === 'tension').map(s => s.id))}
+        onUndo={line => void sendLive(detail.level, detail.file, 'undo', { of: line.id })}
         onTask={(line, kind) => (taskDraft.value = { ...draftFrom(detail, { id: line.id, kind, text: line.text }) })} />
       {stops.length > 0 && <p class="ap-quiet">{presenting ? 'You present: your position is shared as you move.' : live.presenter ? `@${live.presenter} presents.` : 'Nobody presents.'}</p>}
     </Section>
   )
+}
+
+// ── the agenda by rounds (#297) ───────────────────────────────────────────────────────────────
+/** Room view: the agenda in large type for the room, remembered on this machine. */
+export const roomView = signal(typeof localStorage !== 'undefined' && localStorage.getItem('nf.meeting.room') === '1')
+export function setRoomView(on: boolean): void {
+  roomView.value = on
+  try { localStorage.setItem('nf.meeting.room', on ? '1' : '0') } catch { /* a private window keeps it for now */ }
+}
+
+/** Each round of the agenda with the stops under it, in order; the open action items last. A tension of tensions.md
+ * (no line) belongs to the first Tensions round. Without rounds: Updates, Tensions and Action items. */
+export function roundsOf(rounds: Round[], stops: Stop[]): { id: string; title: string; minutes: number | null; kind: Round['kind'] | 'action'; stops: Stop[]; blocks: Round['blocks'] }[] {
+  const items = stops.filter(s => s.kind !== 'action')
+  const actions = stops.filter(s => s.kind === 'action')
+  const out: ReturnType<typeof roundsOf> = []
+  const sorted = [...rounds].sort((a, b) => a.line - b.line)
+  if (!sorted.length) {
+    for (const kind of ['update', 'tension'] as const) {
+      const list = items.filter(s => s.kind === kind)
+      if (list.length) out.push({ id: kind, title: kind === 'update' ? 'Updates' : 'Tensions', minutes: null, kind, stops: list, blocks: [] })
+    }
+  } else {
+    const tensionRound = sorted.find(r => r.kind === 'tension')
+    sorted.forEach((r, i) => {
+      const end = sorted[i + 1]?.line ?? Infinity
+      const mine = items.filter(s => (s.line === 0 ? r === tensionRound : r.line > 0 && s.line > r.line && s.line < end))
+      out.push({ id: r.id, title: `${i + 1}. ${r.heading}`, minutes: r.minutes, kind: r.kind, stops: mine, blocks: r.kind === 'round' && !mine.length ? r.blocks : [] })
+    })
+    const placed = new Set(out.flatMap(r => r.stops.map(s => s.id)))
+    const left = items.filter(s => !placed.has(s.id))
+    if (left.length) out.push({ id: 'more', title: 'More on the agenda', minutes: null, kind: 'round', stops: left, blocks: [] })
+  }
+  if (actions.length) out.push({ id: 'actions', title: 'Action items', minutes: null, kind: 'action', stops: actions, blocks: [] })
+  return out
 }
 
 // ── the task form ─────────────────────────────────────────────────────────────────────────────
@@ -494,7 +591,10 @@ function CloseDialog({ detail }: { detail: MeetingDetail }) {
 }
 
 /** What a close offers first for a tension: a decision said about it live, else its tasks, else nothing picked. */
-export function firstOutcome(t: Pick<CloseTension, 'tasks' | 'decisions'>): { kind: TensionOutcomeKind | ''; text: string } {
+export function firstOutcome(t: Pick<CloseTension, 'tasks' | 'decisions' | 'settled'>): { kind: TensionOutcomeKind | ''; text: string } {
+  // what the team settled live (#297) comes first: the close only confirms it
+  const got = t.settled
+  if (got && !(got.outcome === 'tasks' && !t.tasks.length)) return { kind: got.outcome, text: got.text ?? (got.outcome === 'decision' ? t.decisions.join('; ') : '') }
   if (t.decisions.length) return { kind: 'decision', text: t.decisions.join('; ') }
   if (t.tasks.length) return { kind: 'tasks', text: '' }
   return { kind: '', text: '' }
@@ -507,7 +607,7 @@ function CloseTensionRow({ tension, info, hiveName, value, onChange }: {
   const id = `ap-mclose-t-${tension.id.replace(/[^\w-]/g, '-')}`
   return (
     <li class="ap-mclose__tension">
-      <span class="ap-mclose__ttext">{tension.text}{tension.by ? <span class="ap-quiet"> · @{tension.by}</span> : null}</span>
+      <span class="ap-mclose__ttext">{tension.text}{tension.by ? <span class="ap-quiet"> · @{tension.by}</span> : null}{tension.settled ? <span class="ap-chip">settled live</span> : null}</span>
       <label class="ap-field ap-mclose__pick"><span class="ap-sr">What “{tension.text}” came to: </span>
         <select id={id} value={value.kind} onChange={e => onChange({ ...value, kind: (e.currentTarget as HTMLSelectElement).value as TensionOutcomeKind | '' })}>
           <option value="" disabled>pick an outcome…</option>
@@ -738,6 +838,7 @@ export function Meeting({ peek = false }: { peek?: boolean }) {
       { id: 'meeting.P', keys: 'shift+p', label: 'Open the projector', group: 'Meetings', when: active, run: () => { const d = latest.current.detail; if (d) navigate(href(meetingPath(d.level, d.file, true))) } },
       { id: 'meeting.C', keys: 'shift+c', label: 'Close the meeting', group: 'Meetings', when: () => active() && !!latest.current.detail && !latest.current.detail.closed && !latest.current.detail.screen, run: () => { closing.value = true } },
       { id: 'meeting.back', keys: 'u', label: 'Back to all meetings', group: 'Meetings', when: active, run: () => navigate(href('/meetings')) },
+      { id: 'meeting.b', keys: 'b', label: 'Room view: the agenda in large type', group: 'Meetings', when: active, run: () => setRoomView(!roomView.value) },
     ])
   }, [])
 
@@ -773,24 +874,30 @@ export function Meeting({ peek = false }: { peek?: boolean }) {
                 {isFollowing && <p class="ap-chip"><Glyph name="next" /> following @{live?.presenter}</p>}
                 {d.attendees.length > 0 && <p class="ap-quiet ap-meeting__who">{d.attendees.join(', ')}</p>}
               </div>
-              <div class="ap-meeting__agenda">
-                {(['update', 'tension', 'action'] as const).map(kind => {
-                  const list = stops.filter(s => s.kind === kind)
-                  if (!list.length) return null
-                  return (
-                    <Section key={kind} label={kind === 'update' ? 'Updates' : kind === 'tension' ? 'Tensions' : 'Action items'}>
+              <div class={`ap-meeting__agenda ap-rounds${roomView.value ? ' is-room' : ''}`}>
+                <p class="ap-rounds__switch">
+                  <button type="button" class="ap-btn is-quiet is-small" aria-pressed={roomView.value} onClick={() => setRoomView(!roomView.value)}>
+                    {roomView.value ? 'Normal type' : 'Room view: large type'} <Kbd keys="b" />
+                  </button>
+                </p>
+                {roundsOf(d.rounds ?? [], stops).map(r => (
+                  <section key={r.id} class={`ap-round is-${r.kind}${r.stops.some(s => s.id === current) ? ' is-now' : ''}`} aria-label={r.title}>
+                    <h3 class="ap-round__title">{r.title}{r.minutes ? <span class="ap-round__min"> · {r.minutes} min</span> : null}</h3>
+                    {r.stops.length > 0 && (
                       <ol class="ap-stops">
-                        {list.map(s => (
+                        {r.stops.map(s => (
                           <StopRow key={s.id} stop={s} level={d.level} current={s.id === current} canTask={!d.closed && (s.kind !== 'update')}
-                            live={live} hiveName={d.level_name}
+                            live={live} hiveName={d.level_name} detail={d}
                             onPark={s.entry && !d.closed && !d.screen ? () => void tensionWrite({ level: d.level, action: 'park', id: s.id }) : undefined}
                             onPick={() => pick(s.id)} onTask={() => (taskDraft.value = draftFrom(d, { id: s.id, kind: s.kind, text: s.text }))} />
                         ))}
                       </ol>
-                    </Section>
-                  )
-                })}
-                {!stops.length && <p class="ap-quiet">The agenda has no updates, tensions or open action items.</p>}
+                    )}
+                    {r.blocks.length > 0 && <ul class="ap-round__lines">{r.blocks.slice(0, 12).map((b, i) => <li key={i}>{b.text}</li>)}</ul>}
+                    {!r.stops.length && !r.blocks.length && <p class="ap-quiet">Nothing under it yet.</p>}
+                  </section>
+                ))}
+                {!stops.length && !(d.rounds ?? []).length && <p class="ap-quiet">The agenda has no updates, tensions or open action items.</p>}
               </div>
             </div>
             {live?.available && !d.closed && <LivePanel detail={d} live={live} stops={stops} current={current} onStep={move} />}
@@ -818,7 +925,7 @@ export function Meeting({ peek = false }: { peek?: boolean }) {
             <CloseDialog detail={d} />
             <DateDialog />
             <p class="ap-legend">
-              <Kbd keys="j" /><Kbd keys="k" /> agenda · <Kbd keys="t" /> make a task · <Kbd keys="i" /> type a live line · <Kbd keys="f" /> follow · <Kbd keys="shift+p" /> projector · <Kbd keys="shift+c" /> close ·
+              <Kbd keys="j" /><Kbd keys="k" /> agenda · <Kbd keys="b" /> room view · <Kbd keys="t" /> make a task · <Kbd keys="i" /> type a live line · <Kbd keys="f" /> follow · <Kbd keys="shift+p" /> projector · <Kbd keys="shift+c" /> close ·
               <Glyph name="current" /> current item {ctx?.screen ? '· shared screen: nothing private shown' : ''}
             </p>
           </>

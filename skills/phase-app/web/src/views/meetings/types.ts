@@ -255,7 +255,7 @@ export interface TensionResult {
 }
 
 // ── GET /api/meetings/live ────────────────────────────────────────────────────────────────────
-export type LiveKind = 'join' | 'leave' | 'note' | 'action' | 'decision' | 'tension' | 'goto' | 'present' | 'start' | 'end' | 'task'
+export type LiveKind = 'join' | 'leave' | 'note' | 'action' | 'decision' | 'tension' | 'goto' | 'present' | 'start' | 'end' | 'task' | 'outcome' | 'undo'
 
 export interface LiveEvent {
   /** {handle}:{line} of that person's file */
@@ -268,6 +268,8 @@ export interface LiveEvent {
   of?: string
   ref?: string
   on?: boolean
+  /** an `outcome` event: what the tension (`of`) came to */
+  outcome?: string
 }
 
 export interface LiveLine {
@@ -281,6 +283,18 @@ export interface LiveLine {
   tasks?: string[]
   /** decisions and actions: the tension (or agenda item) it was said about */
   of?: string
+  /** an action with a task: the live event that recorded the task */
+  task_event?: string | null
+}
+
+/** A tension settled live (#297): the newest outcome said for it; --close confirms it. */
+export interface Settled {
+  id: string
+  by: string
+  at: string
+  outcome: TensionOutcomeKind
+  /** a decision's words */
+  text?: string
 }
 
 /** What a tension came to: the tasks made from it, the decisions and actions said about it (#288). */
@@ -329,6 +343,12 @@ export interface LiveState {
   /** item id → every task made from it */
   made: Record<string, string[]>
   outcomes: Record<string, TensionOutcome>
+  /** tension id → the outcome settled for it live (#297) */
+  settled: Record<string, Settled>
+  /** task ref → the live event that recorded it and who made it: its maker can take it back */
+  made_by: Record<string, { event: string; by: string }>
+  /** how many lines were taken back */
+  undone: number
   task_info: Record<string, TaskInfo>
 }
 
@@ -339,6 +359,8 @@ export interface LiveResult {
   /** an action with an owner: its task, made at once in the hive inbox */
   task?: TaskResult
   task_error?: string
+  /** an undo: the tasks it moved to the archive */
+  archived?: string[]
   sync: 'live' | 'pending' | 'private' | 'local' | 'none'
   needs_push: boolean
 }
@@ -416,6 +438,8 @@ export interface CloseTension {
   legacy: boolean
   tasks: string[]
   decisions: string[]
+  /** the outcome settled live (#297), which the close confirms */
+  settled?: Settled | null
 }
 
 export interface CloseResult {

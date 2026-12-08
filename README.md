@@ -20,11 +20,11 @@
 </div>
 
 <a id="whats-new"></a>
-## What's new in 0.2.36
+## What's new in 0.2.37
 
-- **Updates in one key** — when a newer neuroflow is out, the band above the prompt says so; ^X Tab, then `u`, has Claude Code install it, reloads the plugins and starts [`/migrate`](commands/migrate.md), which shows its plan first — without the mod, `/neuroflow:migrate --update` installs it and then asks you to reload and run `/neuroflow:migrate`
-- **`auto_migrate`** — a personal setting, off by default: [`/migrate`](commands/migrate.md) starts on its own when a project is on an older neuroflow, with its plan and every yes as always
-- **0.2.35: meetings keep their promises** — every tension comes up at the one meeting it is for, and every task a team meeting makes lands in that team's hive
+- **Meetings settled live** — in a team meeting each tension gets its outcome the moment the group agrees, and any line said by mistake can be taken back (its task goes to the archive); the agenda reads round by round, in large type for the room ([`/meeting`](commands/meeting.md), [`/app`](commands/app.md))
+- **glia hands a failed script to Claude** — a script rule's `on_failure` starts one capped Claude Code run with the error and the log, under the same limits and safety rules; a job it finishes is marked for your review ([`/glia`](commands/glia.md))
+- **0.2.36: updates in one key** — when a newer neuroflow is out, the band says so and `u` installs it, reloads and starts [`/migrate`](commands/migrate.md)
 
 Every earlier release is in the [changelog](https://stanislavjiricek.github.io/neuroflow/changelog/).
 

@@ -215,6 +215,53 @@ describe('context in a session', () => {
     const entered = await $.prompt.submit({ text: 'how large is the p300 amplitude under attention load?', origin: { kind: 'composer' } } as never)
     expect(JSON.stringify(entered)).toContain('P300 amplitude')
   })
+
+  test('#295: when compose is skipped, the project section rides on the next typed prompt, once', { options: { runtime: 'observe' } }, async ($, on) => {
+    fakeFs(on, files, root)
+    mock.env(on, { HOME: '/home/me' })
+    const clock = mock.clock(on, { now: 0 })
+    on('session.start', ($, e) => ({ cwd: e.cwd }))
+    on('ui.status', () => ({ value: undefined }))
+    on('prompt.submit', ($, e) => ({ text: e.text, context: e.context }))
+    on('turn.complete', () => ({ text: 'done' }))
+    await $.session.start({ cwd: root, surface: 'terminal', isInteractive: true })
+    const turn = { reason: 'answer', answer: 'done', durationMs: 1, isAborted: false, turnId: 't1' } as never
+    await clock.advance(10)
+    const first = await $.prompt.submit({ text: 'plan the next analysis step for the oddball data', origin: { kind: 'composer' } } as never)
+    expect(JSON.stringify(first)).not.toContain('neuroflow project section')
+    await clock.advance(10)
+    await $.turn.complete(turn)  // no compose ran for that prompt: a plugin above continued past neuroflow
+    await clock.advance(10)
+    const second = await $.prompt.submit({ text: 'and which electrodes should we keep?', origin: { kind: 'composer' } } as never)
+    expect(JSON.stringify(second)).toContain('neuroflow project section')
+    await clock.advance(10)
+    await $.turn.complete(turn)
+    await clock.advance(10)
+    const third = await $.prompt.submit({ text: 'what about the reference choice then?', origin: { kind: 'composer' } } as never)
+    expect(JSON.stringify(third)).not.toContain('neuroflow project section')
+  })
+
+  test('#295: no note while compose runs', { options: { runtime: 'observe' } }, async ($, on) => {
+    fakeFs(on, files, root)
+    mock.env(on, { HOME: '/home/me' })
+    const clock = mock.clock(on, { now: 0 })
+    on('session.start', ($, e) => ({ cwd: e.cwd }))
+    on('ui.status', () => ({ value: undefined }))
+    on('prompt.compose', () => ({ sections: [{ id: 'intro', text: 'engine', scope: 'shared' }] }))
+    on('prompt.submit', ($, e) => ({ text: e.text, context: e.context }))
+    on('turn.complete', () => ({ text: 'done' }))
+    await $.session.start({ cwd: root, surface: 'terminal', isInteractive: true })
+    const turn = { reason: 'answer', answer: 'done', durationMs: 1, isAborted: false, turnId: 't1' } as never
+    for (const _ of [1, 2]) {
+      await clock.advance(10)
+      const sent = await $.prompt.submit({ text: 'plan the next analysis step for the oddball data', origin: { kind: 'composer' } } as never)
+      expect(JSON.stringify(sent)).not.toContain('neuroflow project section')
+      await clock.advance(1)
+      await $.prompt.compose({ model: 'claude-test', promptModel: 'claude-test', surfaces: ['terminal'], tools: [], outputStyle: null, traits: [] })
+      await clock.advance(1)
+      await $.turn.complete(turn)
+    }
+  })
 })
 
 const hit = (over: Partial<RecallHit> = {}): RecallHit => ({

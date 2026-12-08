@@ -19,7 +19,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On } from 'claude-code'
 
-import type { NfRecall, NfSnapshot, NfTaskLevel, NfTaskView, NfWikiPage } from '../../../types'
+import type { NfCompose, NfRecall, NfSnapshot, NfTaskLevel, NfTaskView, NfWikiPage } from '../../../types'
 import { manifestVersion } from '../lib/config'
 import type { NfIo } from '../lib/io'
 import { isoDate } from '../lib/memory'
@@ -28,6 +28,7 @@ import { join, toSlash } from '../lib/paths'
 import { versionNotice } from '../lib/project'
 import { parseJson, runScript } from '../lib/scripts'
 import { loadTaskView } from '../lib/tasks'
+import { TURN_ENDS } from '../lib/matchers'
 import { isQuiet } from './scope'
 
 const scopeAtom = atom({ plugin: 'neuroflow', key: 'scope' } as const, null)
@@ -38,6 +39,16 @@ const activeCommandAtom = atom({ plugin: 'neuroflow', key: 'activeCommand' } as 
 const wikiIndexAtom = atom({ plugin: 'neuroflow', key: 'wikiIndex' } as const, [])
 const profileAtom = atom({ plugin: 'neuroflow', key: 'profileDigest' } as const, null)
 const recallAtom = atom({ plugin: 'neuroflow', key: 'recall' } as const, null)
+const composeAtom = atom({ plugin: 'neuroflow', key: 'compose' } as const,
+  { ran: null, sent: null, skipped: false, carried: false, told: false } as NfCompose)
+
+/** The toast when another plugin keeps neuroflow's section out of the system prompt (#295). */
+export const COMPOSE_SKIPPED = 'neuroflow: another plugin keeps neuroflow\'s project section out of the system prompt — it now rides with your prompts instead'
+
+/** The system-prompt section and the profile digest, as a note on a prompt when compose is skipped (#295). */
+export const carriedSection = (snap: NfSnapshot, profile: string | null): string =>
+  ['neuroflow project section (another plugin keeps it out of the system prompt, so it comes with this prompt):',
+    identitySection(snap), ...(profile === null ? [] : ['', profile])].join('\n')
 
 /** The footer label: phase, the personality mode when set, and a reminder on an HPC login node. */
 export const footerLabel = (snap: NfSnapshot, loginNode = false): string =>
@@ -437,6 +448,8 @@ export const registerContext = (on: On, _opts: NfOptions): void => {
   }).catch(($, e, next) => next(e))
 
   on('prompt.compose', async ($, e, next) => {
+    const ran = await $.clock.now()
+    await update($, composeAtom, s => ({ ...s, ran, skipped: false }))
     const result = await next(e)
     const scope = await read($, scopeAtom)
     const snap = await read($, snapshotAtom)
@@ -445,6 +458,38 @@ export const registerContext = (on: On, _opts: NfOptions): void => {
     const profile = await read($, profileAtom)
     if (profile !== null) sections.push({ id: 'neuroflow:profile', text: profile, scope: 'session' as const })
     return { sections }
+  }).catch(($, e, next) => next(e))
+
+  // #295: a plugin of a managed tier (an organization's sec-default, say) may continue past every `user` hook on
+  // prompt.compose, so the section above never reaches the system prompt. Nothing can reorder that, so neuroflow notices
+  // it — a typed prompt's turn ended with no compose since — and carries the same text on the next typed prompt as
+  // context, once, and again after a compaction. The person is told once per session.
+  on('prompt.submit', { origin: { kind: /^(composer|bridge)$/ } }, async ($, e, next) => {
+    const scope = await read($, scopeAtom)
+    if (!scope?.isActive || /^\s*\//.test(e.text)) return next(e)
+    const sent = await $.clock.now()
+    const state = await read($, composeAtom)
+    await update($, composeAtom, s => ({ ...s, sent }))
+    const snap = await read($, snapshotAtom)
+    if (!state.skipped || state.carried || snap === null) return next(e)
+    await update($, composeAtom, s => ({ ...s, carried: true }))
+    return next({ ...e, context: [...(e.context ?? []), carriedSection(snap, await read($, profileAtom))] })
+  }).catch(($, e, next) => next(e))
+
+  on('turn.complete', { reason: TURN_ENDS }, async ($, e, next) => {
+    const result = await next(e)
+    const state = await read($, composeAtom)
+    if (state.sent === null || (state.ran !== null && state.ran >= state.sent)) return result
+    await update($, composeAtom, s => ({ ...s, skipped: true, sent: null, told: true }))
+    const scope = await read($, scopeAtom)
+    if (!state.told && scope?.isActive && !scope.isHeadless) $.ui.toast(COMPOSE_SKIPPED)
+    return result
+  }).catch(($, e, next) => next(e))
+
+  on('session.compact', async ($, e, next) => {
+    const result = await next(e)
+    await update($, composeAtom, s => ({ ...s, carried: false }))
+    return result
   }).catch(($, e, next) => next(e))
 
   // M133, M143: the wiki indexes and the profile digest are read once per session (and on /neuroflow:wiki). Where a

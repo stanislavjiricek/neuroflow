@@ -10,7 +10,7 @@ import shutil
 import sys
 import tempfile
 import unittest
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -63,6 +63,7 @@ class MeetingTensionsTest(unittest.TestCase):
         self.home = self.world["home"]
         self.app = app_server.App(self.home, root=self.world["project"], runner=no_claude, agent=None, sync=False,
                                   sig_ttl=0.0, clock=lambda: NOW)
+        self.app.data._today = date(2026, 12, 3)  # the test meeting's day, whatever the real date is
         self.app.start(port=0)
         self.client = fx.Client(self.app.port, self.app.token, self.app.default_ctx.id)
 
@@ -181,6 +182,77 @@ class MeetingTensionsTest(unittest.TestCase):
         self.assertIn("→ decision: The average reference (2026-12-03)",
                       (self.hive / "meetings" / "tensions.md").read_text(encoding="utf-8"))
         self.assertEqual(self.tension_texts(WEEKLY), [], "a ticked tension is in no meeting")
+
+    def test_an_older_apps_live_tension_joins_the_one_list_at_close(self) -> None:
+        # #298: a participant on an older app wrote `kind: tension` into their own live file
+        fx.write(self.hive / "app" / "live" / Path(TEST).stem / "vlasta.jsonl",
+                 '{"v": 1, "at": "2026-12-03T13:10:00Z", "kind": "join"}\n'
+                 '{"v": 1, "at": "2026-12-03T13:12:00Z", "kind": "tension", "text": "Who orders the caps?"}\n'
+                 '{"v": 1, "at": "2026-12-03T13:13:00Z", "kind": "tension", "text": "Left for next time"}\n')
+        status, dry = self.post("/api/meetings/close", {"level": HIVE, "file": TEST})
+        self.assertEqual(status, 200, dry)
+        legacy = {t["text"]: t["id"] for t in dry["tensions"] if t["legacy"]}
+        status, done = self.post("/api/meetings/close", {"level": HIVE, "file": TEST, "write": True, "tensions": [
+            {"id": legacy["Who orders the caps?"], "outcome": "decision", "text": "Vlasta orders them"},
+            {"id": legacy["Left for next time"], "outcome": "open"}]})
+        self.assertEqual(status, 200, done)
+        listed = (self.hive / "meetings" / "tensions.md").read_text(encoding="utf-8")
+        self.assertIn("- [x] Who orders the caps? — @vlasta 2026-12-03", listed)
+        self.assertIn("→ decision: Vlasta orders them (2026-12-03)", listed)
+        self.assertIn("- [ ] Left for next time — @vlasta 2026-12-03", listed)
+        self.assertNotIn("[meeting:2026-12-03-test]", listed.split("Left for next time")[1].splitlines()[0],
+                         "an open one goes on to the next meeting")
+        self.assertEqual(self.tension_texts(WEEKLY), ["Left for next time"])
+        self.assertIn("- Who orders the caps? — @vlasta → decision: Vlasta orders them",
+                      (self.hive / "meetings" / TEST).read_text(encoding="utf-8"))
+        status, again = self.post("/api/meetings/close", {"level": HIVE, "file": TEST, "write": True})
+        self.assertEqual(listed.count("Who orders the caps?"),
+                         (self.hive / "meetings" / "tensions.md").read_text(encoding="utf-8").count("Who orders the caps?"),
+                         "a second close adds nothing twice")
+
+    def test_a_tension_is_settled_live_and_the_close_confirms_it(self) -> None:
+        # #297: the outcome is chosen while the team talks the tension through
+        info = self.tension(text="Who answers the ethics office?", file=TEST)["id"]
+        decided = self.tension(text="Which reference?", file=TEST)["id"]
+        live = lambda **b: self.post("/api/meetings/live", {"level": HIVE, "file": TEST, **b})
+        live(kind="join")
+        self.assertEqual(live(kind="outcome", of=info, outcome="info")[0], 200)
+        self.assertEqual(live(kind="outcome", of=decided, outcome="decision", text="The average reference")[0], 200)
+        self.assertEqual(live(kind="outcome", of=decided, outcome="maybe")[0], 400)
+        self.assertEqual(live(kind="outcome", of="../x", outcome="info")[0], 400)
+        state = self.client.get(f"/api/meetings/live?level={HIVE}&file={TEST}")[1]
+        self.assertEqual(state["settled"][info]["outcome"], "info")
+        self.assertEqual(state["settled"][decided]["text"], "The average reference")
+        status, dry = self.post("/api/meetings/close", {"level": HIVE, "file": TEST})
+        self.assertEqual({t["id"]: t["settled"]["outcome"] for t in dry["tensions"]}, {info: "info", decided: "decision"})
+        status, done = self.post("/api/meetings/close", {"level": HIVE, "file": TEST, "write": True})
+        self.assertEqual(status, 200, done)
+        listed = (self.hive / "meetings" / "tensions.md").read_text(encoding="utf-8")
+        self.assertIn("→ information only (2026-12-03)", listed)
+        self.assertIn("→ decision: The average reference (2026-12-03)", listed)
+
+    def test_a_wrong_line_is_taken_back_and_its_task_archived(self) -> None:
+        # #297: a line said wrong is undone by its author; the task it made goes to the archive, never deleted
+        live = lambda **b: self.post("/api/meetings/live", {"level": HIVE, "file": TEST, **b})
+        live(kind="join")
+        status, said = live(kind="action", text="Order 40 caps → @vlasta")
+        self.assertEqual(status, 200, said)
+        slug = said["task"]["ref"].split(":")[1]
+        status, note = live(kind="note", text="a typo")
+        status, undone = live(kind="undo", of=said["event"]["id"])
+        self.assertEqual(status, 200, undone)
+        self.assertEqual(undone["archived"], [f"hive:{slug}"])
+        self.assertTrue((self.hive / "tasks" / "archive" / f"{slug}.md").is_file())
+        self.assertFalse((self.hive / "tasks" / "inbox" / f"{slug}.md").exists())
+        self.assertEqual(live(kind="undo", of=said["event"]["id"])[0], 409, "taken back once")
+        self.assertEqual(live(kind="undo", of="vlasta:1")[0], 403, "only your own lines")
+        live(kind="undo", of=note["event"]["id"])
+        state = self.client.get(f"/api/meetings/live?level={HIVE}&file={TEST}")[1]
+        self.assertEqual(state["actions"], [])
+        self.assertEqual(state["notes"], [])
+        self.assertNotIn(f"hive:{slug}", state["made_by"])
+        status, done = self.post("/api/meetings/close", {"level": HIVE, "file": TEST, "write": True})
+        self.assertNotIn("Order 40 caps", (self.hive / "meetings" / TEST).read_text(encoding="utf-8"))
 
     def test_a_task_that_is_not_there_says_so(self) -> None:
         live = self.client.get(f"/api/meetings/live?level={HIVE}&file={TEST}")[1]
