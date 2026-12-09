@@ -53,6 +53,8 @@ CONTEXT_TTL = 10.0  # seconds a meeting's agenda and roster are reused between t
 VOICES = "auto"  # who spoke in a meeting recording: "auto" when the speaker model is installed, "off"; tests set an embedder
 PROFILES_TTL = 60.0  # seconds a hive's voice profiles (and their consents) are reused
 IDLE_S = 30.0  # with nothing to transcribe, look again this often (a new chunk or a stop wakes it at once)
+RETRY_FIRST_S = 0.5  # a chunk that failed is tried again after this, the wait doubling with each failure in a row ...
+RETRY_MAX_S = 60.0  # ... to this
 CONSENT_HOW = ("tap", "voice", "recording-start")
 NAME_RE = re.compile(r"^[\w .'@-]{1,80}$", re.UNICODE)
 
@@ -88,7 +90,7 @@ class Transcriber:
         self.wake = threading.Event()
         self.lock = threading.Lock()
         self.busy: str | None = None
-        self.errors: dict[str, tuple[float, str]] = {}
+        self.errors: dict[str, tuple[float, str, int]] = {}  # session -> (when, what, how many times in a row)
         self.stops: set[str] = set()
         self.engine = None
         self.embedder = None  # the speaker model, loaded at the first meeting chunk; False when it cannot be
@@ -147,8 +149,7 @@ class Transcriber:
             for sid, left in self.pending():
                 if self.app.stopping.is_set():
                     return
-                err = self.errors.get(sid)
-                if err and time.monotonic() - err[0] < 60:
+                if self.retry_in(sid) > 0:
                     continue
                 if left:
                     worked = self.run_one(sid) or worked
@@ -158,7 +159,16 @@ class Transcriber:
                     ma().close_session(sid, self.app.home)
                     self.stops.discard(sid)
                     self.app.hub.publish({"type": "audio", "session": sid, "closed": True, "behind": 0})
-            idle = 0.0 if worked else IDLE_S
+            idle = 0.0 if worked else min([IDLE_S, *[self.retry_in(sid) or IDLE_S for sid, _ in self.pending()]])
+
+    def retry_in(self, sid: str) -> float:
+        """Seconds until a session whose last chunk failed is tried again (0: now). A transient failure (a file another
+        process holds a moment) is tried again within a second; each failure in a row doubles the wait, to a minute."""
+        err = self.errors.get(sid)
+        if err is None:
+            return 0.0
+        at, _, tries = err
+        return max(0.0, at + min(RETRY_MAX_S, RETRY_FIRST_S * 2 ** (tries - 1)) - time.monotonic())
 
     def behind(self, sid: str) -> int:
         return next((n for s, n in self.pending() if s == sid), 0)
@@ -181,7 +191,7 @@ class Transcriber:
                                   "behind": max(0, self.behind(sid)), **({"speakers": labelled} if labelled else {})})
             return True
         except (m.Finding, m.UsageError, OSError, RuntimeError, ValueError) as exc:
-            self.errors[sid] = (time.monotonic(), str(exc))
+            self.errors[sid] = (time.monotonic(), str(exc), (self.errors.get(sid) or (0.0, "", 0))[2] + 1)
             self.app.hub.publish({"type": "audio", "session": sid, "error": str(exc)})
             return False
         finally:

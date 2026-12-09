@@ -93,6 +93,34 @@ class AudioAreaTest(unittest.TestCase):
         self.assertEqual(data["segments"][1]["start"], 2.0)
         self.assertEqual(data["chunks"], 2)
 
+    def test_a_chunk_that_failed_once_is_tried_again_within_a_second(self) -> None:
+        m = self.area.ma()
+        real, failed = m.transcribe, []
+
+        def flaky(*args, **kwargs):  # a file another process holds a moment, as Windows does
+            if not failed:
+                failed.append(True)
+                raise OSError("the chunk is in use by another process")
+            return real(*args, **kwargs)
+        m.transcribe = flaky
+        try:
+            sid = self.new()
+            self.say(sid, 1, "Held a moment, then heard.")
+            self.chunk(sid, 0.0)
+            data = self.until(sid, lambda d: len(d["segments"]) == 1, timeout=5.0)
+        finally:
+            m.transcribe = real
+        self.assertEqual(failed, [True], "the first try failed")
+        self.assertEqual([s["text"] for s in data["segments"]], ["Held a moment, then heard."], "the retry came in seconds")
+        self.assertIsNone(data["error"], "a success clears the error")
+        t = self.area.transcriber(self.app)
+        now = time.monotonic()
+        for tries, wait in ((1, 0.5), (3, 2.0), (12, 60.0)):
+            t.errors["s-x"] = (now, "x", tries)
+            self.assertAlmostEqual(t.retry_in("s-x"), wait, delta=0.2)
+        t.errors.pop("s-x")
+        self.assertEqual(t.retry_in("s-x"), 0.0)
+
     def test_stop_closes_the_session_once_the_last_chunk_is_transcribed(self) -> None:
         sid = self.new()
         self.say(sid, 1, "The end.")
