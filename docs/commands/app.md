@@ -250,7 +250,7 @@ recording into notes: [`/neuroflow:notes --record {session}`](notes.md#recording
 
 ## Talk to neuroflow
 
-A small ring sits above **Ask Claude** in every window of yours. Press it (or `l`) and speak; the large ring opens over
+A small ring sits above **Ask Claude** in every window of yours. Press it (or `m`) and speak; the large ring opens over
 the view, listens, and says back what it understood in your language — then does it after your **yes** (said, or
 `y`). What you can say:
 

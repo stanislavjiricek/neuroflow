@@ -1,4 +1,4 @@
-// neuroflow live's ring end to end: `l` opens the large ring and listens to Chrome's fake microphone; the mock reads
+// neuroflow live's ring end to end: `m` opens the large ring and listens to Chrome's fake microphone; the mock reads
 // the clip as "start the lab meeting"; live repeats it and waits for a yes, then asks the room's consent; after both,
 // the lab meeting opens and records. Esc closes; the wake phrase is switched per machine; a shared screen has no ring.
 
@@ -6,11 +6,12 @@ import AxeBuilder from '@axe-core/playwright'
 import { expect, keys, open, settled, test } from './fixtures'
 
 test('a spoken command starts the lab meeting after a yes and the room\'s consent', async ({ app }) => {
+  test.setTimeout(90_000) // spoken in real time: a command ends only when the speaker has stopped
   await app.context().grantPermissions(['microphone'])
   await open(app)
   const orb = app.getByRole('button', { name: /neuroflow live/ })
   await expect(orb).toBeVisible()
-  await keys(app, 'l')
+  await keys(app, 'm')
   const over = app.getByRole('dialog', { name: 'neuroflow live' })
   await expect(over).toBeVisible()
   await expect(over.locator('.ap-liveover__doing')).toContainText(/listening|reading|waiting/)

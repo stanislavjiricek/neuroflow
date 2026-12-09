@@ -393,7 +393,7 @@ turns a recording into notes.
 | `POST /api/meetings/new` `{level, title, date?, time?}` | a one-off meeting with an empty agenda (`meeting_series.py new`); one of that name there already is opened, never overwritten |
 
 **neuroflow live's ring.** `views/live/Orb.tsx` puts a small ring above *Ask Claude* in every private window; a press
-or `l` opens the large ring over the view and listens for one command (`views/live/voice.ts`). Live repeats the
+or `m` opens the large ring over the view and listens for one command (`views/live/voice.ts`). Live repeats the
 reading's `say` sentence out loud and waits for a yes (said: a `confirm` clip; or tapped: Yes / No, `y` / `n`), then
 the room's consent for a recording, and acts through the routes the app already has: a meeting opened (or written)
 and recorded, notes started, `next` and take-back sent to the meeting view, the recording ended. A question goes to

@@ -1,4 +1,4 @@
-// neuroflow live, spoken (plan-live-audio phase 3): press the ring (or `l`), or say "neuroflow, …" with the wake phrase
+// neuroflow live, spoken (plan-live-audio phase 3): press the ring (or `m`), or say "neuroflow, …" with the wake phrase
 // on, and speak a command — start a meeting (one that exists, a series' date, or a new one), start notes, the next
 // item, end, take back, a question, or work for Claude in this project. The clip goes only to the app server on this
 // machine, which transcribes it in memory and drops it; a small model reads it against the meetings that exist. Live
@@ -456,7 +456,7 @@ function settle(): void {
   }, SETTLE_MS)
 }
 
-/** The ring was pressed (or `l`): listen for one command and do it. */
+/** The ring was pressed (or `m`): listen for one command and do it. */
 export async function talk(): Promise<void> {
   if (busy) {
     if (voice.speaking.value) hush() // the ring pressed while it speaks: quiet

@@ -68,6 +68,8 @@ describe('live: the band', () => {
   test('a recording shows above the prompt, pulses, and goes when the recorder ends', { options: { runtime: 'observe' } }, async ($, on) => {
     const fs = fakeFs(on, { ...CONFIG, [LIVE]: liveJson() }, ROOT)
     const { clock } = session(on)
+    // what the engine draws beneath the plugins (an older engine's kit has no bottom of its own)
+    on('ui.render', () => ({ type: 'Text', children: [''] }) as never)
     await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
     const ui = await $.ui.mount<'terminal', 'AbovePrompt'>(BAND as never)
     const first = lines(await ui.drawn())

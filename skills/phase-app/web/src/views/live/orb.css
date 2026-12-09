@@ -1,7 +1,7 @@
-/* neuroflow live's ring over the app (Orb.tsx): the small ring above Ask Claude at the bottom right, the large one
-   over the view */
+/* neuroflow live's ring over the app (Orb.tsx): a small ring left of Ask Claude, on its row at the bottom right (so it
+   covers no more of the view than that row), and the large one over the view. Its words stay its accessible name. */
 .ap-orb {
-  position: fixed; right: var(--ap-5); bottom: calc(var(--ap-5) + 52px); z-index: 20;
+  position: fixed; right: calc(var(--ap-5) + var(--ap-orb-beside, 164px)); bottom: var(--ap-5); z-index: 20;
   display: inline-flex; align-items: center; gap: var(--ap-2); min-height: 40px; padding: 0 var(--ap-3) 0 var(--ap-2);
   border: 1px solid var(--ap-rule-strong); border-radius: var(--ap-r-pill); background: var(--ap-panel); color: var(--ap-ink);
   font: 500 var(--ap-t-data) / 1 var(--ap-sans); cursor: pointer;
@@ -39,5 +39,7 @@
 @keyframes ap-live-in { from { opacity: 0; transform: translateY(6px) scale(.99); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { .ap-liveover, .ap-liveover__line, .ap-orb__forme { animation: none; } }
 :root[data-motion='reduce'] .ap-liveover, :root[data-motion='reduce'] .ap-liveover__line, :root[data-motion='reduce'] .ap-orb__forme { animation: none; }
-@media (max-width: 600px) { .ap-orb__word, .ap-orb .ap-kbd { display: none; } }
-:root.ap-has-orb .ap-main { padding-bottom: calc(var(--ap-16) + 52px); }
+.ap-orb__word { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+:root:not(.ap-has-askbubble) .ap-orb { --ap-orb-beside: 0px; }
+@media (max-width: 600px) { .ap-orb .ap-kbd { display: none; } .ap-orb { --ap-orb-beside: 56px; } }
+:root.ap-has-orb .ap-main { padding-bottom: var(--ap-16); }

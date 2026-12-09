@@ -1,4 +1,4 @@
-// neuroflow live's ring over the app: a small ring above Ask Claude in every private window (press it, or `l`, and
+// neuroflow live's ring over the app: a small ring above Ask Claude in every private window (press it, or `m`, and
 // speak a command), and while live listens, reads, asks or answers, the large ring over the view with one line of what
 // it does, the words it heard, its question with Yes and No, and a question's answer. The wake phrase is switched
 // here, per machine. Never on a shared screen.
@@ -35,7 +35,7 @@ export function LiveOrb() {
     return () => document.documentElement.classList.remove('ap-has-orb')
   }, [hidden])
   useEffect(() => register([
-    { id: 'live.talk', keys: 'l', label: 'Talk to neuroflow (a spoken command)', group: 'Everywhere', when: () => !dialogOpen.value && !api.context().data.value?.screen, run: () => void talk() },
+    { id: 'live.talk', keys: 'm', label: 'Talk to neuroflow (a spoken command)', group: 'Everywhere', when: () => !dialogOpen.value && !api.context().data.value?.screen, run: () => void talk() },
     { id: 'live.cancel', keys: 'escape', label: 'Stop listening', group: 'Live', when: () => voice.open.value, run: () => cancel() },
     { id: 'live.yes', keys: 'y', label: 'Yes, do it', group: 'Live', when: () => voice.open.value && voice.state.value === 'confirm', run: () => answerTap(true) },
     { id: 'live.no', keys: 'n', label: 'No', group: 'Live', when: () => voice.open.value && voice.state.value === 'confirm', run: () => answerTap(false) },
@@ -48,10 +48,10 @@ export function LiveOrb() {
   return (
     <>
       <button type="button" class={`ap-orb${busy ? ' is-busy' : ''}${voice.wakeOn.value ? ' is-wake' : ''}`} onClick={() => void talk()}
-        aria-keyshortcuts="L" title={voice.wakeOn.value ? 'neuroflow live: say "neuroflow, …" or press (L)' : 'neuroflow live: press and speak (L)'}>
+        aria-keyshortcuts="M" title={voice.wakeOn.value ? 'neuroflow live: say "neuroflow, …" or press (M)' : 'neuroflow live: press and speak (M)'}>
         <LiveRing state={ringState()} level={voice.level.value} speaking={voice.level.value > 0.25} rec={rec.state.value === 'recording'} small />
         <span class="ap-orb__word">neuroflow live</span>
-        <Kbd keys="l" />
+        <Kbd keys="m" />
       </button>
       {voice.forMe.value && !open && (
         <button type="button" class="ap-orb__forme" onClick={() => void talk()}>Was that for me? <span class="ap-quiet">press to answer</span></button>

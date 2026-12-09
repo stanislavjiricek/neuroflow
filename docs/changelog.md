@@ -8,8 +8,8 @@ Every neuroflow release, newest first. The README on GitHub shows only the newes
 
 ## 0.2.40
 
-**In short:** neuroflow live listens: press the ring above Ask Claude (or `l`), or say "neuroflow, …" with the wake phrase on, and speak — start a meeting, start notes, move to the next item, end, take a line back, ask the team's memory a question, or hand work to Claude in the project. It says the command back in your language and acts only on your yes; the clip is heard on your machine and dropped.
-**Try:** `/neuroflow:app`, press `l`, and say "start the lab meeting"
+**In short:** neuroflow live listens: press the ring above Ask Claude (or `m`), or say "neuroflow, …" with the wake phrase on, and speak — start a meeting, start notes, move to the next item, end, take a line back, ask the team's memory a question, or hand work to Claude in the project. It says the command back in your language and acts only on your yes; the clip is heard on your machine and dropped.
+**Try:** `/neuroflow:app`, press `m`, and say "start the lab meeting"
 
 - **Talk to neuroflow** — a ring above *Ask Claude* in every window of yours; the large ring opens over the view, listens, says back what it understood and waits for a yes (said, or `y`), then does it through the app's own routes ([`/app`](commands/app.md#talk-to-neuroflow))
 - **Start a meeting by voice** — "start the lab meeting" finds the meeting, a series' date ("Monday's journal club") or creates a new one with an empty agenda; it asks whether everyone here agrees before it records, and that yes is a line of the meeting ([`/meeting`](commands/meeting.md#a-meeting-by-voice))
