@@ -375,6 +375,42 @@ def check_glia(checks: list[dict], home: Path | None, project: Path, now: float)
         check(checks, "glia-error", "info", f"glia's last error{where} ({last.get('at')}): {last['message']} — /neuroflow:glia --logs")
 
 
+def _load_meeting_audio():
+    """meeting_audio.py (phase-meeting) is the one home of neuroflow live's check; None when it is not there."""
+    path = Path(__file__).resolve().parents[2] / "phase-meeting" / "scripts" / "meeting_audio.py"
+    if not path.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("meeting_audio_for_doctor", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    try:
+        spec.loader.exec_module(module)
+    except Exception:  # noqa: BLE001 — a broken meeting_audio.py must not stop the other checks
+        return None
+    return module
+
+
+def check_live(checks: list[dict], home: Path | None) -> None:
+    """neuroflow live (optional, voice): one information line — ready with which engine, or what is missing and that
+    /neuroflow:setup offers it. Never a warning: nothing else in neuroflow needs it."""
+    if home is None:
+        return
+    ma = _load_meeting_audio()
+    if ma is None:
+        return
+    try:
+        result = ma.check(home)
+    except Exception as exc:  # noqa: BLE001 — information only
+        check(checks, "live", "info", f"live (voice): the check could not run ({exc})")
+        return
+    if result["ready"]:
+        extra = f"; {result['advice']}" if result.get("advice") else ""
+        check(checks, "live", "ok", f"live (voice): ready — {result['engine']}, sherpa-onnx {result.get('sherpa_onnx') or '?'}{extra}")
+    else:
+        what = ", ".join(item["what"].split(":")[0] for item in result["missing"])
+        check(checks, "live", "info", f"live (voice): not set up ({what} missing) — optional; /neuroflow:setup offers it")
+
+
 def utf8_stdio() -> None:
     """Make stdout and stderr UTF-8, so a path in any script survives a Windows pipe."""
     for stream in (sys.stdout, sys.stderr):
@@ -410,6 +446,7 @@ def main(argv: list[str] | None = None) -> int:
     check_flowie(checks, home)
     check_recall(checks, home)
     check_glia(checks, home, project, now)
+    check_live(checks, home)
     if args.json:
         print(json.dumps({"project": str(project), "checks": checks}, indent=1))
     else:

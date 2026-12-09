@@ -150,6 +150,29 @@ export const offeredRequest = (pending: readonly NfAppRequest[], handled: readon
   return { request: open[0] ?? null, more: Math.max(0, open.length - 1) }
 }
 
+/** A request runs here on its own only while it is this fresh: an older one is offered on the band. */
+export const AUTO_MAX_AGE_MS = 10 * 60 * 1000
+
+/**
+ * The requests the app sends for the person's own question or task, which run in this session on their own (with
+ * `app_requests: run`): a question asked in the app or aloud (`/neuroflow:app --ask {thread}`) and a project task
+ * given to the session (`/neuroflow:tasks --agent {slug}`). Each only names a thread or a task the command reads; any
+ * other command is offered on the band.
+ */
+export const isAutoCommand = (command: string): boolean =>
+  /^\/neuroflow:app --ask t-[a-z0-9-]{1,80}$/.test(command) || /^\/neuroflow:tasks --agent [a-z0-9][a-z0-9-]{0,99}$/.test(command)
+
+/**
+ * The request this session runs now: the oldest one for this very project (a window opened outside a project names
+ * none, and is offered instead), an auto command, asked within AUTO_MAX_AGE_MS, not yet handled here.
+ */
+export const autoRequest = (pending: readonly NfAppRequest[], handled: readonly string[], root: string | null, nowMs: number): NfAppRequest | null => {
+  if (root === null) return null
+  const ready = pending.filter(request => !handled.includes(request.id) && isAutoCommand(request.command)
+    && request.project !== null && folderKey(request.project) === folderKey(root) && nowMs - request.at <= AUTO_MAX_AGE_MS)
+  return ready.sort((a, b) => a.at - b.at)[0] ?? null
+}
+
 /** The band's item for a request: `app asks: {command}` (the band's mark ◌ goes before it), `(+N)` when more wait. */
 export const requestText = (request: NfAppRequest, more: number): string => `app asks: ${request.command}${more > 0 ? ` (+${more})` : ''}`
 
@@ -181,14 +204,15 @@ export const statusLine = (id: string, status: 'taken' | 'dismissed', nowMs: num
   JSON.stringify({ id, at: new Date(nowMs).toISOString(), status, by: 'mod' })
 
 /**
- * Records the request's new status through `app.py mark`, which appends one line to requests.jsonl under the lock the
+ * Records the request's new status through `app.py mark` (with `ifPending`, only while no session has settled it:
+ * 'present' then means another session or the app got there first), which appends one line to requests.jsonl under the lock the
  * server's own appends take: the file system API here has no append, and a read-and-rewrite could drop a request the
  * app adds at the same moment. 'present' means the request is no longer in the file (compacted away). Never throws;
  * 'failed' when the script could not run or write.
  */
-export const markRequest = async (io: NfIo, home: string, id: string, status: 'taken' | 'dismissed'): Promise<'written' | 'present' | 'failed'> => {
+export const markRequest = async (io: NfIo, home: string, id: string, status: 'taken' | 'dismissed', ifPending = false): Promise<'written' | 'present' | 'failed'> => {
   try {
-    const run = await runScript(io, APP_SCRIPT, ['mark', '--id', id, '--status', status, '--by', 'mod', '--home', home, '--json'],
+    const run = await runScript(io, APP_SCRIPT, ['mark', '--id', id, '--status', status, '--by', 'mod', ...(ifPending ? ['--if-pending'] : []), '--home', home, '--json'],
       { timeoutMs: APP_TIMEOUT_MS.mark })
     return run.exitCode === 0 ? 'written' : run.exitCode === 1 ? 'present' : 'failed'
   } catch {

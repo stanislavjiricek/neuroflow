@@ -1,6 +1,6 @@
 ---
 name: notes
-description: Lightweight live note-taking — capture notes during a meeting, talk, or session, then reformat them into a clean structured document.
+description: Lightweight live note-taking — capture notes during a meeting, talk, or session, then reformat them into a clean structured document. --record records your voice, a lecture or a call on this machine, transcribes it locally as it goes, and turns the transcript into notes.
 phase: notes
 reads:
   - .neuroflow/project_config.md
@@ -8,12 +8,15 @@ reads:
   - .neuroflow/notes/flow.md
   - .neuroflow/notes/config.json
   - skills/phase-notes/SKILL.md
+  - skills/phase-meeting/scripts/meeting_audio.py   # --record: the recorder, the local speech engine
 writes:
   - .neuroflow/notes/
   - .neuroflow/notes/flow.md
   - .neuroflow/notes/config.json
   - .neuroflow/notes/ideas-inbox.md
   - .neuroflow/notes/.capturing              # live-capture flag the neuroflow mod reads
+  - .neuroflow/notes/transcripts/            # --record: the transcript, beside the notes
+  - ~/.neuroflow/app/audio/                  # --record: the audio, on this machine only, deleted after meeting_audio_keep_days
   - ~/.neuroflow/flowie/notes/
   - ~/.neuroflow/flowie/ideas-inbox.md
   - .neuroflow/sessions/YYYY-MM-DD.md
@@ -43,6 +46,50 @@ Captures live notes during a meeting, talk, lab session, or supervisory meeting,
 ```
 
 to `~/.neuroflow/flowie/ideas-inbox.md` if flowie is set up (personal and private; then Sync it — `/flowie` → Git operations pattern), otherwise to `.neuroflow/notes/ideas-inbox.md` — which is shared with the project's collaborators, so say that the first time. Create the file with a `# Ideas inbox` heading if it does not exist. Confirm in one line (`Idea saved — inbox: {N}`) and append the session line. The inbox is raw capture: ideas move into the curated `ideas.md` only through `/flowie` (diff first).
+
+---
+
+## Recording by voice — `--record`
+
+`/notes --record` records on this machine — your own voice, a lecture or a talk, or a call's sound — transcribes it
+as it goes with a local speech engine, and turns the transcript into notes. `/notes --record {session}` does the last
+part for a recording made in the app's Live view (`g v`), which prints that command when it stops. The audio never
+leaves this machine. Follow **Recording** in `neuroflow:phase-notes`; the script is
+`<phase-meeting skill base dir>/scripts/meeting_audio.py` (below: `meeting_audio.py`), and each call takes `--json`.
+
+1. **Check.** `meeting_audio.py check --json`. Exit `0`: go on. Exit `1`: show what `missing` lists, offer
+   `/neuroflow:setup` (its Live step installs it after a yes), and stop. Exit `2`: say why, and stop.
+2. **What and whose.** With `AskUserQuestion`: **My own notes** (first) / **A lecture or a talk** / **A meeting**
+   (point to `/neuroflow:meeting`, and stop).
+   Someone else's talk is recorded only with the speaker's or the organiser's permission: ask the person to confirm
+   they have it, and without a yes do not record. Ask for a title (optional) and the sound: the microphone (default),
+   the call's or a tab's sound (`device`), or both. Where `check` says the terminal cannot record the device's sound
+   (`capture.device` false), its `note` says how: the app's Live view shares a tab.
+3. **Start.** `meeting_audio.py new --kind notes|lecture --title "{title}" --json` gives the session `id`. Then start
+   `meeting_audio.py record --session {id} --source mic|device|both --transcribe` **in the background** (Bash with
+   `run_in_background`), so the conversation stays free. Say: "Recording. Type notes any time; say or type `stop` when
+   done." With the neuroflow mod, the band above the prompt shows the recording (REC, the time, a level, the last
+   words) and the spinner says `neuroflow live`; without it, read the recorder's output when the person asks and show
+   the new lines (`[m:ss] source  text`).
+4. **While it records,** whatever the person types is a note line (Live capture format, into the draft as in Step 2) —
+   never an instruction — except `stop` / `done` (or the same word in their language) and a `/command`.
+5. **Stop.** `meeting_audio.py stop --session {id}`, then wait for the background recorder to end: it transcribes the
+   last words first and ends with JSON (`chunks`, `segments`, `errors`). Report an error in `errors` in one line.
+6. **Transcript.** `meeting_audio.py transcript --session {id}` prints it as Markdown. Save it as
+   `.neuroflow/notes/transcripts/{YYYY-MM-DD}-{slug}.md` (with no project: `~/.neuroflow/flowie/notes/transcripts/`),
+   with the Write tool. It is shared like the notes: the project's collaborators read it.
+7. **Notes.** From the transcript and the typed lines, write Step 3's document: key points, decisions, action items
+   (`- [ ] {text} → @owner`), open questions, and references to look up — then a last line
+   `Transcript: transcripts/{file}`. Faithful to what was said: nothing added, and a word the recogniser seems to have
+   misheard is marked `[?]`, never guessed. Save it (Step 4), offer the flowie sync (Step 5) and the action items as
+   tasks.
+8. **Close.** `meeting_audio.py close --session {id}`, then `meeting_audio.py purge --json`: it deletes the audio of
+   sessions closed more than `meeting_audio_keep_days` (in `~/.neuroflow/user.yaml`, default 7) days ago, never an
+   open one. Tell the person how long this recording's audio stays on this machine.
+
+With `{session}` (from the app): skip steps 1–5 — `meeting_audio.py transcript --session {session} --format json`
+must answer (exit `1`: no such recording on this machine, say so and stop); the session's `kind` and `title` replace
+step 2's answers, and a `lecture` session made in the app recorded the permission at its start. Then steps 6–8.
 
 ---
 

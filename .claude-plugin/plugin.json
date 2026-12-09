@@ -1,6 +1,6 @@
 {
   "name": "neuroflow",
-  "version": "0.2.37",
+  "version": "0.2.40",
   "description": "Your team's shared memory, inside Claude Code: a complete research system for neuroscience teams, from hypothesis to publication, with project memory, research-integrity rules, and an optional mod for live project views and guard-rails. Supports EEG, iEEG, fMRI, eye tracking, ECG and other modalities.",
   "author": {
     "name": "Stanislav Jiricek"
@@ -76,6 +76,16 @@
         "off"
       ],
       "default": "on"
+    },
+    "app_requests": {
+      "type": "string",
+      "title": "Requests from the app",
+      "description": "run: a question or a task you send from your own app window to this project's live session runs here at once, as if you typed it (once the session is idle; one session only). offer: the band offers it and you send it.",
+      "options": [
+        "run",
+        "offer"
+      ],
+      "default": "run"
     }
   },
   "mcpServers": {

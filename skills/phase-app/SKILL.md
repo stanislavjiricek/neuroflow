@@ -329,7 +329,7 @@ top like the current phase, the last day's runs counter-clockwise and the next d
 | `POST /api/meetings/series` `{level, slug?, name, weekday, time, interval, duration, location, agenda_template, starts?, until?}` | a series added to `meetings/config.json` or one updated (`meeting_series.py define`): only the keys it names change |
 | `GET /api/meetings/detail?level=&file=` | the agenda as stops (`u{line}` updates, `t{line}` tensions, `a{line}` open action items) read with `meeting_close.py`'s parsers, each named task with its column now; this meeting's tensions from the level's one list (`meeting_tensions.py for_meeting`: stops `t-xxxxxxxx`, `entry: true`, in the agenda's Tensions round or a round of their own when the agenda has none), the level's `parked` tensions, `people` (the hive's `members.md`: handle and name, for the owner select); notes, decisions |
 | `GET /api/meetings/live?level=&file=` | a hive meeting's live events, merged: who is in it (`here`), the `presenter` and their `position`, notes, actions (with the task made from each), decisions, an older app's live tensions, `made` (every task made from an item: a tension can end in several), `outcomes` (per tension: its tasks, and the decisions and actions said about it, `of`), `settled` (per tension: the outcome settled live), `made_by` (per task: the event that recorded it and its maker, who may take it back), `undone` (how many lines were taken back; a taken-back line and its task record are left out of everything else), `task_info` (each made task as its board has it now: level, title, owner, column, or `missing`), and the live-sync consent |
-| `POST /api/meetings/live` `{level, file, kind, text?, of?, item?, on?, outcome?}` | one event (`join`, `leave`, `note`, `action`, `decision`, `goto`, `present`, `start`, `end`, `outcome`, `undo`) in the person's own `app/live/{meeting}/{handle}.jsonl`, through the sync engine (category `live`). `outcome` settles the tension `of` (`decision` with its `text`, `tasks`, `info`, `open`): the newest one counts, and the close confirms it (#297). `undo` takes back one of the person's own lines (`of`: its event id; 403 for another's, 409 twice); a task the line made moves to the hive's `archive` through `tasks.py move`, never deleted (`archived`). `of`: the tension (or agenda stop) an action or decision was said about. An `action` with an owner (`→ @handle`) becomes that person's task at once, in the hive's inbox (`task`, or `task_error`); a `tension` is a line of the level's list, as `POST /api/meetings/tension` |
+| `POST /api/meetings/live` `{level, file, kind, text?, of?, item?, on?, outcome?}` | one event (`join`, `leave`, `note`, `action`, `decision`, `goto`, `present`, `start`, `end`, `outcome`, `undo`; by voice: `digest`, `recording`, `consent` with `text: yes|no` and an optional `who`, `heard` with `who` and `how: voice-profile|introduced|addressed`) in the person's own `app/live/{meeting}/{handle}.jsonl`, through the sync engine (category `live`). `outcome` settles the tension `of` (`decision` with its `text`, `tasks`, `info`, `open`): the newest one counts, and the close confirms it (#297). `undo` takes back one of the person's own lines (`of`: its event id; 403 for another's, 409 twice); a task the line made moves to the hive's `archive` through `tasks.py move`, never deleted (`archived`). `of`: the tension (or agenda stop) an action or decision was said about. An `action` with an owner (`→ @handle`) becomes that person's task at once, in the hive's inbox (`task`, or `task_error`); a `tension` is a line of the level's list, as `POST /api/meetings/tension` |
 | `POST /api/meetings/tension` `{level, file?, text?, series?, draft?, action?, id?}` | the level's one list of tensions, through `meeting_tensions.py` (`neuroflow:phase-meeting` → Tensions: one list): `add` (default) for the meeting `file`, a `series`, or parked (`draft: true`); `park` and `bring` (to `file`) a tension by its `id`. A shared screen may only add |
 | `POST /api/meetings/task` `{level, file, item?, task_level, title, owner?, due?, column?, meeting_item?, meeting_note?}` | a task from a meeting item, through `tasks.py add`, with `source: {level}:meetings/{file}` so the close finds it. A hive meeting's task goes to that hive's inbox whatever `task_level` and `column` say; elsewhere to `ready` when it has an owner, else `inbox`. A new hive task waits for the push |
 | `POST /api/meetings/close` `{level, file, write?, done?, back?, decisions?, project?, tensions?}` | a dry run by default, with `tensions`: every tension of this meeting with the tasks and decisions it came to, and their `task_info`. `tensions: [{id, outcome, text?}]` gives each an outcome (`decision` with its words unless one was said live, `tasks`, `info`, `open`); a tension the request leaves out keeps the outcome settled live, each tension carries it as `settled`. An older app's live `t:` line joins the level's `tensions.md` at the write, as its author's, and is ticked or carried like the others (#298). With `write: true`: the live events go into the file, `meeting_close.py` writes the action items as tasks and stamps `closed:`, each tension's outcome is ticked in the level's list (`open` carries it to the series' next meeting), `tasks.py` moves the reported tasks the person picked (`done`, `back` to active), and with `decisions: true` the decisions become new lines of the project's `reasoning/general.jsonl`. It never pushes: `push` lists the levels whose files wait for `POST /api/push` with `confirm: true` |
@@ -363,6 +363,65 @@ top like the current phase, the last day's runs counter-clockwise and the next d
   `app_sync.MEETING_EVERY`), so a line someone pushes reaches the projector within seconds.
 - **Import from a meeting-notes connector** (Claude Meetings) stays in the prose (`/meeting --notes`): the app has no
   connector of its own.
+
+## Live: notes by voice (area `audio`)
+
+`scripts/app_area_audio.py` adds the Live view (`g v`, never on a shared screen): the browser records the microphone
+(`getUserMedia`, echo cancellation on, gain control and noise suppression off) and a call's or a tab's sound
+(`getDisplayMedia`), each through an AudioWorklet (a same-origin file: the CSP allows no `blob:` script) into its own
+chunker — the same one as `meeting_audio.py`'s: a chunk ends at the first 0.3 s pause after 1.5 s, or at 20 s, a pause
+being a frame within 8 dB of the room's noise floor — brought to 16 kHz and POSTed as a WAV. The server keeps every
+chunk on this machine through `meeting_audio.py` (`neuroflow:phase-meeting` → Audio) and a background transcriber
+turns it into text at once with the local engine `check` found (warmed when a session starts); each transcribed chunk
+raises an `audio` event, and the view shows the line. Nothing leaves the machine; `/neuroflow:notes --record {session}`
+turns a recording into notes.
+
+| Route | What |
+|---|---|
+| `GET /api/audio/check` | `meeting_audio.py check`: ready, the engine, what is missing with its command and size, the capture backends, advice. Never a download |
+| `POST /api/audio/session` `{kind: notes\|lecture\|meeting, title?, level?, meeting?}` | a new session (`id`); the engine starts loading. A `meeting` names a hive meeting (`level`, `meeting`: its file; 400 without, 404 for no such file): its recording gets the extractor and the speaker labels |
+| `POST /api/audio/chunk` `{session, source: mic\|device, start, wav}` | one chunk, `wav` the base64 of a 16 kHz mono 16-bit WAV of at most 20 s (413 beyond); 404 an unknown session, 409 a closed one |
+| `GET /api/audio/session?id=` | the session, its chunk count, `behind` (chunks waiting), `busy`, the engine's last `error`, `stopping`, and its last 500 lines |
+| `POST /api/audio/stop` `{session}` | the session closes once its last chunk is transcribed (an `audio` event with `closed`) |
+| `POST /api/audio/consent` `{session, how: tap\|voice\|recording-start, answer: yes\|no, who?}` | one person's own answer, kept in `session.json`; a `tap` is always the person at this window, whatever `who` says |
+| `GET /api/audio/live?id=` | a meeting recording's extractor state (`meeting_live.py state`): the digest, the proposals with their status, the points, the last question addressed to neuroflow, the participants named, and the extractor's `busy` and last `error` |
+| `POST /api/audio/proposal` `{session, id, action: accept\|dismiss, text?, owner?, due?}` | a person's answer on a proposal. `accept` writes it as the live line it stands for, through `POST /api/meetings/live` (a task as an `action` with `→ @owner due:`, which makes the task at once; a decision; a tension's `outcome`; a new tension; the next item as `goto`; a spoken consent as `consent` with `who`), so `undo` works for it; 409 when it was answered already |
+
+| `POST /api/audio/command` `{wav \| text, mode: wake\|command\|confirm, asked?}` or `{warm: true}` | one spoken command: the clip is transcribed in memory and dropped (nothing is written), then read by one persistent command reader per app (`meeting_live.py`'s `CommandReader`, a small model, no tools) against the meetings that can be started, the series' dates of the next two weeks, the levels and whether a project is open. In `wake` mode a clip without a name that sounds like "neuroflow" answers at once with no model call; `candidate` with `addressed: false` is a mere mention. Answers the reading (`intent`, `meeting` / `series` / `new`, `text`, `answer`, `say`, `consent`, `lang`) and what was `said`; a meeting the model names that is not listed is refused. `warm` starts the reader's process and loads the speech engine |
+| `POST /api/audio/answer` `{text, lang?, session?}` | a question asked aloud, answered by one warm answering session per app and project folder (`meeting_live.py`'s `Answerer`: a small model with Read, Glob and Grep only, in the project, the flowie and this window's hives; it writes nothing). With `session` (the recording it was asked in) the meeting's last lines, its participants and who records go with it. `{answer, say, ms, thread}`: `answer` for the screen, `say` its first sentences without markdown (`meeting_audio.speakable`); the question and answer are kept as a flowie thread (`via: voice`). `warm` on `/api/audio/command` starts this session too. 409 `model` when the model failed |
+| `POST /api/audio/say` `{key? \| text?, lang?}` | a sentence in a local voice: a prepared phrase (`key`, from the bank: at once) or any sentence (`text`, rendered now) by the installed Piper voice for the language; `{wav: base64, voice, from}`. 404 `no-voice` when none speaks that language: the browser's own local voice speaks it then |
+| `POST /api/meetings/new` `{level, title, date?, time?}` | a one-off meeting with an empty agenda (`meeting_series.py new`); one of that name there already is opened, never overwritten |
+
+**neuroflow live's ring.** `views/live/Orb.tsx` puts a small ring above *Ask Claude* in every private window; a press
+or `m` opens the large ring over the view and listens for one command (`views/live/voice.ts`). Live repeats the
+reading's `say` sentence out loud and waits for a yes (said: a `confirm` clip; or tapped: Yes / No, `y` / `n`), then
+the room's consent for a recording, and acts through the routes the app already has: a meeting opened (or written)
+and recorded, notes started, `next` and take-back sent to the meeting view, the recording ended. A question goes to
+`POST /api/audio/answer` and its `say` is spoken while the whole answer is shown; work in a project goes to the live
+session (`POST /api/ai/session`), where the mod runs it at once (commands/app.md → The bridge). A command ends when
+the speaker has stopped (`lib/audio.ts` `UTTERANCE`: a 1.4 s pause, not the meeting chunks' 0.3 s); the name alone
+and a pause opens the ring and listens for the rest. While an answer is spoken the microphone listens for the name in
+short pieces (wake mode, no model call without a candidate); the name said, the ring pressed or `Esc` stops the voice
+at once, and what came with the name is the next command — words that are mostly the voice's own sentence are its
+echo and ignored. In a meeting this window records, a question the extractor marks as put to neuroflow is answered
+out loud once (`POST /api/audio/answer` with the recording's `session`). The transcript column joins one voice's
+pieces into turns (`turns`, as `meeting_audio.py` does for the transcript files). The wake phrase is a per-machine
+switch kept by the browser (`nf.live.wake`), off by default, paused while the person types and while the window is
+hidden; mentions that were not commands are counted.
+The audio is played through Web Audio (`decodeAudioData`), so the CSP needs no `blob:` or `data:` media.
+
+**A meeting by voice.** The meeting's Voice panel records the room through the same chunker; for a `meeting` session
+the server runs `meeting_live.py`'s extractor in a background thread (one persistent `claude -p` session per
+recording, a small model, no tools) after each transcribed chunk, and `meeting_voices.py` labels who spoke when the
+speaker model is installed — a person's handle where their own consented voice profile matches, else `S1`, `S2`.
+Each tick's digest bullets become `digest` live events of the person recording, and a person named by their profile
+or by a name said in the room becomes a `heard` event: both sync through the hive like every live line (`app_live`).
+`recording` (on/off) shows REC on every screen of the meeting; `consent` is each person's own yes or no (a tap in
+their own app, or a spoken answer the recording window heard, with `who`). The close writes the transcript per person
+(`meetings/transcripts/{meeting}/`, after `pii_scan.py`; `transcripts` in its answer) and grows the voice profiles of
+the people who consented (`learned`). The audio and the proposals nobody answered stay on the recording machine.
+
+A shared screen may read a session but gets 403 on every write.
 
 ## Team (area A6)
 

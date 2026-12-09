@@ -20,11 +20,12 @@
 </div>
 
 <a id="whats-new"></a>
-## What's new in 0.2.37
+## What's new in 0.2.40
 
-- **Meetings settled live** — in a team meeting each tension gets its outcome the moment the group agrees, and any line said by mistake can be taken back (its task goes to the archive); the agenda reads round by round, in large type for the room ([`/meeting`](commands/meeting.md), [`/app`](commands/app.md))
-- **glia hands a failed script to Claude** — a script rule's `on_failure` starts one capped Claude Code run with the error and the log, under the same limits and safety rules; a job it finishes is marked for your review ([`/glia`](commands/glia.md))
-- **0.2.36: updates in one key** — when a newer neuroflow is out, the band says so and `u` installs it, reloads and starts [`/migrate`](commands/migrate.md)
+- **neuroflow live listens** — press the ring above Ask Claude (or `m`), or say "neuroflow, …", and speak: start a meeting, notes, the next item, a question to the team's memory, or work for Claude in the project; it says the command back in your language and acts only on your yes ([`/app`](commands/app.md))
+- **Quick spoken answers** — a question is answered in a few plain sentences in seconds, in a meeting too ("neuroflow, who is speaking?"); say "neuroflow" again to stop it, and a question or task you send from the app runs in your Claude Code session at once
+- **0.2.39: meetings by voice** — the room transcribed on your machine, proposals written only on a yes, who spoke, and a transcript per person at the close ([`/meeting`](commands/meeting.md))
+- **0.2.38: notes by voice** — record yourself, a lecture or a call, and the words appear as you speak; `/notes --record` turns them into notes ([`/notes`](commands/notes.md))
 
 Every earlier release is in the [changelog](https://stanislavjiricek.github.io/neuroflow/changelog/).
 

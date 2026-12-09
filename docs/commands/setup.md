@@ -62,6 +62,16 @@ If configuring:
 
 See the [integrations guide](../integrations.md#custom-llm-gateways) for the launch command and caveats.
 
+### Step 4b — Live: voice (optional)
+
+[neuroflow live](notes.md#recording-by-voice-record) records and transcribes on this machine. The wizard checks what
+this machine has (`meeting_audio.py check`) and, if something is missing, lists it with its size and asks once:
+*Install now* or *Not now*. On yes it installs one piece at a time, saying each command first: the speech engine
+(`sherpa-onnx`, about 30 MB, with pip in the Python neuroflow uses) and its models (about 490 MB, downloaded from the
+sherpa-onnx releases on GitHub into `~/.neuroflow/app/models/`). Extras — the terminal recorder, a call's sound from the
+terminal, more languages — are listed and installed only when you ask. Nothing else in neuroflow needs this; skip it
+freely.
+
 ### Step 5 — Save settings
 
 Non-secret settings are saved to `~/.neuroflow/integrations.json` (global) or `.neuroflow/integrations.json` (per-project override):

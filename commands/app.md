@@ -158,6 +158,12 @@ when it grows past 256 KB.
   session starts, when a turn ends, and every 5 seconds while no turn runs. **Enter** (after `^X Tab`, which gives the
   band the keys) puts the command in the prompt for the person to send — it never runs it — and records the request
   `taken` through `app.py mark`; **x** records `dismissed`. Either way no other session offers it again.
+- **The person's own question or task runs on its own** with the mod's `app_requests: run` (the default): a
+  `/neuroflow:app --ask {thread}` or `/neuroflow:tasks --agent {slug}` request whose `project` is this project's folder,
+  asked within the last ten minutes, runs as its own turn once no turn runs, as if the person had typed it. The mod
+  claims it first with `app.py mark --id {id} --status taken --if-pending --json` (exit 0 claimed; 1 another session or
+  the app settled it first, or it is gone: run nothing; 2 an error: the band offers it instead), so one session runs
+  it. Every other request is offered as above; with `app_requests: offer`, all of them are.
 - **Without the mod**, nothing reads the file on its own. When the person says the app asked for something, read the
   file's pending requests for this project and offer them; once one is run or turned down, record it with
   `app.py mark` as above.

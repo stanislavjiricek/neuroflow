@@ -15,6 +15,8 @@ export type NfOptions = {
   citations: boolean
   /** on: the spinner alternates Claude Code's words with neuroscience verbs. off: the spinner is left alone. */
   neuroVerbs: 'on' | 'off'
+  /** run: the person's own question or task from the app runs in this session at once. offer: the band offers it. */
+  appRequests: 'run' | 'offer'
 }
 
 const pick = <T extends string>(value: unknown, allowed: readonly T[], fallback: T): T =>
@@ -26,6 +28,7 @@ export const readOptions = (options: PluginOptions): NfOptions => ({
   band: pick(options.band, ['off', 'quiet', 'normal'] as const, 'quiet'),
   citations: options.citations === true,
   neuroVerbs: pick(options.neuro_verbs, ['on', 'off'] as const, 'on'),
+  appRequests: pick(options.app_requests, ['run', 'offer'] as const, 'run'),
 })
 
 /** True when a guard may actually deny (never in observe mode). */

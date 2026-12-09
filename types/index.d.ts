@@ -97,6 +97,29 @@ export type NfLiveMeeting = {
   view: NfLiveMeetingView
 }
 
+/** A terminal recording in progress (meeting_audio.py record → ~/.neuroflow/app/audio/live.json), for the band. */
+export type NfLiveRecording = {
+  session: string
+  kind: string
+  title: string | null
+  state: 'recording' | 'transcribing'
+  /** Seconds since the recording started, when the file was written. */
+  elapsed: number
+  /** The file's `updated`, ms since the epoch. */
+  updated: number
+  /** The loudest source's level, dBFS. */
+  level: number
+  /** The last line heard. */
+  last: string
+  segments: number
+}
+
+/** neuroflow live's band: the recording (null when none) and the pulse's frame. */
+export type NfLiveAudio = {
+  recording: NfLiveRecording | null
+  frame: number
+}
+
 /** One glia rule's state on this machine (glia.py status: active, unapproved, changed, paused, other-host, …). */
 export type NfGliaRule = { id: string; state: string; detail: string; runsOn: string | null }
 
@@ -589,6 +612,10 @@ declare module 'claude-code' {
       /** The nf-glia pane's data, from glia.py status --json (null until /neuroflow:glia opened it). */
       gliaPane: NfGliaPane | null
       // </feature:glia>
+      // <feature:live>
+      /** A terminal recording in progress, for the band and the spinner (features/live.tsx). */
+      liveAudio: NfLiveAudio
+      // </feature:live>
       // <feature:meeting>
       /** The meeting /neuroflow:meeting --live runs, while its nf-meeting pane is open (null otherwise). */
       liveMeeting: NfLiveMeeting | null

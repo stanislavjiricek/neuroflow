@@ -17,6 +17,7 @@ Distinct from [`/notes`](notes.md), which captures unstructured live input. `/me
 | `--tension "text"` | Note something to discuss: at the next meeting, a meeting or series you name, or parked for later |
 | `--notes <slug>` | Take live notes straight into the meeting file (`a:` action items, `d:` decisions, `t:` tensions); optionally import the summary and action items from a meeting-notes connector |
 | `--live <slug>` | Run the meeting live: notes, the agenda item by item (`next`), and action items written as tasks at once; one push question at the end |
+| `--live <slug> --record` | The same by voice: the room is transcribed on this machine, and what was said comes back as proposals you accept with `y` ([By voice](#a-meeting-by-voice)) |
 | `--view <slug>` | Display meeting file with linked task statuses inline |
 | `--list` | List meetings at the current level — next upcoming and not-yet-closed first, then the coming dates of every series |
 | `--cancel <series> <date> ["reason"]` | Cancel one date of a recurring series; `--restore` brings it back |
@@ -51,6 +52,35 @@ Every tension of a level is one line of its `meetings/tensions.md`, whoever adde
 - **Parked** (`[draft]`): waits for no meeting until someone brings it to one (in the app: **Bring here**).
 - **At the close** every tension gets its outcome: a decision, tasks, information only, or *stays open*, which carries it to the next meeting. A meeting closed without an outcome for a tension passes it on the same way.
 - Two people adding a tension at once never conflict: the file merges line by line (`merge=union`).
+
+## A meeting by voice
+
+`/meeting --live <slug> --record`, or **Record this meeting** in the app's meeting view, runs the meeting with neuroflow
+live listening. In the app you can also just say it: press the ring above *Ask Claude* (or `m`) and say "start the
+lab meeting" — it finds that meeting (or a series' date), or creates a new one with an empty agenda, asks everyone's
+consent and starts recording ([`/app`](app.md#talk-to-neuroflow)).
+
+- **Everyone agrees first.** Nothing is recorded until everyone in the room has said yes. Each person's answer is a
+  line of the meeting (in the app, a tap in their own window, or a yes said aloud); a person who says no is left out
+  of the transcript and still counts as present.
+- **Transcribed here.** The speech is transcribed on the recording machine by a local engine
+  ([`/setup`](setup.md) installs it); the audio never leaves it and is deleted a week after the meeting (your
+  `meeting_audio_keep_days`).
+- **Proposals, never silent writes.** Every few seconds a small, fast model reads the new lines with the agenda, the
+  roster and the tensions, and proposes what to write: a task with an owner and a date, a decision, a tension's outcome,
+  a new tension, the next item. Nothing is written until someone says yes (`y` on the first, `n` to drop it); an
+  accepted line is the same as a typed one, so **undo** takes it back. A task without a clear owner asks who.
+- **Three columns in the app:** the transcript as it is heard, *what is happening* (a few bullets under each agenda
+  item), and *actionable* (the proposals). The bullets and every accepted line sync through the hive like a typed
+  line, so the others see the tasks and decisions in their own app a little later.
+- **Who spoke.** Voices are told apart within the meeting (S1, S2), and a name said in the room names one; the people
+  heard join the meeting's participants.
+- **Voice profiles, only if you ask.** Your voice is recognised across meetings only with your own consent file in the
+  hive (`consents/voice-profile/{you}.md`), written by you or from your own spoken yes. The profile — voice
+  embeddings, never audio — stays on the machines that record and is deleted when you withdraw.
+- **At the close,** the transcript is written per person into `meetings/transcripts/{meeting}/` at the meeting's level,
+  after a check for personal data (a line with an email or a participant ID reads `[removed: …]`), and joins the
+  meeting's one push question.
 
 ## Meeting levels
 

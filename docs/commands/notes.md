@@ -116,12 +116,44 @@ Saves one line — date, time, active phase and your text, verbatim — to an id
 
 ---
 
+## Recording by voice — `--record`
+
+```
+/neuroflow:notes --record
+```
+
+Records your own dictation, a lecture or a talk, or a call's sound **on this machine**, transcribes it as it goes with
+a free local speech engine (any of 25 European languages, detected line by line, mixed freely), and turns the
+transcript into notes: key points, decisions, action items, open questions and references to look up. Nothing is sent
+anywhere to be transcribed.
+
+- **Set it up once** with [`/setup`](setup.md) (its *Live* step checks this machine and offers to install the speech
+  engine and its model, about 520 MB, after your yes). [`/doctor`](doctor.md) says whether it is ready.
+- **While it records,** type notes as usual: they join the transcript by time. Say or type `stop` to end. With the
+  [mod](../concepts/mods.md), the band above the prompt shows the recording — a pulsing ring, `REC` and the time, a
+  level, the last words heard — and Claude Code's spinner says `neuroflow live`.
+- **In the app,** the *Live* view (`g v`) records from the browser: the microphone, a call's tab or both, with the
+  transcript arriving line by line (usually within half a second of a pause). When you stop, it shows
+  `/neuroflow:notes --record {session}`, which turns that recording into notes.
+- **Someone else's talk** is recorded only after you confirm you have the speaker's (or the organiser's) permission.
+- **Where things go:** the audio stays in `~/.neuroflow/app/audio/` on this machine and is deleted 7 days after the
+  recording ends (`meeting_audio_keep_days` in `~/.neuroflow/user.yaml`); the transcript is saved beside the notes in
+  `.neuroflow/notes/transcripts/` and shared like them.
+
+| Platform | Microphone | A call's sound |
+|---|---|---|
+| Windows | app and terminal | app (a tab or the screen), terminal with an x64 Python |
+| Linux | app and terminal | app (a tab), terminal (the PulseAudio/PipeWire monitor) |
+| macOS | app and terminal | app (a tab), or a virtual audio device you install |
+
+---
+
 ## Files read and written
 
 | Direction | Files |
 |---|---|
 | Reads | `.neuroflow/project_config.md`, `.neuroflow/flow.md`, `.neuroflow/notes/flow.md`, `.neuroflow/notes/config.json` |
-| Writes | `.neuroflow/notes/` (draft, final note, `ideas-inbox.md`), `.neuroflow/notes/flow.md`, `~/.neuroflow/flowie/notes/` and `~/.neuroflow/flowie/ideas-inbox.md` (if flowie is set up), `.neuroflow/sessions/YYYY-MM-DD.md` |
+| Writes | `.neuroflow/notes/` (draft, final note, `ideas-inbox.md`, `transcripts/`), `~/.neuroflow/app/audio/` (`--record`: the audio, this machine only), `.neuroflow/notes/flow.md`, `~/.neuroflow/flowie/notes/` and `~/.neuroflow/flowie/ideas-inbox.md` (if flowie is set up), `.neuroflow/sessions/YYYY-MM-DD.md` |
 
 ---
 

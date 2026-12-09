@@ -194,6 +194,18 @@ class BridgeFileTest(unittest.TestCase):
     def test_mark_of_an_unknown_request(self) -> None:
         code, result = self.run_app("mark", "--id", "r-nope", "--status", "dismissed")
         self.assertEqual((code, result["marked"]), (1, False))
+        code, result = self.run_app("mark", "--id", "r-nope", "--status", "taken", "--if-pending")
+        self.assertEqual((code, result["why"]), (1, "gone"))
+
+    def test_only_one_session_claims_a_request(self) -> None:
+        self.server.append_request(self.home, {"id": "r-2", "at": self.server.utc_iso(), "command": "/neuroflow:app --ask t-1",
+                                               "context": "c", "project": None, "status": "pending"})
+        code, result = self.run_app("mark", "--id", "r-2", "--status", "taken", "--by", "mod", "--if-pending")
+        self.assertEqual((code, result["marked"], result["status"]), (0, True, "taken"))
+        code, result = self.run_app("mark", "--id", "r-2", "--status", "taken", "--by", "mod", "--if-pending")
+        self.assertEqual((code, result["marked"], result["why"]), (1, False, "settled"), "the second session runs nothing")
+        self.assertEqual([r["status"] for r in self.lines()], ["pending", "taken"])
+        self.assertFalse((self.server.app_dir(self.home) / "requests.lock").exists(), "the lock is released")
 
     def test_concurrent_writers_lose_no_line(self) -> None:
         import threading

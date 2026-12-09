@@ -67,9 +67,15 @@ import app_sync  # noqa: E402
 from app_data import DataError, script  # noqa: E402
 
 KINDS = ("join", "leave", "note", "action", "decision", "tension", "goto", "present", "start", "end", "task",
-         "outcome", "undo")
-TEXT_KINDS = ("note", "action", "decision", "tension")
+         "outcome", "undo", "digest", "recording", "consent", "heard")
+# neuroflow live by voice: `digest` (what is happening, from the person recording), `recording` (on/off: REC on every
+# screen), `consent` (yes/no: a person's own answer to the recording; a spoken yes heard by the recording window carries
+# `who` and `how: voice`), `heard` (a person the recording heard: `who`, a handle or a name, and `how` — their own voice
+# profile, or a name they introduced themselves with or were addressed by)
+TEXT_KINDS = ("note", "action", "decision", "tension", "digest", "consent")
 HANDLE_RE = re.compile(r"^[A-Za-z0-9-]{1,39}$")
+HEARD_HOW = ("voice-profile", "introduced", "addressed")
+NAME_HEARD_RE = re.compile(r"^@?[\w .'-]{1,80}$", re.UNICODE)  # a handle or a person's name, one line
 STOP_RE = re.compile(r"^(?:[uta]\d{1,5}|t-[0-9a-f]{8})$")  # an agenda line, or a tension of tensions.md
 TENSION_RE = re.compile(r"^t-[0-9a-f]{8}$")
 OUTCOMES = ("decision", "tasks", "info", "open")
@@ -339,6 +345,22 @@ def occurrence_write(app, ctx, query, body) -> dict:
         return ms.set_date(lv.root, series, day, body.get("location"), body.get("time"))
 
     return series_call(app, lv, f"meeting: {action} {str(series)[:80]} {str(day)[:10]}", call)
+
+
+def new_write(app, ctx, query, body) -> dict:
+    """A one-off meeting at a level (meeting_series.py new): `meetings/{date}-{slug}.md` with an empty agenda; one of
+    that name already there is opened, never overwritten. neuroflow live's "start the meeting X" when X is new."""
+    if ctx.screen:
+        raise DataError(403, "not on a shared screen: start a meeting from your own window")
+    lv = writable_level(app, ctx, body.get("level"))
+    for name in ("title", "date", "time", "location"):
+        if body.get(name) is not None and not isinstance(body.get(name), str):
+            raise DataError(400, f"{name} must be text")
+    day = body.get("date") or now_local(app).date().isoformat()
+    title = body.get("title")
+    return series_call(app, lv, f"meeting: new {str(title)[:80]}",
+                       lambda ms: ms.new_meeting(lv.root, title, day, body.get("time"), lv.kind,
+                                                 location=body.get("location")))
 
 
 def series_write(app, ctx, query, body) -> dict:
@@ -743,7 +765,7 @@ def read_live(lv: app_data.Level, path: Path) -> list[dict]:
             event = {"id": f"{log.stem}:{n}", "by": log.stem, "at": str(row.get("at") or ""), "kind": row["kind"]}
             if isinstance(text, str):
                 event["text"] = text[:TEXT_MAX]
-            for name in ("item", "of", "ref", "outcome"):
+            for name in ("item", "of", "ref", "outcome", "who", "how"):
                 if isinstance(row.get(name), str):
                     event[name] = row[name]
             if isinstance(row.get("on"), bool):
@@ -779,10 +801,22 @@ def merge_live(events: list[dict]) -> dict:
     tasks: dict[str, str] = {}
     made: dict[str, list[str]] = {}
     started = ended = None
+    recording = None
+    heard: dict[str, dict] = {}
     lists: dict[str, list] = {kind: [] for kind in TEXT_KINDS}
     for e in events:
         kind = e["kind"]
-        if kind == "join":
+        if kind == "recording":
+            if e.get("on", True):
+                recording = {"by": e["by"], "since": e["at"]}
+            elif recording is not None and recording["by"] == e["by"]:
+                recording = None
+        elif kind == "heard" and e.get("who"):
+            key = e["who"].lower()
+            first = heard.get(key, {}).get("since", e["at"])
+            if key not in heard or e.get("how") == "voice-profile" or heard[key]["how"] != "voice-profile":
+                heard[key] = {"who": e["who"], "how": e.get("how") or "introduced", "by": e["by"], "since": first}
+        elif kind == "join":
             here[e["by"]] = True
         elif kind == "leave":
             here[e["by"]] = False
@@ -807,6 +841,12 @@ def merge_live(events: list[dict]) -> dict:
     presenter = None
     if on:  # the one who started presenting last
         presenter = max(on, key=lambda h: max(e["at"] for e in events if e["by"] == h and e["kind"] == "present"))
+    consents = []
+    for e in events:
+        if e["kind"] == "consent" and e.get("text") in ("yes", "no"):
+            who = e.get("who") or e["by"]
+            consents.append({"who": who, "by": e["by"], "answer": e["text"], "at": e["at"],
+                             "how": "tap" if who == e["by"] else "voice"})
     task_events = {e["of"]: e["id"] for e in events if e["kind"] == "task" and e.get("of")}
     for row in lists["action"]:  # an action item is one task
         row["task"] = tasks.get(row["id"])
@@ -835,7 +875,8 @@ def merge_live(events: list[dict]) -> dict:
             "notes": lists["note"], "actions": lists["action"], "decisions": lists["decision"],
             "tensions": lists["tension"], "tasks": tasks, "made": made, "outcomes": outcomes, "settled": settled,
             "made_by": {e["ref"]: {"event": e["id"], "by": e["by"]} for e in events if e["kind"] == "task" and e.get("ref")},
-            "undone": len(undone)}
+            "undone": len(undone), "digest": lists["digest"], "recording": recording, "consents": consents,
+            "heard": sorted(heard.values(), key=lambda h: h["since"])}
 
 
 def live_state(app, ctx, query, body) -> dict:
@@ -911,6 +952,14 @@ def live_append(app, ctx, query, body) -> dict:
     row: dict = {"v": 1, "at": utc_iso(app), "kind": kind}
     if kind in TEXT_KINDS:
         row["text"] = one_line(body.get("text"), "text")
+        if kind == "consent":
+            if row["text"] not in ("yes", "no"):
+                raise DataError(400, "a consent is yes or no")
+            who = body.get("who")
+            if who is not None:  # a spoken answer the recording window heard, for that person
+                if not isinstance(who, str) or not who.strip() or len(who) > 80:
+                    raise DataError(400, "who is the name or handle heard")
+                row.update({"who": who.strip().lstrip("@"), "how": "voice"})
         of = body.get("of")
         if of is not None:  # the tension (or agenda item) it was said about: listed under it (#288)
             if not isinstance(of, str) or not (STOP_RE.match(of) or EVENT_ID_RE.match(of)):
@@ -932,6 +981,15 @@ def live_append(app, ctx, query, body) -> dict:
         row.update({"of": of, "outcome": outcome})
         if outcome == "decision" and isinstance(body.get("text"), str) and body["text"].strip():
             row["text"] = one_line(body["text"], "decision", 500)
+    elif kind == "recording":
+        row["on"] = body.get("on") is not False
+    elif kind == "heard":  # a participant the recording heard: shown with the people, never a presence
+        who, how = body.get("who"), body.get("how")
+        if not isinstance(who, str) or not who.strip().lstrip("@") or len(who) > 80 or not NAME_HEARD_RE.match(who.strip()):
+            raise DataError(400, "who is the handle or the name heard")
+        if how not in HEARD_HOW:
+            raise DataError(400, f"how is one of {', '.join(HEARD_HOW)}")
+        row.update({"who": who.strip().lstrip("@"), "how": how})
     elif kind == "undo":  # take back one of your own lines (#297); a task made from it goes to the archive
         return undo_live(app, ctx, lv, path, body.get("of"))
     answer = append_live(app, lv, path, row)
@@ -963,7 +1021,7 @@ def undo_live(app, ctx, lv: app_data.Level, path: Path, of) -> dict:
         raise DataError(403, "you can take back only your own lines")
     events = read_live(lv, path)
     target = next((e for e in events if e["id"] == of), None)
-    if target is None or target["kind"] not in ("note", "action", "decision", "outcome", "task"):
+    if target is None or target["kind"] not in ("note", "action", "decision", "outcome", "task", "digest"):
         raise DataError(404, "no such line of yours in this meeting")
     if of in undone_ids(events):
         raise DataError(409, "that line was taken back already")
@@ -1116,7 +1174,8 @@ def merged_lines(lines: list[str], live: dict, records: list[str] | None = None,
     and the tensions with what they came to (`records`, and an older app's live tensions with their `legacy`
     outcome)."""
     legacy = legacy or {}
-    notes = [f"[{hhmm(n['at'])}] {n['text']} — @{n['by']}" for n in live["notes"]]
+    notes = sorted([f"[{hhmm(n['at'])}] {n['text']} — @{n['by']}" for n in live["notes"]]
+                   + [f"[{hhmm(d['at'])}] {d['text']} — live" for d in live.get("digest", [])])
     decisions = [f"- {d['text']}" for d in live["decisions"]] + [f"- {d}" for d in more_decisions or []]
     actions = [f"- [x] {a['text']} ({a['task']})" if a.get("task") else f"- [ ] {a['text']}" for a in live["actions"]]
     tensions = [f"- {t['text']} — @{t['by']}" + (f" ({', '.join(t['tasks'])})" if t.get("tasks") else "")
@@ -1207,6 +1266,50 @@ def rel_to(path: str | Path, roots: list[Path]) -> str:
         except ValueError:
             continue
     return Path(path).name
+
+
+def transcripts_at_close(app, lv: app_data.Level, path: Path, live: dict, title: str) -> dict:
+    """Every closed recording of this meeting made on this machine, written as one transcript file per person into
+    `meetings/transcripts/{meeting}/` (meeting_voices.py person_transcripts): a person who said no is left out, the
+    voices nobody named only while nobody said no, and every line through pii_scan.py. The audio stays here."""
+    out: dict = {"written": [], "left_out": [], "removed": 0, "sessions": 0, "learned": []}
+    ma, mv, ml = script("meeting_audio"), script("meeting_voices"), script("meeting_live")
+    root = ma.audio_dir(app.home)
+    consents: dict[str, str] = {}
+    for c in live.get("consents") or []:  # in time order: each person's newest answer counts
+        consents[c["who"]] = c["answer"]
+    members = set(roster(lv.root))
+    files: dict[str, str] = {}
+    scanner = None
+    for folder in sorted(root.iterdir()) if root.is_dir() else []:
+        info = ma.read_json(folder / "session.json", {}) if ma.ID_RE.match(folder.name) else {}
+        if info.get("kind") != "meeting" or info.get("level") != lv.key or info.get("meeting") != path.name:
+            continue
+        names = {}
+        for person in ml.state(folder).get("participants") or []:  # the labels the meeting named (introduced, addressed)
+            if person.get("label") and (person.get("handle") or person.get("name")):
+                names[person["label"]] = person.get("handle") or person["name"]
+        try:
+            scanner = scanner or mv.default_scanner(app.home)
+            got = mv.person_transcripts(folder.name, app.home, names=names, consents=consents, roster=members,
+                                        scanner=scanner, title=title)
+            # the voices the meeting named grow the profiles of the people who consented to one (the rest: nothing)
+            learned = mv.learn(folder.name, lv.key.split(":", 1)[1], lv.root,
+                               {k: v for k, v in names.items() if consents.get(v, "yes") != "no"}, app.home)
+        except (mv.Finding, mv.UsageError, ma.Finding, ma.UsageError, OSError):
+            continue
+        out["sessions"] += 1
+        out["learned"] = sorted(set(out["learned"]) | set(learned))
+        for name, text in got["files"].items():  # a second recording of the meeting continues each person's file
+            files[name] = files[name] + "".join(line + "\n" for line in text.splitlines()[4:]) if name in files else text
+        out["left_out"] = sorted(set(out["left_out"]) | set(got["left_out"]))
+        out["removed"] += got["removed"]
+    folder = lv.root / "meetings" / "transcripts" / path.stem
+    for name, text in files.items():
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text(text, encoding="utf-8", newline="\n")
+    out["written"] = sorted(files)
+    return out
 
 
 def close(app, ctx, query, body) -> dict:
@@ -1314,6 +1417,10 @@ def close(app, ctx, query, body) -> dict:
             if key:
                 written.setdefault(key, []).append(rel_to(created, level_roots))
         written.setdefault(lv.key, []).append(f"meetings/{path.name}")
+        if lv.kind == "hive":  # the transcript per person of this meeting's recordings on this machine (live 2.8)
+            made = transcripts_at_close(app, lv, path, live, str(fm.get("title") or path.stem))
+            written[lv.key] += [f"meetings/transcripts/{path.stem}/{name}" for name in made["written"]]
+            answer["transcripts"] = made
         answer["moves"] = move_reported(app, ctx, plan, body, hive_key, today)
         if body.get("decisions") is True and ctx.root is not None and decisions:
             answer["logged"] = log_decisions(app, ctx.root, decisions, str(fm.get("title") or path.stem),
@@ -1540,5 +1647,6 @@ ROUTES = {
     ("POST", "/api/meetings/close"): close,
     ("POST", "/api/meetings/occurrence"): occurrence_write,
     ("POST", "/api/meetings/series"): series_write,
+    ("POST", "/api/meetings/new"): new_write,
     ("GET", "/api/presence"): presence,
 }

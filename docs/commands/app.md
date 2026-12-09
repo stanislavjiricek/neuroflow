@@ -238,6 +238,58 @@ changes it with *Room and time*. While a team meeting runs, the app checks its h
 shows on the projector within seconds of their push. The same script does this for `/meeting` ([`/meeting`](meeting.md)
 → A recurring meeting).
 
+## Live: notes by voice
+
+The **Live** view (`g v`, never on a shared screen) records from the browser — the microphone, a call's or a tab's
+sound, or both, never mixed — and shows the transcript line by line as you speak. The audio goes only to the app server
+on this machine, which transcribes it with the local speech engine ([`/setup`](setup.md) installs it); the large ring
+breathes while it listens and swells with the voice, `REC` and the time run under it, each source has a level meter,
+and a readout says how soon text follows a pause. `r` starts, `s` stops, `n` starts again. A lecture or a talk starts
+only after you tick that you have the speaker's permission. When you stop, the view shows the command that turns the
+recording into notes: [`/neuroflow:notes --record {session}`](notes.md#recording-by-voice-record).
+
+## Talk to neuroflow
+
+A small ring sits above **Ask Claude** in every window of yours. Press it (or `m`) and speak; the large ring opens over
+the view, listens, and says back what it understood in your language — then does it after your **yes** (said, or
+`y`). What you can say:
+
+- **"Start the lab meeting"** — a meeting that exists, a series' date ("Monday's journal club") or a new one, which it
+  creates with an empty agenda. Before recording it asks whether everyone here agrees; then the meeting opens and
+  records, as in [Meetings by voice](#meetings-by-voice).
+- **"Notes"**, **"next item"**, **"end the recording"**, **"take that back"**.
+- **A question** — "when is the grant deadline?", "who owns the cap inventory?" — answered in a few spoken sentences
+  from the project, your flowie and the team's memory, read-only, in the language you asked in; the screen shows the
+  whole answer, and the question and answer are kept as a thread in the AI area. A follow-up question keeps the
+  context.
+- **Work** in the open project — "rerun the ICA for subject 7" — runs in your Claude Code session at once, as if you
+  had typed it (with the neuroflow mod; `app_requests: offer` makes it wait on the band instead).
+
+A command ends when you stop speaking, not at a short pause to think. Say **"neuroflow"** while it answers, press the
+ring or `Esc`, and it stops talking; what you say next is the new command.
+
+**"neuroflow, …"** works hands-free once you tick *Listen for "neuroflow"* in the ring (per machine, off by default).
+It answers only when it is spoken to: "we put that in neuroflow" is a mention, not a command, and at most shows a
+quiet *Was that for me?*. The clip of a command goes only to the app server on this machine, which transcribes it and
+drops it; nothing of it is kept. It speaks with a local voice — one [`/setup`](setup.md) adds for your language, or
+your browser's own local voice — and shows every sentence too.
+
+## Meetings by voice
+
+A hive meeting's **Voice** panel records the meeting from this window after you tick that everyone in the room agreed.
+Every screen of the meeting shows `REC` and who records; anyone who has not answered yet is asked in their own window
+(**I agree** / **Not me**). The recording window shows three columns: the **transcript** as it is heard (with who
+spoke: a name, or S1, S2), **what is happening** under each agenda item, and **actionable** — proposals to write a task
+(with an owner and a due date to check), a decision, a tension's outcome, a new tension or the next item. **Write it**
+(`y`) writes the first one as the live line it stands for, **Not this** (`n`) drops it; nothing is written without a yes,
+and **undo** takes an accepted line back. The bullets and the accepted lines sync through the hive like typed lines;
+the people heard appear under the panel: someone who says their own name gets their voice (S1, S2), someone named by
+another person is heard without a voice, and "S3 is not Robert" corrects it. A question put to neuroflow in the meeting
+("neuroflow, who is speaking?") is answered out loud in the recording window, from what was said. The transcript reads
+as turns: one voice's pieces join into one line. The close writes the transcript per person to
+`meetings/transcripts/{meeting}/`. The audio and the proposals nobody answered stay on this machine. More:
+[`/meeting`](meeting.md#a-meeting-by-voice).
+
 ## The team
 
 - **Lounge:** your hive's chat, in rooms. Write `@` and a handle to mention someone: they get a notification.

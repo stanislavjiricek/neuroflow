@@ -1,6 +1,6 @@
 ---
 name: meeting
-description: First-class meeting command — schedule meetings, prepare agendas with project context, send calendar invites, take structured notes, and auto-create tasks from action items. Supports project, flowie, and hive levels.
+description: First-class meeting command — schedule meetings, prepare agendas with project context, send calendar invites, take structured notes, and auto-create tasks from action items. --live --record runs the meeting by voice — transcribed on this machine, with proposals written only on a yes and a transcript per person at the close. Supports project, flowie, and hive levels.
 phase: utility
 reads:
   - .neuroflow/project_config.md
@@ -26,6 +26,10 @@ writes:
   - .neuroflow/meetings/tensions.md
   - ~/.neuroflow/flowie/meetings/tensions.md
   - ~/.neuroflow/hives/{org-repo}/meetings/tensions.md
+  - ~/.neuroflow/hives/{org-repo}/meetings/transcripts/   # --close of a meeting recorded by voice: one file per person
+  - ~/.neuroflow/hives/{org-repo}/consents/voice-profile/ # a person's own consent to a voice profile
+  - ~/.neuroflow/app/audio/                 # --live --record: the audio and its transcript lines, this machine only
+  - ~/.neuroflow/app/voices/                # voice profiles of the people who consented, this machine only
   - .neuroflow/reasoning/*.jsonl            # --close: the meeting's decisions, after one confirmation
   - .neuroflow/sessions/YYYY-MM-DD.md
 lifecycle: light
@@ -65,6 +69,7 @@ If no flag given: default to `--list` if any meeting files exist, otherwise `--n
 | `--prepare <slug>` | Prepare agenda with project context |
 | `--notes <slug>` | Take live notes into the meeting file (same capture format as `/notes`) |
 | `--live <slug>` | Run the meeting live: notes, the agenda item by item, action items written as tasks at once, one push at the end |
+| `--live <slug> --record` | The same by voice: after everyone's yes, the room is transcribed on this machine and proposals (tasks, decisions, outcomes, the next item) are written only on a `y` |
 | `--tension "text"` | Note something to discuss: at the next meeting, a named meeting or series, or parked (`meetings/tensions.md`, the level's one list, through `scripts/meeting_tensions.py`) |
 | `--view <slug>` | Show meeting file with task status inline |
 | `--list` | List meetings at current level — next upcoming and not-yet-closed first, then the coming dates of every series |

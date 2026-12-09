@@ -24,6 +24,7 @@ import { toast } from '../../store/toasts'
 import { Loading, PageHead, Section } from '../parts'
 import { askAttr } from '../ai/ask-object'
 import { closeMeeting, following, meetingPath, meetingsApi, ownStop, sendLive, setOwnStop, shareStop, taskFromItem, tensionWrite, type CloseChoice } from './data'
+import { VoiceMeeting } from './Voice'
 import { StateMark, consentText, useNow } from './Meetings'
 import { agendaItems, countdownText, followedStop, normalizeAction, parseAction, parseShorthand, secondsUntil, step, whenText } from './model'
 import { completeMention, mentionAt } from '../team/team-model'
@@ -818,6 +819,26 @@ export function Meeting({ peek = false }: { peek?: boolean }) {
   const { stops, current, following: isFollowing, move, pick } = useStops(detail, live, false)
   const latest = useRef({ detail, stops, current, move })
   latest.current = { detail, stops, current, move }
+  const liveRef = useRef(live)
+  liveRef.current = live
+
+  // neuroflow live's spoken "next" and "take that back" (views/live/voice.ts), after the person's yes
+  useEffect(() => {
+    if (peek) return undefined
+    const onVoice = (e: Event) => {
+      const intent = (e as CustomEvent<{ intent: string }>).detail?.intent
+      const { detail: d, move: step } = latest.current
+      const l = liveRef.current
+      if (!d || d.closed) return
+      if (intent === 'next') step(1)
+      if (intent === 'undo' && l?.me) {
+        const mine = [...l.events].reverse().find(ev => ev.by === l.me && ['note', 'action', 'decision', 'outcome', 'digest'].includes(ev.kind))
+        if (mine) void sendLive(d.level, d.file, 'undo', { of: mine.id })
+      }
+    }
+    window.addEventListener('nf-voice', onVoice)
+    return () => window.removeEventListener('nf-voice', onVoice)
+  }, [peek])
 
   useEffect(() => {
     if (peek) return
@@ -900,6 +921,7 @@ export function Meeting({ peek = false }: { peek?: boolean }) {
                 {!stops.length && !(d.rounds ?? []).length && <p class="ap-quiet">The agenda has no updates, tensions or open action items.</p>}
               </div>
             </div>
+            {live?.available && !d.closed && <VoiceMeeting detail={d} live={live} current={current} />}
             {live?.available && !d.closed && <LivePanel detail={d} live={live} stops={stops} current={current} onStep={move} />}
             {!d.can_live && !d.closed && <p class="ap-quiet">Live mode in the app is for team (hive) meetings, where everyone writes their own file. For this one, /neuroflow:meeting --live {d.file.replace(/\.md$/, '')} in Claude Code.</p>}
             <div class="ap-project__grid ap-meeting__grid">

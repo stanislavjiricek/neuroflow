@@ -8,7 +8,8 @@ import { canonicalPath, routeFor, ROUTES } from '../router'
 import type { Board, Card, InboxItem } from '../api/types'
 import { assignments, conflicts, isPriority, visible } from '../views/inbox-model'
 import { dueForArchive, filterCards, groups, moveFocus, neighbourColumn, shownColumns } from '../views/board-model'
-import { applyBoardEvent, applySyncEvent } from './events'
+import { readFileSync } from 'node:fs'
+import { applyBoardEvent, applySyncEvent, EVENT_TYPES } from './events'
 import { optimistic } from './optimistic'
 import { Query } from './query'
 import { moveLocal } from './tasks'
@@ -291,5 +292,14 @@ describe('theme', () => {
     expect(tokens.dark).toEqual({ '--nf-bg': '#06070A', '--nf-fg': '#E9E9E4' })
     expect(tokens.light).toEqual({ '--nf-bg': '#F4F3EF', '--nf-fg': '#E9E9E4' })
     expect(themeRules(tokens)).toContain(':root[data-theme="light"]{--nf-bg:#F4F3EF;--nf-fg:#E9E9E4;color-scheme:light}')
+  })
+})
+
+describe('the event stream', () => {
+  it('listens for every type applyEvent handles (an unlisted type never arrives)', () => {
+    const source = readFileSync(`${process.cwd()}/src/store/events.ts`, 'utf-8') // vitest runs in the web folder
+    const handled = [...source.matchAll(/^\s+case '([a-z]+)':/gm)].map(m => m[1]!)
+    expect(handled).toContain('audio')
+    for (const type of handled) expect(EVENT_TYPES as readonly string[]).toContain(type)
   })
 })

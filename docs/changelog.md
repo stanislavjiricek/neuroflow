@@ -6,6 +6,50 @@ title: Changelog
 
 Every neuroflow release, newest first. The README on GitHub shows only the newest one.
 
+## 0.2.40
+
+**In short:** neuroflow live listens: press the ring above Ask Claude (or `m`), or say "neuroflow, …" with the wake phrase on, and speak — start a meeting, start notes, move to the next item, end, take a line back, ask the team's memory a question, or hand work to Claude in the project. It says the command back in your language and acts only on your yes; the clip is heard on your machine and dropped.
+**Try:** `/neuroflow:app`, press `m`, and say "start the lab meeting"
+
+- **Talk to neuroflow** — a ring above *Ask Claude* in every window of yours; the large ring opens over the view, listens, says back what it understood and waits for a yes (said, or `y`), then does it through the app's own routes ([`/app`](commands/app.md#talk-to-neuroflow))
+- **Start a meeting by voice** — "start the lab meeting" finds the meeting, a series' date ("Monday's journal club") or creates a new one with an empty agenda; it asks whether everyone here agrees before it records, and that yes is a line of the meeting ([`/meeting`](commands/meeting.md#a-meeting-by-voice))
+- **Read against what exists** — a small, fast model reads the words with the meetings, series and levels you have; a meeting it names that does not exist is refused, and nothing happens without a yes
+- **"neuroflow, …" hands-free** — off by default, switched per machine; a name that sounds like "neuroflow" (also "neural flow", "neuro flow") only opens a candidate, and the model decides whether it was spoken *to* neuroflow — a mention is no command, at most a quiet *Was that for me?*; paused while you type and while the window is hidden
+- **Questions out loud, quickly** — "when is the grant deadline?" is answered by a warm, read-only session in a few plain spoken sentences in your language (the screen shows it all, the AI area keeps it as a thread), and a follow-up keeps the context; in a meeting, "neuroflow, who is speaking?" is answered out loud from what was said
+- **Stop it by its name** — say "neuroflow" while it answers (or press the ring, or `Esc`) and it stops talking and listens; a command ends when you stop speaking, not at a pause to think
+- **Work by voice, and app requests run on their own** — in a project, a spoken request, a question sent from the app and a task given to the session run in your Claude Code session at once, as if typed; one session claims each, and the mod's `app_requests: offer` brings back the offer on the band
+- **Meetings read better** — the transcript joins one voice's pieces into turns, the extractor reads each new line with the lines before it, and the people heard follow who named whom: your own name gives your voice, a name said by someone else does not, and "S3 is not Robert" corrects it
+- **A local voice** — live speaks with a Piper voice for your language when [`/setup`](commands/setup.md) added one (its phrase bank rendered ahead, so the usual sentences play at once), else your browser's own local voice, else it only shows the sentence
+- **New meetings from scripts too** — `meeting_series.py new` writes a one-off meeting with an empty agenda and never overwrites one that is there
+- **Not yet:** the keyword spotter as a second wake detector, names in the phrase bank, moving voice profiles between machines, the meeting pane in the terminal
+
+## 0.2.39
+
+**In short:** a team meeting by voice — once everyone agrees, the room is transcribed on the recording machine and every few seconds neuroflow proposes the tasks, decisions and outcomes it heard; nothing is written until someone says yes. The people heard join the meeting, voice profiles exist only for those who ask for one, and the close writes the transcript per person.
+**Try:** `/neuroflow:app`, open a team meeting, tick that everyone agreed and press **Record this meeting** — or `/neuroflow:meeting --live <slug> --record`
+
+- **Meetings by voice** — the meeting's Voice panel in the [app](commands/app.md#meetings-by-voice) and `--live --record` in [`/meeting`](commands/meeting.md#a-meeting-by-voice) record the room after everyone agrees; each person answers for themselves (a tap in their own app, or a yes said aloud), and `REC` shows on every screen of the meeting
+- **Proposals, never silent writes** — a small, fast model reads the new lines with the agenda, the roster and the tensions and proposes a task with an owner and a due date, a decision, a tension's outcome, a new tension or the next item; `y` writes it as the same live line a typed one is (so undo works), `n` drops it, and a task with no clear owner asks who
+- **Three columns** — the transcript as it is heard, what is happening under each agenda item, and what to act on; the bullets and every accepted line sync through the hive like typed lines, so the others see the new tasks and decisions in their own app a little later
+- **Who spoke** — voices are told apart within the meeting (S1, S2) and named by a name said in the room; the people heard appear under the panel
+- **Voice profiles only with your consent** — your voice is recognised across meetings only with your own consent file in the hive (`consents/voice-profile/{you}.md`); a profile is voice embeddings, never audio, stays on the machines that record and is deleted when you withdraw
+- **The transcript per person** — the close writes `meetings/transcripts/{meeting}/{handle}.md` at the meeting's level after a check for personal data; a person who said no is not in it, and once anyone said no, neither are the voices nobody named
+- **The digest in the minutes** — the bullets of what happened join the meeting file's Notes at the close
+- **Setup offers the voice model** — [`/setup`](commands/setup.md) lists the optional speaker model (about 26 MB) with the other extras
+
+## 0.2.38
+
+**In short:** neuroflow live begins — speak, and the words appear: record yourself, a lecture or a call on your own machine, watch the transcript arrive line by line in the app or above the prompt, and turn it into notes. Speech is transcribed locally, free, in 25 European languages; the audio never leaves the machine.
+**Try:** `/neuroflow:setup` (its Live step), then `/neuroflow:notes --record`, or `/neuroflow:app` and `g v`
+
+- **Notes by voice** — [`/notes --record`](commands/notes.md#recording-by-voice-record) records the microphone, a call's sound or both, transcribes as it records, and writes the notes (key points, decisions, action items, questions, references) with the transcript beside them in `notes/transcripts/`; typed lines join the recording by time, a misheard word is marked `[?]`, and someone else's talk needs their permission first
+- **The Live view in the app** — `g v` opens a large breathing ring, `REC` and the time, a level meter per source, and the transcript arriving line by line, usually within half a second of a pause, with a readout of how fast; the microphone and a call's tab are captured in the browser and sent only to the app server on this machine ([`/app`](commands/app.md#live-notes-by-voice))
+- **Live in the terminal** — while a terminal recording runs, the [mod](concepts/mods.md)'s band shows a pulsing ring, `REC`, the time, a level and the last words heard, and Claude Code's spinner says `neuroflow live`
+- **Local speech-to-text, set up when you want it** — [`/setup`](commands/setup.md) checks the machine, lists what is missing with its size and installs it one piece at a time after your yes (the `sherpa-onnx` engine and the Parakeet v3 model); [`/doctor`](commands/doctor.md) and the `/neuroflow` welcome say whether it is ready; nothing else needs it
+- **Windows, Linux and macOS** — one script, `skills/phase-meeting/scripts/meeting_audio.py`, checks the machine, downloads models, records (PortAudio for the microphone; WASAPI or the PulseAudio/PipeWire monitor for a call's sound), transcribes and deletes old audio; it says on each platform how to capture what it cannot
+- **The audio is kept briefly** — recordings stay in `~/.neuroflow/app/audio/` on the recording machine and are deleted 7 days after they end (`meeting_audio_keep_days` in `~/.neuroflow/user.yaml`)
+- **Fixed: the app missed three kinds of live update** — the event stream now also listens for `machines`, `glias` and `audio` events, so another machine's state and a glia's results refresh without a reload
+
 ## 0.2.37
 
 **In short:** in a team meeting the group settles each tension the moment it agrees, any line said by mistake can be taken back (its task goes to the archive), the agenda reads round by round in large type for the room, and a glia script that fails can hand its job to Claude Code.

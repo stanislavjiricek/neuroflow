@@ -172,6 +172,14 @@ the file only when its size or time changed), so a request appears without you t
 it. Either records the request's `taken` or `dismissed` line through `app.py mark`, which appends it under the lock
 the app's own writes take: its new last line and the state every session reads. Nothing edits a line in place.
 
+Your own question or task runs without that step (`app_requests: run`, the default): a question you ask in the app
+or aloud (`/neuroflow:app --ask {thread}`) and a project task you give to the session (`/neuroflow:tasks --agent
+{slug}`), sent from a window of this project within the last ten minutes, runs here as its own turn as soon as no
+turn runs, as if you had typed it, with a toast that says so. The mod claims it first with `app.py mark --if-pending`,
+which writes `taken` only while the request is still pending, so of two sessions of one project only one runs it.
+Any other command, and a request from a window opened outside a project, waits on the band as above. With
+`app_requests: offer` every request waits there.
+
 While the bridge is on, the mod also keeps a heartbeat for the session, `~/.neuroflow/app/sessions/{session}.json`
 (`{session, cwd, at, version}`), written as the session starts, when a turn ends and every 5 seconds; at session end
 `app.py session-end` removes it. The app reads a heartbeat under 30 seconds old as a live session of that project, so
@@ -418,6 +426,7 @@ them. Values are per user; per-project facts stay in `.neuroflow/`.
 | `band` | `off` · `quiet` · `normal` | `quiet` | The one-line band above the prompt. `quiet` shows only what needs attention. |
 | `citations` | `true` · `false` | `false` | After a turn that wrote a manuscript, grant, poster or report citing DOIs, look up the new DOIs with `cite_check.py`; once a week, re-check the manuscript's DOIs for retraction and correction notices. Needs `runtime: on` (it keeps a DOI cache in `.neuroflow/paper/`). |
 | `neuro_verbs` | `on` · `off` | `on` | In a project, every other turn Claude Code's spinner word is a neuroscience verb in neuroflow's look (`spiking ~`), weighted by the project's phase ([Spinner](#spinner)). `off` leaves the spinner alone. |
+| `app_requests` | `run` · `offer` | `run` | `run`: a question or a task you send from your own app window to this project's live session runs here at once, once no turn runs, as if you typed it; one session only. `offer`: the band offers every request and you send it. |
 
 ## When the mod is not running
 

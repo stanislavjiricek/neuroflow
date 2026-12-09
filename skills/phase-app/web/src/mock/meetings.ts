@@ -14,7 +14,7 @@ import type { Card } from '../api/types'
 import type { WireRepo } from '../api/wire'
 import { parseAction } from '../views/meetings/model'
 import type {
-  Block, CloseResult, CloseTension, LiveEvent, LiveLine, LiveState, MeetingDetail, MeetingRow, MeetingState, Occurrence, Presence, Round, Schedule, Series,
+  Block, CloseResult, CloseTension, Heard, LiveEvent, LiveLine, LiveState, MeetingDetail, MeetingRow, MeetingState, Occurrence, Presence, Round, Schedule, Series,
   Settled, Stop, TaskInfo, TensionOutcome, Weekday,
 } from '../views/meetings/types'
 import { isoDay, type Fixtures } from './fixtures'
@@ -87,6 +87,8 @@ interface Row {
   ref?: string
   on?: boolean
   outcome?: string
+  who?: string
+  how?: string
 }
 
 /** One line of a level's meetings/tensions.md. */
@@ -119,8 +121,10 @@ interface State {
 const states = new WeakMap<Fixtures, State>()
 const HIVE = 'hive:example-lab'
 const HIVE_REPO = 'example-lab/hive'
-const KINDS = ['join', 'leave', 'note', 'action', 'decision', 'tension', 'goto', 'present', 'start', 'end', 'task', 'outcome', 'undo'] as const
-const TEXT_KINDS = ['note', 'action', 'decision', 'tension'] as const
+const KINDS = ['join', 'leave', 'note', 'action', 'decision', 'tension', 'goto', 'present', 'start', 'end', 'task', 'outcome', 'undo',
+  'digest', 'recording', 'consent', 'heard'] as const
+const HEARD_HOW = ['voice-profile', 'introduced', 'addressed'] as const
+const TEXT_KINDS = ['note', 'action', 'decision', 'tension', 'digest', 'consent'] as const
 const FILE_RE = /^[A-Za-z0-9][\w.-]{0,150}\.md$/
 const STOP_RE = /^(?:[uta]\d{1,5}|t-[0-9a-f]{8})$/
 const TENSION_RE = /^t-[0-9a-f]{8}$/
@@ -660,7 +664,7 @@ export class MeetingsMock {
     for (const [by, rows] of Object.entries(logs)) {
       rows.forEach((row, i) => {
         const e: LiveEvent = { id: `${by}:${i + 1}`, by, at: row.at, kind: row.kind }
-        for (const k of ['text', 'item', 'of', 'ref'] as const) if (typeof row[k] === 'string') e[k] = row[k]
+        for (const k of ['text', 'item', 'of', 'ref', 'who', 'how'] as const) if (typeof row[k] === 'string') e[k] = row[k]
         if (typeof row.on === 'boolean') e.on = row.on
         out.push(e)
       })
@@ -677,7 +681,10 @@ export class MeetingsMock {
     const made: Record<string, string[]> = {}
     let started: string | null = null
     let ended: string | null = null
-    const lists: Record<string, LiveLine[]> = { note: [], action: [], decision: [], tension: [] }
+    const lists: Record<string, LiveLine[]> = { note: [], action: [], decision: [], tension: [], digest: [] }
+    let recording = null as { by: string; since: string } | null
+    const consents: { who: string; by: string; answer: 'yes' | 'no'; how: 'tap' | 'voice'; at: string }[] = []
+    const heard = new Map<string, Heard>()
     // a line its own author took back (#297), and the record of a task made from it
     const undone = undoneIds(events)
     const all = events
@@ -694,6 +701,17 @@ export class MeetingsMock {
       else if (e.kind === 'goto' && e.item) positions[e.by] = { item: e.item, at: e.at }
       else if (e.kind === 'start') { started = started ?? e.at; ended = null }
       else if (e.kind === 'end') ended = e.at
+      else if (e.kind === 'recording') recording = e.on === false ? (recording?.by === e.by ? null : recording) : { by: e.by, since: e.at }
+      else if (e.kind === 'consent' && (e.text === 'yes' || e.text === 'no')) {
+        const who = e.who ?? e.by
+        consents.push({ who, by: e.by, answer: e.text, how: who === e.by ? 'tap' : 'voice', at: e.at })
+      } else if (e.kind === 'heard' && e.who) {
+        const key = e.who.toLowerCase()
+        const was = heard.get(key)
+        if (!was || e.how === 'voice-profile' || was.how !== 'voice-profile') {
+          heard.set(key, { who: e.who, how: (e.how ?? 'introduced') as Heard['how'], by: e.by, since: was?.since ?? e.at })
+        }
+      }
       else if (e.kind === 'task' && e.of && e.ref) {
         tasks[e.of] = e.ref
         made[e.of] = [...(made[e.of] ?? []), e.ref]
@@ -730,6 +748,8 @@ export class MeetingsMock {
       notes: lists['note']!, actions: lists['action']!, decisions: lists['decision']!, tensions: lists['tension']!, tasks, made, outcomes, settled,
       made_by: Object.fromEntries(events.filter(e => e.kind === 'task' && e.ref).map(e => [e.ref!, { event: e.id, by: e.by }])),
       undone: [...undone].filter(id => all.some(e => e.id === id)).length,
+      digest: lists['digest']!, recording, consents,
+      heard: [...heard.values()].sort((a, b) => a.since.localeCompare(b.since)),
     }
   }
 
@@ -790,6 +810,7 @@ export class MeetingsMock {
         return err(400, 'text must be one line of 1-1000 characters')
       }
       row.text = text.trim()
+      if (kind === 'consent' && row.text !== 'yes' && row.text !== 'no') return err(400, 'a consent is yes or no')
       const of = data['of']
       if (of !== undefined && of !== null) {
         if (typeof of !== 'string' || !(STOP_RE.test(of) || EVENT_RE.test(of))) return err(400, 'of must be an agenda stop or a live event id')
@@ -798,7 +819,14 @@ export class MeetingsMock {
     } else if (kind === 'goto') {
       if (typeof data['item'] !== 'string' || !(STOP_RE.test(data['item']) || SLIDE_RE.test(data['item']))) return err(400, 'item must be an agenda stop id (u12, t14, a20) or a projector slide (r12, r12-ana)')
       row.item = data['item']
-    } else if (kind === 'present') row.on = data['on'] !== false
+    } else if (kind === 'present' || kind === 'recording') row.on = data['on'] !== false
+    else if (kind === 'heard') {
+      const who = data['who']
+      if (typeof who !== 'string' || !who.trim().replace(/^@/, '') || who.length > 80) return err(400, 'who is the handle or the name heard')
+      if (!(HEARD_HOW as readonly unknown[]).includes(data['how'])) return err(400, `how is one of ${HEARD_HOW.join(', ')}`)
+      row.who = who.trim().replace(/^@/, '')
+      row.how = data['how'] as string
+    }
     else if (kind === 'outcome') {
       const of = data['of']
       if (typeof of !== 'string' || !((STOP_RE.test(of) && of.startsWith('t')) || EVENT_RE.test(of))) return err(400, 'of must be the tension an outcome is for')
@@ -832,7 +860,7 @@ export class MeetingsMock {
     if (of.split(':')[0] !== me) return err(403, 'you can take back only your own lines')
     const events = this.events(level, f.file)
     const target = events.find(e => e.id === of)
-    if (!target || !['note', 'action', 'decision', 'outcome', 'task'].includes(target.kind)) return err(404, 'no such line of yours in this meeting')
+    if (!target || !['note', 'action', 'decision', 'outcome', 'task', 'digest'].includes(target.kind)) return err(404, 'no such line of yours in this meeting')
     if (undoneIds(events).has(of)) return err(409, 'that line was taken back already')
     const refs = target.kind === 'task' && target.ref ? [target.ref] : events.filter(e => e.kind === 'task' && e.of === of && e.ref).map(e => e.ref!)
     const answer = this.append(level, f, me!, { v: 1, at: this.nowIso(), kind: 'undo', of })
@@ -1089,6 +1117,27 @@ export class MeetingsMock {
   }
 
   // ── POST /api/meetings/occurrence ──
+  /** POST /api/meetings/new: a one-off meeting with an empty agenda; one of that name already there is opened. */
+  newMeeting(data: Record<string, unknown>, screen: boolean): Response {
+    if (screen) return err(403, 'not on a shared screen: start a meeting from your own window')
+    const lv = this.level(data['level'], screen)
+    if ('status' in lv) return lv
+    const title = typeof data['title'] === 'string' ? data['title'].trim() : ''
+    if (!title || title.length > 120 || /[\x00-\x1f]/.test(title)) return err(400, 'a meeting needs a title of one line')
+    const day = typeof data['date'] === 'string' && data['date'] ? data['date'] : this.nowIso().slice(0, 10)
+    if (!validDay(day)) return err(400, 'date must be YYYY-MM-DD')
+    const name = `${day}-${title.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'meeting'}.md`
+    if (this.state.files.some(f => f.level === lv.key && f.file === name)) {
+      return ok({ level: lv.key, action: 'new', created: false, written: [], file: name, sync: 'none', needs_push: false })
+    }
+    this.state.files.push({
+      level: lv.key, file: name, title, date: `${day}T09:00:00`, duration: 60, location: null, attendees: [], tags: [], closed: null,
+      template: null, facts: [], updates: [], tensions: [], actions: [], notes: [], decisions: [], linked: [], blocks: [], cancelled: null,
+    })
+    const sync = this.wrote(lv.key, [`meetings/${name}`])
+    return ok({ level: lv.key, action: 'new', created: true, written: [`meetings/${name}`], file: name, ...sync })
+  }
+
   changeDate(data: Record<string, unknown>, screen: boolean): Response {
     const action = data['action']
     if (action !== 'open' && action !== 'cancel' && action !== 'restore' && action !== 'set') return err(400, 'action is one of open, cancel, restore, set')
@@ -1270,6 +1319,7 @@ export class MeetingsMock {
       case 'POST /api/meetings/close': return this.close(data, screen)
       case 'POST /api/meetings/tension': return this.tension(data, screen)
       case 'POST /api/meetings/occurrence': return this.changeDate(data, screen)
+      case 'POST /api/meetings/new': return this.newMeeting(data, screen)
       case 'POST /api/meetings/series': return this.define(data, screen)
       case 'GET /api/presence': return this.presence(q.get('level'), screen)
       default: return null

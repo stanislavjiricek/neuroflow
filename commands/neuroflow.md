@@ -142,7 +142,7 @@ Run Step 0d immediately, then continue to Step 1.
 
 ## Step 0c — Integration check
 
-Run this check whenever Step 0 finds an existing project. Check three integrations silently and report their status as a single compact line:
+Run this check whenever Step 0 finds an existing project. Check four integrations silently and report their status as a single compact line:
 
 **Flowie check:**
 Check whether `~/.neuroflow/flowie/profile.md` exists.
@@ -159,9 +159,15 @@ Run `gws --version 2>/dev/null`.
 - If it returns a version string: print `Google Workspace (gws): ready`
 - If the command fails or returns nothing: print `Google Workspace (gws): not installed — run /setup for setup instructions`
 
-Combine all three into one line, e.g.:
+**Live (voice, optional) check:**
+Run `python <phase-meeting skill base dir>/scripts/meeting_audio.py check --json` (it installs nothing).
+- Exit 0: print `Live: ready`
+- Exit 1: print `Live: not set up (optional — /setup offers it)`
+- Exit 2, or no Python: leave it out
+
+Combine them into one line, e.g.:
 ```
-Integrations — Flowie: active | Hive: not connected | gws: ready
+Integrations — Flowie: active | Hive: not connected | gws: ready | Live: not set up (optional — /setup offers it)
 ```
 
 Do not prompt the user to set anything up here. This is informational only.

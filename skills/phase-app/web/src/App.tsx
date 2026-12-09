@@ -17,6 +17,7 @@ import { runLatestAction } from './store/toasts'
 import { PushDialog } from './views/PushDialog'
 import { TaskDrawer } from './views/TaskDrawer'
 import { AiLayer } from './views/ai/parts'
+import { LiveOrb } from './views/live/parts'
 import { ViewFor } from './views/ViewFor'
 import { MeetingCountdown } from './views/meetings/Countdown'
 
@@ -77,6 +78,7 @@ export function App() {
       <PushDialog />
       <MeetingCountdown />
       <AiLayer />
+      <LiveOrb />
     </div>
   )
 }

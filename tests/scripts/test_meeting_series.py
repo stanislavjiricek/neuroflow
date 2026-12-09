@@ -226,5 +226,24 @@ class SeriesTest(unittest.TestCase):
         self.assertTrue(any(p.startswith("journal:") for p in data["problems"]))
 
 
+class NewMeetingTest(unittest.TestCase):
+    def test_a_one_off_meeting_is_written_once(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            got = ms.new_meeting(root, "Grant kickoff", "2026-12-03", "14:30", "hive", location="Room 2")
+            self.assertEqual((got["file"], got["created"]), ("2026-12-03-grant-kickoff.md", True))
+            text = (root / "meetings" / got["file"]).read_text(encoding="utf-8")
+            for line in ("title: Grant kickoff", "date: 2026-12-03T14:30:00", "level: hive", "location: Room 2",
+                         "## Agenda", "## Action Items"):
+                self.assertIn(line, text)
+            (root / "meetings" / got["file"]).write_text(text + "kept", encoding="utf-8")
+            again = ms.new_meeting(root, "Grant kickoff", "2026-12-03")
+            self.assertFalse(again["created"])
+            self.assertTrue((root / "meetings" / got["file"]).read_text(encoding="utf-8").endswith("kept"))
+            for bad in ((root, "", "2026-12-03"), (root, "x", "03.12.2026"), (root, "x", "2026-12-03", "25:00")):
+                with self.assertRaises(ms.UsageError):
+                    ms.new_meeting(*bad)
+
+
 if __name__ == "__main__":
     unittest.main()

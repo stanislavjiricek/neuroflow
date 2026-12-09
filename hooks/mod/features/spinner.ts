@@ -18,6 +18,7 @@ import type { NfOptions } from '../lib/options'
 import { neuroWord, newPlan, nextTurn, verbPhase } from '../lib/verbs'
 import type { SpinnerPlan } from '../lib/verbs'
 import { TURN_ENDS } from '../lib/matchers'
+import { LIVE_WORD } from '../lib/live'
 import { isQuiet } from './scope'
 
 const scopeAtom = atom({ plugin: 'neuroflow', key: 'scope' } as const, null)
@@ -52,6 +53,8 @@ export const registerSpinner = (on: On, opts: NfOptions): void => {
 
   on('ui.render', { component: 'Spinner' }, async ($, e, next) => {
     if (e.surface !== 'terminal' || e.props.message !== null) return next(e)
+    // a terminal recording runs: features/live.tsx's own Spinner hook says so, and no verb takes its place
+    if (e.props.word === LIVE_WORD) return next(e)
     const scope = await read($, scopeAtom)
     if (!scope?.isActive) return next(e)
     const command = await read($, activeCommandAtom)

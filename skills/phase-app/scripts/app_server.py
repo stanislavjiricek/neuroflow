@@ -232,6 +232,25 @@ def append_request(home: Path, row: dict) -> None:
             fh.write((json.dumps(row, ensure_ascii=False) + "\n").encode("utf-8"))
 
 
+def claim_request(home: Path, rid: str, status: str, by: str, at: str) -> str:
+    """Settles a request only while it is still pending, under the lock: 'written' (this caller settled it), 'settled'
+    (another session or the app already did) or 'gone' (no such request). Two live sessions of one project both
+    see a request the app sent; only the one that claims it runs it."""
+    path = app_dir(home) / "requests.jsonl"
+    with requests_lock(home):
+        last = None
+        for row in read_requests(home):
+            if row["id"] == rid:
+                last = row
+        if last is None:
+            return "gone"
+        if last.get("status") != "pending":
+            return "settled"
+        with open(path, "ab") as fh:
+            fh.write((json.dumps({"id": rid, "at": at, "status": status, "by": by}, ensure_ascii=False) + "\n").encode("utf-8"))
+    return "written"
+
+
 def read_token(home: Path, create: bool = True) -> str | None:
     """The app's token (~/.neuroflow/app/token, mode 0600 where the system has modes); made on first use."""
     path = app_dir(home) / "token"

@@ -7,6 +7,10 @@
 //    ends, and every BRIDGE_POLL_MS while no turn runs (a chained $.clock.after, so a request appears without the
 //    person typing); the band (views.tsx) offers the newest and appends its taken or dismissed line. Reading only: a
 //    look stats the file and reads it only when it changed.
+//  - Running on its own (`app_requests: run`, the default): the person's own question or task from the app
+//    (`/neuroflow:app --ask {thread}`, `/neuroflow:tasks --agent {slug}`, for this project, under ten minutes old)
+//    runs here as its own turn once the session is idle, as if typed: claimed first through `app.py mark
+//    --if-pending`, so of two sessions of one project only one runs it. Any other command is offered on the band.
 //  - The heartbeat: on every tick of that chain (and as the session starts and a turn ends) the mod writes
 //    ~/.neuroflow/app/sessions/{session}.json `{session, cwd, at, version}`, so the app gives a project's task to the
 //    live session while it is fresh (under 30 s); at session end app.py session-end removes it. Liveness, not a
@@ -14,7 +18,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On } from 'claude-code'
 
-import { APP_SCRIPT, APP_TIMEOUT_MS, BRIDGE_POLL_MS, SESSION_END_TIMEOUT_MS, appAnswer, appArgs, appMode, heartbeatPath, heartbeatText, isSessionId, pendingRequests, requestsPath, sessionEndArgs } from '../lib/app'
+import { APP_SCRIPT, APP_TIMEOUT_MS, BRIDGE_POLL_MS, SESSION_END_TIMEOUT_MS, appAnswer, appArgs, appMode, autoRequest, heartbeatPath, heartbeatText, isSessionId, markRequest, pendingRequests, requestsPath, sessionEndArgs } from '../lib/app'
 import { manifestVersion } from '../lib/config'
 import type { NfIo } from '../lib/io'
 import type { NfOptions } from '../lib/options'
@@ -23,6 +27,8 @@ import { runScript } from '../lib/scripts'
 import { TURN_ENDS } from '../lib/matchers'
 
 const scopeAtom = atom({ plugin: 'neuroflow', key: 'scope' } as const, null)
+/** Whether the person's own requests from the app run here on their own (the `app_requests` option). */
+let autoRun = true
 const bridgeAtom = atom({ plugin: 'neuroflow', key: 'appBridge' } as const, null)
 
 const ioOf = ($: EngineInterface): NfIo => ({
@@ -56,10 +62,39 @@ const look = async ($: EngineInterface, force: boolean): Promise<void> => {
   }
   if (!force && stat === bridge.seen) {
     await update($, bridgeAtom, current => (current === null ? null : { ...current, lookedAt: now }))
+    await runRequest($).catch(() => undefined)
     return
   }
   const pending = pendingRequests(await io.read(path), scope.root, now)
   await update($, bridgeAtom, current => (current === null ? null : { ...current, pending, seen: stat, lookedAt: now }))
+  await runRequest($).catch(() => undefined)
+}
+
+/**
+ * The person's own question or task from the app runs here, as its own turn: only while no turn runs, claimed first
+ * (app.py mark --if-pending appends `taken` only while it is still pending), then submitted as if typed — the
+ * command reads the thread or the task it names. A claim another session won runs nothing; a claim that could not be
+ * written leaves the request to the band.
+ */
+const runRequest = async ($: EngineInterface): Promise<void> => {
+  if (!autoRun) return
+  const bridge = await read($, bridgeAtom)
+  const scope = await read($, scopeAtom)
+  if (bridge === null || bridge.turn !== null || !scope?.root) return
+  const request = autoRequest(bridge.pending, bridge.handled, scope.root, await $.clock.now())
+  if (request === null) return
+  await update($, bridgeAtom, current => (current === null ? null : { ...current, handled: [...current.handled, request.id].slice(-200) }))
+  const io = ioOf($)
+  const home = await io.home()
+  if (home === undefined || home === '') return
+  const claimed = await markRequest(io, toSlash(home), request.id, 'taken', true)
+  if (claimed === 'failed') {
+    await update($, bridgeAtom, current => (current === null ? null : { ...current, handled: current.handled.filter(id => id !== request.id) }))
+    return
+  }
+  if (claimed !== 'written') return
+  $.ui.toast(`neuroflow: running ${request.command} from the app`)
+  void $.prompt.submit({ text: request.command, asUser: true }).catch(() => undefined)
 }
 
 /** Writes this session's heartbeat (the session's id and folder, now). Never throws. */
@@ -92,6 +127,7 @@ const poll = ($: EngineInterface, chain: number): void => {
 }
 
 export const registerApp = (on: On, opts: NfOptions): void => {
+  autoRun = opts.appRequests === 'run'
   // /neuroflow:app: app.py answers, the mod says its one line. --remote and anything else: the prose.
   on('command.run', { command: 'neuroflow:app' }, async ($, e, next) => {
     const mode = appMode(e.args)
