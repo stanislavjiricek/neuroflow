@@ -3,8 +3,8 @@
 //    and while it is there redraws the band every FRAME_MS (the pulse) and reads it again every READ_EVERY frames
 //  - the band's line: the pulse (◌ ○ ◎ ◉ ● ◉ ◎ ○), REC and the elapsed time in the warning colour, then
 //    `neuroflow live · listening`, a level bar and the last words heard (lib/live.ts)
-//  - Claude Code's spinner says `neuroflow live · listening` while a turn runs during the recording (features/spinner.ts
-//    asks liveSpinnerWord)
+//  - Claude Code's spinner says `neuroflow live · listening` while a turn runs during the recording (this file's own
+//    Spinner hook; features/spinner.ts puts no verb in its place)
 // Without the mod the recorder prints each line it hears, and the prose shows them (phase-notes → Recording).
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On } from 'claude-code'
@@ -41,12 +41,6 @@ const tick = ($: EngineInterface, frame: number): void => {
   })().catch(() => $.clock.after(IDLE_POLL_MS, () => tick($, 0)))
 }
 
-/** The spinner's word while a recording runs, or null (features/spinner.ts). */
-export async function liveSpinnerWord($: EngineInterface): Promise<{ word: string; suffix: string } | null> {
-  const recording = (await read($, liveAtom)).recording
-  return recording === null ? null : liveSpinner(recording)
-}
-
 export const registerLive = (on: On, opts: NfOptions): void => {
   let started = false
   on('session.start', { isInteractive: true }, async ($, e, next) => {
@@ -56,6 +50,13 @@ export const registerLive = (on: On, opts: NfOptions): void => {
       tick($, 0)
     }
     return result
+  }).catch(($, e, next) => next(e))
+
+  // the spinner while a terminal recording runs, in every folder, every turn
+  on('ui.render', { component: 'Spinner' }, async ($, e, next) => {
+    if (e.surface !== 'terminal' || e.props.message !== null) return next(e)
+    const recording = (await read($, liveAtom)).recording
+    return next(recording === null ? e : { ...e, props: { ...e.props, ...liveSpinner(recording) } })
   }).catch(($, e, next) => next(e))
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {

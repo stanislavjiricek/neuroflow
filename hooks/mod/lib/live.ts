@@ -84,7 +84,10 @@ export const liveBand = (live: NfLiveRecording, now: number, frame: number, colu
 }
 
 /** The spinner's word and suffix while a turn runs during a recording. */
+/** The spinner's word while a terminal recording runs (features/spinner.ts leaves it alone). */
+export const LIVE_WORD = 'neuroflow live'
+
 export const liveSpinner = (live: NfLiveRecording): { word: string; suffix: string } => ({
-  word: 'neuroflow live',
+  word: LIVE_WORD,
   suffix: ` · ${live.state === 'transcribing' ? 'transcribing' : 'listening'}`,
 })
