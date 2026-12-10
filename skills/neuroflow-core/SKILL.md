@@ -944,6 +944,6 @@ write-report → output
 - `notes` is also a valid phase with its own subfolder, but is cadence-free — note-taking happens at any point, so it sits outside the ordered chain.
 - `finance` starts at funding and then runs alongside the whole project.
 
-**`utility`** — commands outside the pipeline, owning no phase subfolder with a `flow.md` (`/git`, `/quiz`, `/search`, `/sentinel`, `/setup`, `/phase`, `/pipeline`, `/interview`, `/idk`, `/fails`, `/wiki`, `/flowie`, `/hive`, `/meeting`, `/slideshow`, `/autoresearch`, `/neuroflow`, `/migrate`, `/dashboard`, `/doctor`, `/ethics`, `/tasks`, `/glia`, `/app`). Some keep a memory folder of their own — `/ethics` → `ethics/`, `/tasks` → `tasks/`, `/glia` → `glia/`.
+**`utility`** — commands outside the pipeline, owning no phase subfolder with a `flow.md` (`/git`, `/quiz`, `/search`, `/sentinel`, `/setup`, `/phase`, `/pipeline`, `/interview`, `/idk`, `/fails`, `/wiki`, `/flowie`, `/hive`, `/meeting`, `/slideshow`, `/autoresearch`, `/neuroflow`, `/migrate`, `/dashboard`, `/doctor`, `/ethics`, `/tasks`, `/glia`, `/app`, `/live`). Some keep a memory folder of their own — `/ethics` → `ethics/`, `/tasks` → `tasks/`, `/glia` → `glia/`.
 
 **Valid `phase:` frontmatter values:** `ideation`, `preregistration`, `grant-proposal`, `finance`, `experiment`, `tool-build`, `tool-validate`, `data`, `data-preprocess`, `data-analyze`, `brain-build`, `brain-optimize`, `brain-run`, `paper`, `review`, `poster`, `notes`, `write-report`, `output`, `utility`

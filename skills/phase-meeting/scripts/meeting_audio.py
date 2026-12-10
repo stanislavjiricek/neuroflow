@@ -56,6 +56,7 @@ import re
 import shutil
 import struct
 import sys
+import sysconfig
 import tarfile
 import threading
 import time
@@ -122,6 +123,50 @@ class Finding(Exception):
 
 def neuroflow_home(home: Path | None = None) -> Path:
     return (home or Path.home()) / ".neuroflow"
+
+
+def speech_python(home: Path | None = None) -> str | None:
+    """This machine's Python for speech, when it is another than the one running this: the one /neuroflow:live
+    --setup installed the engine into (~/.neuroflow/app/live/config.json, live_listen.py install). None otherwise."""
+    try:
+        configured = json.loads((neuroflow_home(home) / "app" / "live" / "config.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    python = configured.get("python") if isinstance(configured, dict) else None
+    if not isinstance(python, str) or not python or not Path(python).is_file():
+        return None
+    try:
+        same = Path(python).resolve() == Path(sys.executable).resolve()
+    except OSError:
+        return None
+    return None if same else python
+
+
+def speech_env(python: str) -> dict:
+    """The environment for another Python: without what ties a process to this one's install (a launcher such as
+    uv's sets PYTHONHOME)."""
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8", HANDOVER: "1"}
+    for name in ("PYTHONHOME", "PYTHONPATH", "PYTHONEXECUTABLE", "__PYVENV_LAUNCHER__"):
+        env.pop(name, None)
+    return env
+
+
+HANDOVER = "NEUROFLOW_SPEECH_HANDOVER"
+
+
+def handover(argv: list[str]) -> int | None:
+    """Run as a script in a Python without the speech engine, on a machine whose engine lives in its own Python: that
+    Python runs this command instead (once: never handed on again). None when this Python goes on itself."""
+    if os.environ.get(HANDOVER) or _has("sherpa_onnx"):
+        return None
+    home = None
+    if "--home" in argv and argv.index("--home") + 1 < len(argv):
+        home = Path(argv[argv.index("--home") + 1])
+    python = speech_python(home)
+    if python is None:
+        return None
+    import subprocess
+    return subprocess.run([python, str(Path(__file__).resolve()), *argv], env=speech_env(python)).returncode
 
 
 def models_dir(home: Path | None = None) -> Path:
@@ -217,9 +262,23 @@ def _has(module: str) -> bool:
     return importlib.util.find_spec(module) is not None
 
 
+def python_arch() -> str:
+    """The architecture the running Python was built for: AMD64, ARM64, x86_64, arm64, aarch64, …"""
+    tag = sysconfig.get_platform()
+    if tag in ("win-amd64", "win-arm64"):
+        return tag[4:].upper()
+    if tag == "win32":
+        return "x86"
+    if tag.startswith("macosx-") and not tag.endswith(("universal2", "intel", "fat", "fat3", "universal")):
+        return tag.rsplit("-", 1)[-1]
+    return platform.machine() or ""
+
+
 def machine() -> dict:
-    """The machine and the Python running this: an x64 Python on an ARM64 Windows machine runs emulated."""
-    py_arch = platform.machine() or ""
+    """The machine and the Python running this: an x64 Python on an ARM64 Windows machine runs emulated. The
+    Python's own architecture comes from its build (sysconfig): on Windows, platform.machine() of Python 3.12 and later
+    names the machine's, also in an emulated Python."""
+    py_arch = python_arch()
     host = os.environ.get("PROCESSOR_ARCHITEW6432") or os.environ.get("PROCESSOR_ARCHITECTURE") or py_arch
     ident = os.environ.get("PROCESSOR_IDENTIFIER", "")
     arm_host = "ARM" in ident.upper() or host.upper() in ("ARM64", "AARCH64")
@@ -1116,41 +1175,49 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="meeting_audio.py", description="neuroflow live: audio, speech-to-text, retention")
     p.add_argument("--json", action="store_true", help="print JSON")
     p.add_argument("--home", help=argparse.SUPPRESS)
+    # --json and --home also after the command (`check --json`), as the prose writes them
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="print JSON")
+    common.add_argument("--home", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     sub = p.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("check", help="what is installed and what is missing")
-    m = sub.add_parser("models", help="the model catalog; --get NAME --yes downloads one")
+
+    def command(name: str, **kwargs) -> argparse.ArgumentParser:
+        return sub.add_parser(name, parents=[common], **kwargs)
+
+    command("check", help="what is installed and what is missing")
+    m = command("models", help="the model catalog; --get NAME --yes downloads one")
     m.add_argument("--get")
     m.add_argument("--yes", action="store_true")
-    n = sub.add_parser("new", help="a new session")
+    n = command("new", help="a new session")
     n.add_argument("--kind", required=True, choices=KINDS)
     n.add_argument("--level")
     n.add_argument("--meeting")
     n.add_argument("--title")
-    a = sub.add_parser("add", help="a chunk (16 kHz mono WAV) into a session")
+    a = command("add", help="a chunk (16 kHz mono WAV) into a session")
     a.add_argument("--session", required=True)
     a.add_argument("--source", required=True, choices=SOURCES)
     a.add_argument("--start", required=True, type=float)
     a.add_argument("wav")
-    t = sub.add_parser("transcribe", help="transcribe the chunks not yet transcribed")
+    t = command("transcribe", help="transcribe the chunks not yet transcribed")
     t.add_argument("--session", required=True)
     t.add_argument("--engine", default="auto", choices=("auto", "parakeet", "whisper", "stub"))
-    r = sub.add_parser("record", help="the terminal recorder")
+    r = command("record", help="the terminal recorder")
     r.add_argument("--session", required=True)
     r.add_argument("--source", default="mic", choices=("mic", "device", "both"))
     r.add_argument("--seconds", type=float)
     r.add_argument("--transcribe", action="store_true", help="transcribe and print each line as it is heard")
-    st = sub.add_parser("stop", help="ask a running record to stop")
+    st = command("stop", help="ask a running record to stop")
     st.add_argument("--session", required=True)
-    tr = sub.add_parser("transcript", help="the session's transcript")
+    tr = command("transcript", help="the session's transcript")
     tr.add_argument("--session", required=True)
     tr.add_argument("--format", default="md", choices=("md", "json"))
     tr.add_argument("--by-person", action="store_true")
-    c = sub.add_parser("close", help="stamp a session closed")
+    c = command("close", help="stamp a session closed")
     c.add_argument("--session", required=True)
-    pu = sub.add_parser("purge", help="delete old sessions' audio")
+    pu = command("purge", help="delete old sessions' audio")
     pu.add_argument("--days", type=int)
     pu.add_argument("--dry-run", action="store_true")
-    vo = sub.add_parser("voice", help="the voices installed, a sentence spoken, the phrase bank")
+    vo = command("voice", help="the voices installed, a sentence spoken, the phrase bank")
     vo.add_argument("--say", metavar="TEXT", help="speak this sentence into --out (a WAV)")
     vo.add_argument("--lang", help="the language to speak in (the installed voice for it)")
     vo.add_argument("--voice", help="a voice name (lang_REGION-name-quality)")
@@ -1237,4 +1304,5 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    handed = handover(sys.argv[1:])
+    sys.exit(main() if handed is None else handed)

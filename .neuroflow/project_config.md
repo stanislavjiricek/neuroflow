@@ -4,7 +4,7 @@ project_name: neuroflow Claude Code plugin
 active_phase: tool-build
 hive_repo: techmehgroup/techmeh_hive
 recommended_phases: []
-plugin_version: 0.2.40
+plugin_version: 0.2.41
 flowie_profiles:
   - handle: stanislavjiricek
     repo: stanislavjiricek/flowie

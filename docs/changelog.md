@@ -6,6 +6,20 @@ title: Changelog
 
 Every neuroflow release, newest first. The README on GitHub shows only the newest one.
 
+## 0.2.41
+
+**In short:** neuroflow live in the terminal — talk to Claude Code. What you say to neuroflow goes into the Claude in front of you as the prompt you would have typed, or into the one you used last while you are elsewhere, and the answer is read back in a few sentences. One step sets each machine up, its own way.
+**Try:** `/neuroflow:live --setup`, then `/neuroflow:live`, and say "neuroflow, what changed in this project today?"
+
+- **Talk to Claude Code** — [`/live`](commands/live.md) starts one listener for the machine; "neuroflow, rerun the ICA for subject 7" becomes that prompt in your session, fillers dropped and every detail kept, a command said aloud written as the command (`/neuroflow:tasks`); a sentence that only mentions neuroflow does nothing
+- **Many Claudes open** — `--focus` listens only while a Claude Code terminal is in front, into that one, and closes the microphone otherwise; `--global` always listens, into the one in front or the one you used last; name another session's folder and the words go there; switch it aloud too ("neuroflow, listen everywhere")
+- **Hands-free, or on screen only** — the answer is read back in a few sentences, or with `/neuroflow:live --voice off` only shown in the session (switched at once, also aloud); a follow-up right after needs no name; "neuroflow, stop" stops the turn and the voice
+- **One line on the band** — `◉ neuroflow live · focus · listening` with the microphone's level, what was heard and what was sent; the other sessions say where the words go, and a microphone the system mutes is named (`microphone silent — muted in the system?`)
+- **One step per machine** — `/neuroflow:live --setup` asks once, then installs the speech engine, the microphone recorder, the models and a voice; a Python that has them is kept, otherwise neuroflow makes its own environment from the best Python of the machine's own architecture — your Python is never changed, nothing runs with `sudo`; Windows, macOS and Linux, x64 and ARM64
+- **One speech Python per machine** — `/neuroflow:notes --record` and the app's Live view use the Python that setup chose, so the engine is installed once; [`/setup`](commands/setup.md) installs the same way
+- **Fixed** — `meeting_audio.py check --json`, as the prose writes it, works (it took `--json` only before the command); an x64 Python emulated on an ARM64 Windows machine is recognised again (Python 3.12 reports the machine's architecture), so the five-times-slower warning shows
+- **Not yet:** live in the terminal without the mod, a wake-word spotter that runs before the speech engine
+
 ## 0.2.40
 
 **In short:** neuroflow live listens: press the ring above Ask Claude (or `m`), or say "neuroflow, …" with the wake phrase on, and speak — start a meeting, start notes, move to the next item, end, take a line back, ask the team's memory a question, or hand work to Claude in the project. It says the command back in your language and acts only on your yes; the clip is heard on your machine and dropped.

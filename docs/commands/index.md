@@ -80,6 +80,7 @@ flowchart LR
 | [`/hive`](hive.md) | Team layer — a shared GitHub org repository for research directions, explicit knowledge sharing and team-aware recommendations; never shares personal project data on its own |
 | [`/tasks`](tasks.md) | The 3-tier Kanban task board — view, add, move, complete and archive tasks at project, flowie (personal) or hive (team) level |
 | [`/meeting`](meeting.md) | Meetings — schedule, prepare agendas with project context, send calendar invites, take structured notes, and turn action items into tasks, at project, flowie or hive level |
+| [`/live`](live.md) | Talk to Claude Code — what you say to neuroflow goes into the Claude in front of you, or the one you used last, as a typed prompt; the answer is read back; transcribed on your machine; needs the mod |
 | [`/app`](app.md) | The neuroflow app — a local cockpit in your browser beside Claude Code for the project, its hive and your flowie; syncs with git, pushes to the team only what you confirm or what live sync covers |
 | [`/wiki`](wiki.md) | Project-level shared knowledge base — an LLM-maintained wiki at `.neuroflow/wiki/`, git-tracked and shared with collaborators (`/flowie --wiki-*` and `/hive --wiki-*` keep the personal and team wikis) |
 

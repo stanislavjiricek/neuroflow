@@ -61,6 +61,7 @@ Replace `{version}` with the `version` from the **installed plugin's** manifest:
 - *I heard HARKing is fun*
 - *glia is watching the folder, go get a coffee*
 - *spiking ~*
+- *say neuroflow, I'm listening*
 
 Print the ring, the version and tagline line, and the selected one-liner together as one block, then continue.
 

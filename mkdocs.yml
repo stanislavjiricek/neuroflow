@@ -74,7 +74,7 @@ markdown_extensions:
   - pymdownx.smartsymbols
 
 extra:
-  version: "0.2.40"
+  version: "0.2.41"
   social:
     - icon: fontawesome/brands/github
       link: https://github.com/stanislavjiricek/neuroflow
@@ -138,6 +138,7 @@ nav:
       - "tasks": commands/tasks.md
       - "dashboard": commands/dashboard.md
       - "app": commands/app.md
+      - "live": commands/live.md
       - "meeting": commands/meeting.md
       - "wiki": commands/wiki.md
   - Commands:

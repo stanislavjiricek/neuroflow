@@ -120,6 +120,53 @@ export type NfLiveAudio = {
   frame: number
 }
 
+/** neuroflow live in the terminal: the listener's state (live_listen.py → ~/.neuroflow/app/live/listen.json). */
+export type NfListenState = {
+  pid: number
+  mode: 'focus' | 'global'
+  /** listening | hearing | reading | speaking | paused */
+  state: string
+  /** The microphone's level, dBFS. */
+  level: number
+  /** The session the words go to now (null: paused, no Claude terminal in front). */
+  target: { session: string; folder: string } | null
+  /** The words being read, and the last prompt sent. */
+  said: string
+  sent: string
+  /** Neuroflow just answered or was called: the next words need no name. */
+  follow: boolean
+  /** The microphone gives only digital silence (muted or blocked by the system). */
+  micSilent: boolean
+  /** Answers are read aloud; false: only shown in the session (/neuroflow:live --voice off). */
+  speak: boolean
+  /** When the file was written, ms since the epoch. */
+  at: number
+}
+
+/** This session's side of neuroflow live in the terminal (features/listen.tsx). */
+export type NfLiveListen = {
+  /** The listener, while one runs on this machine. */
+  listener: NfListenState | null
+  frame: number
+  session: string | null
+  focus: 'focused' | 'blurred' | 'unknown'
+  /** When this terminal last took the focus, and when the person last typed here (ms since the epoch). */
+  focusedAt: number
+  typedAt: number
+  /** The main loop's running turn. */
+  turn: string | null
+  /** A spoken prompt submitted here, waiting for its turn to start. */
+  asked: string | null
+  /** The spoken prompt whose turn runs now: its answer goes back to be read aloud. */
+  answering: { id: string; turn: string } | null
+  /** Inbox items already handled here. */
+  handled: string[]
+  /** The presence last written: its key and when. */
+  beat: { key: string; at: number } | null
+  /** The chain of ticks that is this session's (a hot reload starts another). */
+  chain: number
+}
+
 /** One glia rule's state on this machine (glia.py status: active, unapproved, changed, paused, other-host, …). */
 export type NfGliaRule = { id: string; state: string; detail: string; runsOn: string | null }
 
@@ -615,6 +662,8 @@ declare module 'claude-code' {
       // <feature:live>
       /** A terminal recording in progress, for the band and the spinner (features/live.tsx). */
       liveAudio: NfLiveAudio
+      /** neuroflow live in the terminal: the listener, this session's presence and its spoken prompt (features/listen.tsx). */
+      liveListen: NfLiveListen
       // </feature:live>
       // <feature:meeting>
       /** The meeting /neuroflow:meeting --live runs, while its nf-meeting pane is open (null otherwise). */
