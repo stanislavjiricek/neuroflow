@@ -11,7 +11,7 @@ import {
 } from '../lib/listen'
 import type { ScriptRun } from '../lib/scripts'
 import { lines } from './drawn'
-import { fakeFs, fsKey } from './fakefs'
+import { fakeFs } from './fakefs'
 import type { FakeFs } from './fakefs'
 import { must, typed } from './strict'
 
@@ -139,10 +139,6 @@ const setUp = (on: On, files: Record<string, string>, script = '{}'): Seen => {
   mock.env(on, { HOME })
   mock.store(on, {})
   const seen: Seen = { fs, clock: mock.clock(on, { now: NOW }), submitted: [], aborted: [], toasts: [], scripts: [] }
-  on('fs.remove', ($, e) => {
-    delete fs.files[fsKey((e as unknown as { path: string }).path)]
-    return { value: undefined }
-  })
   on('session.start', ($, e) => ({ cwd: e.cwd }))
   on('session.id', () => ({ value: SESSION }))
   on('ui.toast', ($, e) => {
@@ -198,7 +194,7 @@ describe('live in the terminal: in a session', () => {
     await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
     await seen.clock.advance(LISTEN_TICK_MS)
     expect(seen.submitted).toEqual(['rerun the ICA'])
-    expect(seen.fs.files[`${inbox}/${ID}.json`]).toBeUndefined()
+    expect(seen.fs.files[`${inbox}/${ID}.json`]).toBe('')
     await seen.clock.advance(LISTEN_TICK_MS * 4)
     expect(seen.submitted).toHaveLength(1)
     await $.turn.start({ text: 'rerun the ICA', turnId: 't1' } as never)

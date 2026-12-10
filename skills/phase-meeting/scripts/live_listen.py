@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import itertools
 import json
 import math
 import os
@@ -190,11 +191,15 @@ def write_config(home: Path | None = None, **changes) -> dict:
     return read_config(home)
 
 
+_SEQUENCE = itertools.count()
+
+
 def new_id() -> str:
-    """Sorts by time: the mod handles a session's inbox in this order."""
+    """Sorts by time, and within one millisecond by the order made (a prompt, then the stop said right after it): the
+    mod handles a session's inbox in this order."""
     t = time.time()
     stamp = datetime.fromtimestamp(t, timezone.utc).strftime("%Y%m%d%H%M%S")
-    return f"{stamp}{int(t * 1000) % 1000:03d}-{os.urandom(2).hex()}"
+    return f"{stamp}{int(t * 1000) % 1000:03d}-{next(_SEQUENCE) % 0x10000:04x}"
 
 
 # ── the sessions, and where the words go ────────────────────────────────────────────────────────

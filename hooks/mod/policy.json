@@ -23,7 +23,6 @@
     "$.fs.exists",
     "$.fs.list",
     "$.fs.read",
-    "$.fs.remove",
     "$.fs.stat",
     "$.fs.write",
     "$.model.complete",

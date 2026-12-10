@@ -726,7 +726,7 @@ is the other half: each session announces itself, takes its inbox and hands the 
   nothing (a mention).
 - **The files** (`~/.neuroflow/app/live/`, machine-local): `listen.json` the listener's state with the last words
   heard and sent (the band reads it), `sessions/{id}.json` each session's presence (the mod writes it while a listener
-  runs), `inbox/{id}/{n}.json` a prompt or a stop for a session (the mod removes it before it acts, and drops one older
+  runs), `inbox/{id}/{n}.json` a prompt or a stop for a session (the mod empties it before it acts, and drops one older
   than 30 s), `replies/{n}.json` the answer to read aloud — all four removed when the listener stops and when one
   starts — `ended.json` why it stopped, `listen.log` errors only, never what was said. A spoken stop goes to the
   session answering the spoken prompt.

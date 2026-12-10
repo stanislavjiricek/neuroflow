@@ -52,7 +52,10 @@ const homeOf = async ($: EngineInterface): Promise<string | null> => {
   return homeCache
 }
 
-/** The inbox: each item once, oldest first, its file removed before it acts (a second session never sees it). */
+/**
+ * The inbox: each item once, oldest first, its file emptied before it acts (never acted on again; the listener clears
+ * the inbox as it starts and stops). Emptied, not removed: Claude Code 2.1.292 has no $.fs.remove.
+ */
 const takeInbox = async ($: EngineInterface, home: string, view: NfLiveListen, now: number): Promise<void> => {
   if (view.session === null) return
   const dir = inboxDir(home, view.session)
@@ -60,8 +63,10 @@ const takeInbox = async ($: EngineInterface, home: string, view: NfLiveListen, n
   for (const name of inboxOrder(names)) {
     if (view.handled.includes(name)) continue
     const path = join(dir, name)
-    const item = parseItem(name, await $.fs.read(path).then(text => (typeof text === 'string' ? text : null), () => null), now)
-    await $.fs.remove(path).catch(() => undefined)
+    const text = await $.fs.read(path).then(value => (typeof value === 'string' ? value : null), () => null)
+    if (text === null || text.trim() === '') continue  // taken already, or not written whole yet
+    const item = parseItem(name, text, now)
+    await $.fs.write(path, '').catch(() => undefined)
     await update($, listenAtom, current => ({ ...current, handled: [...current.handled, name].slice(-100) }))
     if (item === null) continue
     if (item.kind === 'stop') {
