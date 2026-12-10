@@ -165,9 +165,28 @@ def running(home: Path) -> dict | None:
     return {**state, "clients": health.get("clients"), "version": health.get("version")}
 
 
+def server_python(home: Path) -> tuple[str, dict | None]:
+    """The Python the server runs in: this machine's Python for speech when /neuroflow:live --setup made one
+    (~/.neuroflow/app/live/config.json), so the app's Live view finds the same engine; else the one running this.
+    The environment drops what ties a process to another install (a launcher such as uv's sets PYTHONHOME)."""
+    try:
+        config = json.loads((app_server.app_dir(home) / "live" / "config.json").read_text(encoding="utf-8"))
+        python = config.get("python") if isinstance(config, dict) else None
+        if isinstance(python, str) and python and Path(python).is_file() \
+                and Path(python).resolve() != Path(sys.executable).resolve():
+            env = {**os.environ}
+            for name in ("PYTHONHOME", "PYTHONPATH", "PYTHONEXECUTABLE", "__PYVENV_LAUNCHER__"):
+                env.pop(name, None)
+            return python, env
+    except (OSError, ValueError):
+        pass
+    return sys.executable, None
+
+
 def start_detached(home: Path, root: Path | None, screen: bool, port: int, home_given: bool,
                    offline: bool = False) -> None:
-    argv = [sys.executable, str(HERE / "app.py"), "serve", "--port", str(port)]
+    python, env = server_python(home)
+    argv = [python, str(HERE / "app.py"), "serve", "--port", str(port)]
     if root is not None:
         argv += ["--root", str(root)]
     if screen:
@@ -181,6 +200,8 @@ def start_detached(home: Path, root: Path | None, screen: bool, port: int, home_
     log = open(log_dir / "server.log", "ab")  # noqa: SIM115 - handed to the child
     kwargs: dict = {"stdin": subprocess.DEVNULL, "stdout": log, "stderr": log, "close_fds": True,
                     "cwd": str(root or home)}
+    if env is not None:
+        kwargs["env"] = env
     if os.name == "nt":
         # A hidden console of its own, never DETACHED_PROCESS or pythonw: a process without a console makes Windows
         # open a terminal window for every console program it starts, and `python.exe` is often a launcher (uv, pyenv,

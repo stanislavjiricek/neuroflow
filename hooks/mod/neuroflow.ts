@@ -18,6 +18,7 @@ import { registerChecks } from './features/checks'
 import { registerContext } from './features/context'
 import { registerGlia } from './features/glia'
 import { registerGuards } from './features/guards'
+import { registerListen } from './features/listen'
 import { registerLive } from './features/live'
 import { registerLoop } from './features/loop'
 import { registerMeeting } from './features/meeting'
@@ -45,5 +46,6 @@ export const register: Register = (on, options) => {
   registerUser(on, opts)
   registerApp(on, opts)
   registerLive(on, opts)
+  registerListen(on, opts)
   registerSpinner(on, opts)
 }

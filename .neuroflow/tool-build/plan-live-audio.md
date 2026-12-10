@@ -23,6 +23,15 @@ the name alone opens the ring, transcripts as turns, the extractor reading the l
 by who named whom with corrections, and the mod running the person's own app requests at once (`app_requests: run`,
 claimed with `mark --if-pending`). Scenarios against haiku (scratch harness): 28 of 28 after two prompt fixes, three
 runs in a row.
+Live in the terminal built in 0.2.41 (missed in 0.2.40, logged in fails/core.md): `/neuroflow:live` —
+`live_listen.py` (one listener per machine, focus and global modes, the sessions' presence, inboxes and replies under
+`~/.neuroflow/app/live/`, the energy and VAD segmenters, echo and follow-up, `install` for the machine), the reader
+(`meeting_live.py read`, `PromptReader`, the name heard within 3 edits for a neur- start or a -flow end), and the mod
+(`features/listen.tsx`: presence from the engine's focus, the inbox to `$.prompt.submit` or `$.turn.abort`, replies on
+turn.complete, the band, the command in code). One speech Python per machine: `install` keeps a Python with the
+packages or makes `~/.neuroflow/app/live/env` from the best native Python; `meeting_audio.py` and the app's server
+hand over to it. Tested end to end on a synthesized Czech WAV (routing by folder, mention ignored, stop) and started
+from a real session; the live microphone test is still open (the system muted the microphone that day).
 Not built yet: the keyword spotter as a second wake detector on clips (3.2b), roster names rendered alone in the
 phrase bank, `voices --check|--export|--import` (3.6), the meeting pane in the terminal (2.7), the second pass on a
 GPU server through glia and display names from calls (3.7).

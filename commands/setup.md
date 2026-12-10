@@ -268,17 +268,24 @@ offer it, and take no for an answer.
 2. Show what is missing as a short list (what, size), then ask with `AskUserQuestion`: **Install now** (first) /
    **Not now**. On **Not now**, install nothing, and say that `/neuroflow:setup` offers it again and the app's Live
    view shows the same list.
-3. On **Install now**, one piece at a time, each with its exact command and size said first:
-   - the speech engine: the `how` command (`… -m pip install sherpa-onnx==1.13.8 numpy`, about 30 MB), in that same
-     Python. Never with `sudo`. When pip refuses (an externally managed Python), say so, suggest a virtual
-     environment (`python -m venv`, `uv`), and stop for this piece;
-   - each missing model: `python <phase-meeting skill base dir>/scripts/meeting_audio.py models --get {name} --yes`
-     (the speech-and-pause model is under 1 MB, the speech-to-text model about 490 MB) — a download from the
-     sherpa-onnx releases on GitHub into `~/.neuroflow/app/models/`, machine-local. On a metered connection, offer to
-     do it later.
+3. On **Install now**, everything in one step, with the size said first —
+   `python <phase-meeting skill base dir>/scripts/live_listen.py install --json` shows the plan (`plan`, `mb`), then
+   `python <phase-meeting skill base dir>/scripts/live_listen.py install --yes --json` puts it in place:
+   - a Python with the speech engine and the microphone recorder (`sherpa-onnx==1.13.8`, `numpy`, `sounddevice`,
+     about 60 MB). A Python that has them already is kept; otherwise neuroflow makes its own environment in
+     `~/.neuroflow/app/live/env` from the best Python on this machine, of the machine's own architecture first. The
+     person's own Python is never changed, and nothing runs with `sudo`;
+   - the missing models (the speech-and-pause model under 1 MB, the speech-to-text model about 490 MB), downloaded
+     from the sherpa-onnx releases on GitHub into `~/.neuroflow/app/models/`, machine-local. On a metered
+     connection, offer to do it later;
+   - this machine's setting (`~/.neuroflow/app/live/config.json`): `/neuroflow:notes --record`, the app's Live view
+     and the terminal's `/neuroflow:live` all run in that Python from now on.
 
-   Then run the check again and show its result.
-4. The extras in `optional` are offered one line each with their command, and installed only when the person asks:
+   Exit `0`: ready. Exit `1` with `manual`: a part only the person can add (on Linux the PortAudio library, from the
+   system's package manager) — give its `how`. Exit `1` with `finding`: show it and its `log`. Then run the check
+   again and show its result.
+4. The extras in `optional` are offered one line each with their command (in the Python `install` named, its
+   `python`), and installed only when the person asks:
    the terminal recorder for the microphone (`sounddevice`; on Linux it also needs the PortAudio library), the
    device's sound from the terminal (`soundcard`: WASAPI on Windows with an x64 Python, the PulseAudio/PipeWire monitor
    on Linux; on macOS, the app's tab capture or a virtual audio device the person installs themselves — neuroflow

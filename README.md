@@ -20,10 +20,10 @@
 </div>
 
 <a id="whats-new"></a>
-## What's new in 0.2.40
+## What's new in 0.2.41
 
-- **neuroflow live listens** — press the ring above Ask Claude (or `m`), or say "neuroflow, …", and speak: start a meeting, notes, the next item, a question to the team's memory, or work for Claude in the project; it says the command back in your language and acts only on your yes ([`/app`](commands/app.md))
-- **Quick spoken answers** — a question is answered in a few plain sentences in seconds, in a meeting too ("neuroflow, who is speaking?"); say "neuroflow" again to stop it, and a question or task you send from the app runs in your Claude Code session at once
+- **Talk to Claude Code** — `/neuroflow:live`, then "neuroflow, …": what you say goes into the Claude in front of you as the prompt you would have typed (`--focus`), or into the one you used last (`--global`), and the answer is read back; one step sets each machine up, transcribed on your machine ([`/live`](commands/live.md))
+- **0.2.40: neuroflow live listens** — press the ring above Ask Claude (or `m`), or say "neuroflow, …", and speak: start a meeting, notes, the next item, a question to the team's memory, or work for Claude in the project; it says the command back in your language and acts only on your yes ([`/app`](commands/app.md))
 - **0.2.39: meetings by voice** — the room transcribed on your machine, proposals written only on a yes, who spoke, and a transcript per person at the close ([`/meeting`](commands/meeting.md))
 - **0.2.38: notes by voice** — record yourself, a lecture or a call, and the words appear as you speak; `/notes --record` turns them into notes ([`/notes`](commands/notes.md))
 
@@ -92,6 +92,7 @@ Run `/neuroflow:<command>` in any project folder. Start with `/neuroflow:neurofl
 
 | Command | What it does |
 |---|---|
+| [`/live`](commands/live.md) | Talk to Claude Code — one listener per machine hears you, and what you say to neuroflow goes into the Claude in front of you (`--focus`) or the one you used last (`--global`) as the prompt you would have typed; the answer is read back. Transcribed on your machine, nothing kept; `--setup` installs it in one step |
 | [`/app`](commands/app.md) | The neuroflow app — a local cockpit in your browser beside Claude Code: boards, meetings, wiki, search, glia and sync for the project, its hive and your flowie; starts in under a second, runs on 127.0.0.1 only, pushes to the team only what you confirm (or what live sync covers) |
 | [`/dashboard`](commands/dashboard.md) | The project at a glance — phase map, deadlines, integrity state, task board counts, the running autoresearch loop (a live pane with the neuroflow mod) |
 | [`/doctor`](commands/doctor.md) | Health check of the setup around a project — tools, backups, storage location, contracts, and whether the neuroflow mod is live |
