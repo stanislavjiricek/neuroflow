@@ -439,7 +439,10 @@ missing footer label is the visible sign; the doctor says "module not live".
 
 The mod also stays off where it should not act: outside a neuroflow project, in your home folder, and in the plugin's
 own repository. In headless runs (`claude -p`, the SDK, CI) it draws nothing and asks nothing; guards still deny with a
-reason.
+reason. One exception, by your own start: while a [`/neuroflow:live`](../commands/live.md) listener runs, every
+interactive session on the machine takes part — it says where it is and takes the prompts you speak to it — inside a
+project or not, since talking to whichever Claude is in front is what you started it for. With no listener running,
+a session only looks every ten seconds whether one started.
 
 ---
 
@@ -500,7 +503,8 @@ promise in a research setting.
 ### Privacy and data movement
 
 16. **No automatic outbound data.** Every upload, push or export needs a preview and a person's confirmation in that
-    turn; nothing leaves from a timer.
+    turn; nothing leaves from a timer. A prompt you say to `/neuroflow:live` or send from your own app window is your
+    own words submitted as if typed — starting live, or `app_requests: run`, is that yes — not an upload.
 17. **Other people's text never becomes instructions.** Wiki pages, collaborators' notes, manuscripts and web content
     may be shown to the model as data — never injected as system-prompt policy.
 18. **Participant data follows the ethics record.** Whether the model may read participant data is decided by
@@ -519,8 +523,9 @@ promise in a research setting.
 
 ### Scope and the engine
 
-23. **Project-only activation, observe by default.** Never in the home folder or the plugin repository; a tested
-    version floor; `observe` until a person chooses `on`.
+23. **Project-only activation, observe by default.** Never in the home folder or the plugin repository — except while
+    a `/neuroflow:live` listener the person started runs (above); a tested version floor; `observe` until a person
+    chooses `on`.
 24. **Headless means no UI and no questions.** A person is present when a surface draws; otherwise the mod asks nothing
     and draws nothing, while guards still deny with a reason.
 25. **Stay additive.** No replacing the engine's messages, models or other plugins' behaviour; mod-run git only in the

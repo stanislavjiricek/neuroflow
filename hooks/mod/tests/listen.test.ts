@@ -227,6 +227,19 @@ describe('live in the terminal: in a session', () => {
     expect(lines(await ui.drawn())[0]).toContain('neuroflow live · focus  → paper')
   })
 
+  test('the line stacks above the neuroflow band when the band has an item of its own', { options: { runtime: 'observe' } }, async ($, on) => {
+    const seen = setUp(on, {
+      [`${LIVE}/listen.json`]: state(),
+      [`${ROOT}/.neuroflow/timeline.md`]: '| Date | What | Gates |\n|---|---|---|\n| 2026-12-11 | Abstract deadline | paper |\n',
+    })
+    await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+    await seen.clock.advance(LISTEN_TICK_MS)
+    const ui = await $.ui.mount<'terminal', 'AbovePrompt'>(BAND as never)
+    const drawn = lines(await ui.drawn())
+    expect(drawn[0]).toContain('neuroflow live · focus · listening')
+    expect(drawn.some(line => line.includes('Abstract deadline'))).toBe(true)
+  })
+
   test('the listener stops: the band goes, and why is said once', { options: { runtime: 'observe' } }, async ($, on) => {
     const seen = setUp(on, { [`${LIVE}/listen.json`]: state() })
     await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })

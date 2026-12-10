@@ -38,6 +38,10 @@ export const register: Register = (on, options) => {
   registerBookkeeping(on, opts)
   registerStatus(on, opts)
   registerGlia(on, opts)
+  // Before the views: their band draws its own row and ends the chain there, so the lines that stack above it
+  // (glia, the recording, live in the terminal) are registered first and wrap it.
+  registerLive(on, opts)
+  registerListen(on, opts)
   registerMeeting(on, opts)
   registerViews(on, opts)
   registerLoop(on, opts)
@@ -45,7 +49,5 @@ export const register: Register = (on, options) => {
   registerChecks(on, opts)
   registerUser(on, opts)
   registerApp(on, opts)
-  registerLive(on, opts)
-  registerListen(on, opts)
   registerSpinner(on, opts)
 }

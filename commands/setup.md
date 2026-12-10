@@ -270,7 +270,8 @@ offer it, and take no for an answer.
    view shows the same list.
 3. On **Install now**, everything in one step, with the size said first —
    `python <phase-meeting skill base dir>/scripts/live_listen.py install --json` shows the plan (`plan`, `mb`), then
-   `python <phase-meeting skill base dir>/scripts/live_listen.py install --yes --json` puts it in place:
+   `python <phase-meeting skill base dir>/scripts/live_listen.py install --yes --json` puts it in place. Ask the
+   question of step 2 on that plan — its lines and its total size — not on the check's list:
    - a Python with the speech engine and the microphone recorder (`sherpa-onnx==1.13.8`, `numpy`, `sounddevice`,
      about 60 MB). A Python that has them already is kept; otherwise neuroflow makes its own environment in
      `~/.neuroflow/app/live/env` from the best Python on this machine, of the machine's own architecture first. The
@@ -278,8 +279,9 @@ offer it, and take no for an answer.
    - the missing models (the speech-and-pause model under 1 MB, the speech-to-text model about 490 MB), downloaded
      from the sherpa-onnx releases on GitHub into `~/.neuroflow/app/models/`, machine-local. On a metered
      connection, offer to do it later;
-   - this machine's setting (`~/.neuroflow/app/live/config.json`): `/neuroflow:notes --record`, the app's Live view
-     and the terminal's `/neuroflow:live` all run in that Python from now on.
+   - this machine's setting (`~/.neuroflow/app/live/config.json`): the terminal's `/neuroflow:live` runs in that
+     Python, and `meeting_audio.py` (so `/neuroflow:notes --record`) and the app's server hand over to it when their
+     own Python has no speech engine.
 
    Exit `0`: ready. Exit `1` with `manual`: a part only the person can add (on Linux the PortAudio library, from the
    system's package manager) — give its `how`. Exit `1` with `finding`: show it and its `log`. Then run the check
@@ -295,7 +297,7 @@ offer it, and take no for an answer.
    browser's local voice for the language, or only shows the sentence. Offer, with `AskUserQuestion` (**Add a voice**
    / **Not now**), a local voice in the language the person speaks to it:
    - pick the Piper voice for that language and region from sherpa-onnx's `tts-models` release (name
-     `{lang_REGION-name-quality}`, about 60 MB), say its name and size, and on a yes run
+     `{lang_REGION-name-quality}`, about 64 MB), say its name and size, and on a yes run
      `meeting_audio.py models --get voice:{name} --yes`;
    - then the phrase bank: write a JSON file with the keys of `meeting_audio.py --json voice` → `phrases`, each sentence
      in that language (for an English voice, skip the file), and run

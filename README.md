@@ -43,7 +43,7 @@ Installing adds:
 
 - three MCP servers that start with `npx`: literature search, library documentation and step-by-step reasoning (none needs credentials);
 - shell hooks that run for everyone who installs the plugin: ruff formats the Python files Claude writes, a file Claude writes into your private flowie repository is committed and pushed, Sci-Hub calls are blocked, and PsychoPy paradigms get a static audit;
-- the neuroflow mod, which shows the project inside Claude Code. By default it only observes: views and warnings, no writes of its own, no blocking.
+- the neuroflow mod, which shows the project inside Claude Code. By default it only observes: views and warnings, no writes of its own, no blocking — except what you start yourself: prompts you speak to `/neuroflow:live` or send from your app window go into the session as if typed.
 
 Other ways to install, the requirements and local development: [Installation](https://stanislavjiricek.github.io/neuroflow/installation/).
 
@@ -92,7 +92,7 @@ Run `/neuroflow:<command>` in any project folder. Start with `/neuroflow:neurofl
 
 | Command | What it does |
 |---|---|
-| [`/live`](commands/live.md) | Talk to Claude Code — one listener per machine hears you, and what you say to neuroflow goes into the Claude in front of you (`--focus`) or the one you used last (`--global`) as the prompt you would have typed; the answer is read back. Transcribed on your machine, nothing kept; `--setup` installs it in one step |
+| [`/live`](commands/live.md) | Talk to Claude Code — one listener per machine hears you, and what you say to neuroflow goes into the Claude in front of you (`--focus`) or the one you used last (`--global`) as the prompt you would have typed; the answer is read back. Transcribed on your machine, no audio or transcript kept; needs the mod; `--setup` installs it in one step |
 | [`/app`](commands/app.md) | The neuroflow app — a local cockpit in your browser beside Claude Code: boards, meetings, wiki, search, glia and sync for the project, its hive and your flowie; starts in under a second, runs on 127.0.0.1 only, pushes to the team only what you confirm (or what live sync covers) |
 | [`/dashboard`](commands/dashboard.md) | The project at a glance — phase map, deadlines, integrity state, task board counts, the running autoresearch loop (a live pane with the neuroflow mod) |
 | [`/doctor`](commands/doctor.md) | Health check of the setup around a project — tools, backups, storage location, contracts, and whether the neuroflow mod is live |

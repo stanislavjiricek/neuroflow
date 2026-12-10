@@ -713,19 +713,22 @@ to neuroflow becomes the prompt they would have typed, in one of the Claude Code
 is the other half: each session announces itself, takes its inbox and hands the answer back.
 
 - **Two modes, the machine's own.** `focus` listens only while a Claude Code terminal has the focus, into that one, and
-  closes the microphone otherwise; `global` always, into the Claude in front, else the one used last (typed into or
+  closes the microphone otherwise (a terminal that reports no focus counts as in front); `global` always, into the Claude in front, else the one used last (typed into or
   focused). Words that name another open session or its folder go there. Switched with `start --mode`, `mode`, or
   aloud; kept in `~/.neuroflow/app/live/config.json`.
 - **Heard and dropped.** The microphone is transcribed on the machine (the same engine as `meeting_audio.py`); no
-  audio and no transcript is written. Only an utterance with the name in it (`meeting_live.py`'s two-stage wake), or
-  one right after neuroflow answered or was called, goes to the reader: `meeting_live.py read`, a warm `claude -p`
-  with no tools, which turns it into the prompt — every detail kept, fillers dropped, a misheard word put back only
+  audio is written and no transcript kept. Only an utterance with the name in it (`meeting_live.py`'s two-stage wake),
+  or one right after neuroflow answered or was called, goes to the reader — with the open sessions' folder names and
+  the last three spoken prompts: `meeting_live.py read`, a warm `claude -p` with no tools, which turns it into the
+  prompt — every detail kept, fillers dropped, a misheard word put back only
   when it is sure which was meant, a command said aloud written as `/neuroflow:{name}` — or into stop, mode, off or
   nothing (a mention).
-- **The files** (`~/.neuroflow/app/live/`, machine-local): `listen.json` the listener's state (the band reads it),
-  `sessions/{id}.json` each session's presence (the mod writes it while a listener runs), `inbox/{id}/{n}.json` a
-  prompt or a stop for a session (the mod removes it before it acts), `replies/{n}.json` the answer to read aloud,
-  `ended.json` why it stopped, `listen.log` errors only.
+- **The files** (`~/.neuroflow/app/live/`, machine-local): `listen.json` the listener's state with the last words
+  heard and sent (the band reads it), `sessions/{id}.json` each session's presence (the mod writes it while a listener
+  runs), `inbox/{id}/{n}.json` a prompt or a stop for a session (the mod removes it before it acts, and drops one older
+  than 30 s), `replies/{n}.json` the answer to read aloud — all four removed when the listener stops and when one
+  starts — `ended.json` why it stopped, `listen.log` errors only, never what was said. A spoken stop goes to the
+  session answering the spoken prompt.
 - **One step per machine.** `install` finds what live needs here and with `--yes` puts it in place: a Python with the
   packages is kept, else neuroflow's own environment (`~/.neuroflow/app/live/env`) is made from the best Python of
   the machine's own architecture — never the person's own Python, never `sudo` — then the models and a voice. That
@@ -734,7 +737,7 @@ is the other half: each session announces itself, takes its inbox and hands the 
 
 ```bash
 python <skill base dir>/scripts/live_listen.py install --json        # 0 ready · 1 the plan (needs --yes) or a part to add by hand · 2 error
-python <skill base dir>/scripts/live_listen.py start --mode focus --json   # 0 listening · 1 not ready (missing) · 2 error
+python <skill base dir>/scripts/live_listen.py start --mode focus --json   # 0 listening · 1 not ready (missing), or it did not start (see listen.log) · 2 error
 python <skill base dir>/scripts/live_listen.py status --json         # 0 running · 1 not running
 python <skill base dir>/scripts/live_listen.py stop --json           # 0 stopped · 1 was not running
 ```
