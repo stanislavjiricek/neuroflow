@@ -66,6 +66,7 @@ class Reader:
 class Voice:
     def __init__(self) -> None:
         self.speaking = False
+        self.enabled = True
         self.text = ""
         self.tones = 0
         self.stops = 0
@@ -79,6 +80,8 @@ class Voice:
         self.speaking = False
 
     def say(self, text: str, lang: str | None) -> bool:
+        if not getattr(self, "enabled", True):
+            return False
         self.said.append(text)
         self.text = text
         return True
@@ -162,6 +165,19 @@ class TestTheName(unittest.TestCase):
         self.assertTrue(ll.is_echo("the ICA ran on twenty subjects", "The ICA ran on twenty four subjects."))
         self.assertFalse(ll.is_echo("neuroflow, stop", "The ICA ran on twenty four subjects."))
         self.assertFalse(ll.is_echo("", "anything"))
+
+
+class TestTheReading(unittest.TestCase):
+    def test_the_reader_is_held_to_what_exists(self) -> None:
+        ctx = {"sessions": [{"n": 1, "folder": "a"}, {"n": 2, "folder": "b"}]}
+        read = lambda answer, mode="wake": ml.parse_prompt(json.dumps(answer), ctx, mode)  # noqa: E731
+        self.assertEqual(read({"addressed": True, "intent": "voice", "speak": "off"})["speak"], "off")
+        self.assertEqual(read({"addressed": True, "intent": "voice", "speak": "loud"})["intent"], "none")
+        self.assertEqual(read({"addressed": True, "intent": "prompt", "prompt": "x", "to": 9})["to"], None)
+        self.assertEqual(read({"addressed": True, "intent": "prompt", "prompt": "x", "to": 2})["to"], 2)
+        self.assertEqual(read({"addressed": False, "intent": "prompt", "prompt": "x"})["intent"], "none")
+        self.assertEqual(read({"intent": "prompt", "prompt": "go on"}, "follow")["intent"], "prompt")
+        self.assertEqual(read({"addressed": True, "intent": "mode", "mode": "everywhere"})["intent"], "none")
 
 
 class TestTheFiles(Base):
@@ -385,6 +401,24 @@ class TestTheListener(Base):
         self.assertEqual(listener.snapshot()["mic"], "silent")
         listener.feed([0.001 * math.sin(i) for i in range(ll.BLOCK)])  # a quiet room is still sound
         self.assertEqual(listener.snapshot()["mic"], "ok")
+
+    def test_the_voice_switch_takes_at_once_from_the_command_or_aloud(self) -> None:
+        self.two_sessions()
+        listener, _, _, voice = self.listener({"intent": "voice", "speak": "off"})
+        voice.enabled = True
+        listener.tick()
+        self.assertEqual(listener.snapshot()["speak"], "on")
+        voice.speaking = True
+        self.assertEqual(listener.handle(Heard("neuroflow, don't talk, just show it"))["speak"], "off")
+        self.assertEqual((voice.enabled, voice.speaking, ll.read_config(self.home)["speak"]), (False, False, "off"))
+        listener.speak_reply("Two failed.", "en")
+        self.assertEqual(voice.said, [])
+        # /neuroflow:live --voice on (live_listen.py voice on) is taken at the next tick
+        self.assertEqual(ll.set_voice(self.home, "on")["speak"], "on")
+        listener.tick()
+        self.assertTrue(voice.enabled)
+        with self.assertRaises(ll.UsageError):
+            ll.set_voice(self.home, "loud")
 
     def test_the_stop_file_ends_it(self) -> None:
         listener, *_ = self.listener()

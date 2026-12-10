@@ -91,6 +91,7 @@ describe('live in the terminal: the files', () => {
     const deaf = listenBand(must(parseListen(state({ mic: 'silent' }), NOW)), SESSION, 0, 120)
     expect(deaf).toMatchObject({ mark: '⚠', head: 'neuroflow live · focus · microphone silent — muted in the system?' })
     expect(deaf.rest).not.toContain('▮')
+    expect(listenBand(must(parseListen(state({ speak: 'off' }), NOW)), SESSION, 0, 120).head).toBe('neuroflow live · focus · no voice · listening')
     const other = listenBand(must(parseListen(state({ mode: 'global' }), NOW)), OTHER, 0, 120)
     expect(other).toMatchObject({ isMine: false, mark: '○', head: 'neuroflow live · global', rest: '→ proj' })
     expect(listenBand(must(parseListen(state({ target: null, state: 'paused' }), NOW)), OTHER, 0, 120).rest).toBe('paused · no Claude terminal in front')
@@ -99,8 +100,9 @@ describe('live in the terminal: the files', () => {
 
 describe('/neuroflow:live in code', () => {
   test('no flag, --focus, --global, --stop and --status in code; --setup and anything else to the prose', () => {
-    expect(['', ' ', '--focus', '--global', '--stop', '--status', '--setup', 'on', '--focus --global'].map(liveMode))
-      .toEqual(['start', 'start', 'focus', 'global', 'stop', 'status', null, null, null])
+    expect(['', ' ', '--focus', '--global', '--stop', '--status', '--setup', 'on', '--focus --global', '--voice off', '--voice  on', '--voice', '--voice loud'].map(liveMode))
+      .toEqual(['start', 'start', 'focus', 'global', 'stop', 'status', null, null, null, 'voice-off', 'voice-on', null, null])
+    expect(liveArgs('voice-off')).toEqual(['voice', 'off', '--json'])
     expect(liveArgs('start')).toEqual(['start', '--json'])
     expect(liveArgs('global')).toEqual(['start', '--mode', 'global', '--json'])
     expect(liveArgs('stop')).toEqual(['stop', '--json'])
@@ -115,6 +117,8 @@ describe('/neuroflow:live in code', () => {
     const missing = JSON.stringify({ finding: 'live cannot run on this machine yet', missing: [{ what: 'the speech engine (sherpa-onnx, numpy)' }, { what: 'the microphone recorder (sounddevice)' }] })
     expect(liveAnswer('start', ran({ exitCode: 1, stdout: missing }))).toBe('✖ neuroflow live needs on this machine: the speech engine (sherpa-onnx, numpy); the microphone recorder (sounddevice) — /neuroflow:live --setup installs it (it asks first)')
     expect(liveAnswer('start', ran({ exitCode: 1, stdout: JSON.stringify({ finding: 'the listener did not start within 20 s' }) }))).toBe('✖ neuroflow live: the listener did not start within 20 s')
+    expect(liveAnswer('voice-off', ran({ stdout: '{}' }))).toBe('✔ neuroflow live: answers only on screen, no voice — /neuroflow:live --voice on reads them aloud again')
+    expect(liveAnswer('voice-on', ran({ stdout: '{}' }))).toMatch(/^✔ neuroflow live: answers read aloud again/)
     expect(liveAnswer('stop', ran({}))).toBe('✔ neuroflow live stopped')
     expect(liveAnswer('stop', ran({ exitCode: 1 }))).toBe('○ neuroflow live was not running')
     expect(liveAnswer('status', ran({ stdout: JSON.stringify({ running: true, mode: 'focus', target: null }) }))).toBe('◉ neuroflow live: listening, focus mode, paused until a Claude terminal is in front')

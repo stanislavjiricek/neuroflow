@@ -64,6 +64,7 @@ export const parseListen = (text: string | null, now: number): NfListenState | n
     sent: str(raw['sent']),
     follow: raw['follow'] === true,
     micSilent: raw['mic'] === 'silent',
+    speak: raw['speak'] !== 'off',
     at,
   }
 }
@@ -149,13 +150,13 @@ export const listenBand = (s: NfListenState, me: string | null, frame: number, c
   const isMine = me !== null && s.target?.session === me
   if (!isMine) {
     const where = s.target === null ? 'paused · no Claude terminal in front' : `→ ${s.target.folder || 'another session'}`
-    return { mark: '○', head: `neuroflow live · ${s.mode}`, rest: where, isMine }
+    return { mark: '○', head: `neuroflow live · ${s.mode}${s.speak ? '' : ' · no voice'}`, rest: where, isMine }
   }
   const moving = (s.state === 'listening' || s.state === 'hearing') && !s.micSilent
   const mark = s.micSilent && s.state === 'listening' ? '⚠' : moving ? PULSE[frame % PULSE.length]! : '◉'
   const silent = s.micSilent && (s.state === 'listening' || s.state === 'hearing')
   const word = silent ? 'microphone silent — muted in the system?' : s.state === 'listening' && s.follow ? 'go on' : (WORDS[s.state] ?? s.state)
-  const head = `neuroflow live · ${s.mode} · ${word}`
+  const head = `neuroflow live · ${s.mode}${s.speak ? '' : ' · no voice'} · ${word}`
   const meter = moving ? `  ${levelBar(s.level)}` : ''
   const words = s.state === 'reading' && s.said ? `“${s.said}”` : s.sent ? `→ “${s.sent}”` : ''
   const room = columns - mark.length - head.length - meter.length - 6
@@ -165,19 +166,24 @@ export const listenBand = (s: NfListenState, me: string | null, frame: number, c
 
 // ── /neuroflow:live in code ──────────────────────────────────────────────────────────────────────
 
-export type LiveMode = 'start' | 'focus' | 'global' | 'stop' | 'status'
+export type LiveMode = 'start' | 'focus' | 'global' | 'stop' | 'status' | 'voice-on' | 'voice-off'
 
 /** The modes the mod answers itself; null hands the command to the prose (--setup, anything else). */
 export const liveMode = (args: string): LiveMode | null => {
   const flag = args.trim()
   if (flag === '') return 'start'
+  const voice = /^--voice\s+(on|off)$/.exec(flag)
+  if (voice !== null) return voice[1] === 'on' ? 'voice-on' : 'voice-off'
   const match = /^--(focus|global|stop|status)$/.exec(flag)
   return match === null ? null : (match[1] as LiveMode)
 }
 
 /** live_listen.py's arguments for a mode. */
 export const liveArgs = (mode: LiveMode): string[] =>
-  mode === 'start' ? ['start', '--json'] : mode === 'focus' || mode === 'global' ? ['start', '--mode', mode, '--json'] : [mode, '--json']
+  mode === 'start' ? ['start', '--json']
+    : mode === 'focus' || mode === 'global' ? ['start', '--mode', mode, '--json']
+      : mode === 'voice-on' || mode === 'voice-off' ? ['voice', mode === 'voice-on' ? 'on' : 'off', '--json']
+        : [mode, '--json']
 
 /** The one line /neuroflow:live answers with: a glyph and a word for each state, and the fix when something is missing. */
 export const liveAnswer = (mode: LiveMode, run: ScriptRun): string => {
@@ -186,7 +192,13 @@ export const liveAnswer = (mode: LiveMode, run: ScriptRun): string => {
   const json = isRecord(data) ? data : {}
   const target = isRecord(json['target']) ? str(json['target']['folder']) : ''
   const where = target ? `, into ${target}` : json['running'] === true ? ', paused until a Claude terminal is in front' : ''
-  if (mode === 'stop') {
+  if (mode === 'voice-on' || mode === 'voice-off') {
+    if (run.exitCode === 0) {
+      return mode === 'voice-off'
+        ? '✔ neuroflow live: answers only on screen, no voice — /neuroflow:live --voice on reads them aloud again'
+        : '✔ neuroflow live: answers read aloud again — /neuroflow:live --voice off keeps them on screen only'
+    }
+  } else if (mode === 'stop') {
     if (run.exitCode === 0) return '✔ neuroflow live stopped'
     if (run.exitCode === 1) return '○ neuroflow live was not running'
   } else if (mode === 'status') {

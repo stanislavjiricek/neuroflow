@@ -557,7 +557,8 @@ class Listener:
         return {"pid": self.pid, "mode": self.mode, "state": self.state, "level": self.level,
                 "target": {"session": t["session"], "folder": t["folder"]} if t else None,
                 "said": self.said[-160:], "sent": self.sent[-160:], "follow": self.clock() < self.follow_until,
-                "device": self.device, "mic": "silent" if self.mic_silent else "ok", "started": self.started,
+                "device": self.device, "mic": "silent" if self.mic_silent else "ok",
+                "speak": "on" if self.voice.enabled else "off", "started": self.started,
                 "updated": iso_now(), "at": now_ms()}
 
     @property
@@ -584,6 +585,12 @@ class Listener:
         if isinstance(control, dict) and control.get("mode") in MODES and control["mode"] != self.mode:
             self.mode = control["mode"]
             self.follow_until = 0.0
+        # the voice switch (config.json `speak`), at once: /neuroflow:live --voice, or said aloud
+        speak = read_config(self.home)["speak"] == "on"
+        if speak != self.voice.enabled:
+            self.voice.enabled = speak
+            if not speak:
+                self.voice.stop()
         self.sessions = read_sessions(self.home)
         before = self.target
         self.target = pick_target(self.sessions, self.mode)
@@ -692,6 +699,13 @@ class Listener:
             write_json(live_dir(self.home) / "control.json", {"mode": self.mode, "at": now_ms()})
             self.voice.tone()
             result["mode"] = self.mode
+        elif intent == "voice" and read.get("speak") in ("on", "off"):
+            write_config(self.home, speak=read["speak"])
+            self.voice.enabled = read["speak"] == "on"
+            if not self.voice.enabled:
+                self.voice.stop()
+            self.follow_until = 0.0
+            result["speak"] = read["speak"]
         elif intent == "off":
             self.ended = "turned off by voice"
         else:
@@ -1090,6 +1104,15 @@ def start(home: Path | None = None, mode: str | None = None, wait: float = START
     raise Finding(f"the listener did not start within {wait:.0f} s (see {live_dir(home) / 'listen.log'})")
 
 
+def set_voice(home: Path | None, speak: str) -> dict:
+    """Answers read aloud (on) or only shown in the session (off): this machine's setting, taken by a running listener
+    at its next tick."""
+    if speak not in ("on", "off"):
+        raise UsageError("voice is on or off")
+    write_config(home, speak=speak)
+    return {**status(home), "speak": speak}
+
+
 def set_mode(home: Path | None, mode: str) -> dict:
     if mode not in MODES:
         raise UsageError(f"mode is one of {', '.join(MODES)}")
@@ -1409,6 +1432,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--mode", choices=MODES)
     m = sub.add_parser("mode", parents=[common], help="switch the mode (and keep it as this machine's default)")
     m.add_argument("mode", choices=MODES)
+    vo = sub.add_parser("voice", parents=[common], help="answers read aloud (on) or only on screen (off)")
+    vo.add_argument("speak", choices=("on", "off"))
     sub.add_parser("stop", parents=[common], help="stop the listener")
     sub.add_parser("status", parents=[common], help="whether it runs, and where the words go")
     sub.add_parser("devices", parents=[common], help="the microphones on this machine")
@@ -1440,6 +1465,8 @@ def main(argv: list[str] | None = None) -> int:
             result = start(home, args.mode)
         elif args.cmd == "mode":
             result = set_mode(home, args.mode)
+        elif args.cmd == "voice":
+            result = set_voice(home, args.speak)
         elif args.cmd == "stop":
             result = stop(home)
         elif args.cmd == "status":

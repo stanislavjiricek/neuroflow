@@ -1,6 +1,6 @@
 ---
 name: live
-description: neuroflow live in the terminal — talk to Claude Code. One listener on your machine hears you, and what you say to neuroflow ("neuroflow, rerun the ICA for subject 7") goes into the Claude in front of you as the prompt you would have typed; the answer is read back in a few sentences. --focus listens only while a Claude terminal is in front, into that one; --global always, into the Claude you used last. Transcribed on your machine; no audio or transcript kept. Needs the neuroflow mod. --stop, --status, --setup.
+description: neuroflow live in the terminal — talk to Claude Code. One listener on your machine hears you, and what you say to neuroflow ("neuroflow, rerun the ICA for subject 7") goes into the Claude in front of you as the prompt you would have typed; the answer is read back in a few sentences. --focus listens only while a Claude terminal is in front, into that one; --global always, into the Claude you used last. --voice off keeps the answers on screen only. Transcribed on your machine; no audio or transcript kept. Needs the neuroflow mod. --stop, --status, --setup.
 phase: utility
 reads:
   - ~/.neuroflow/app/live/config.json
@@ -8,7 +8,7 @@ writes:
   - ~/.neuroflow/app/live/                  # config.json, control.json, listen.json, ended.json, sessions/, inbox/, replies/, listen.log, env/ (machine-local, never synced)
   - ~/.neuroflow/app/models/                # the speech models and voices, only after the person's yes (--setup)
 lifecycle: light
-argument-hint: "[--focus | --global | --stop | --status | --setup]"
+argument-hint: "[--focus | --global | --voice on|off | --stop | --status | --setup]"
 ---
 
 # /live
@@ -16,8 +16,9 @@ argument-hint: "[--focus | --global | --stop | --status | --setup]"
 neuroflow live in the terminal: you speak, Claude Code gets the prompt. One listener runs on the machine for every
 Claude Code session open there. What you say to neuroflow — its name, then the request — is read into the prompt you
 would have typed and goes into one session, where the neuroflow mod submits it. The answer is read back aloud in a few
-sentences, and for a few seconds after it a follow-up needs no name. "neuroflow, stop" stops the turn and the voice;
-the name alone while it speaks stops the voice.
+sentences — or, with `--voice off`, only shown in the session as any answer is — and for a few seconds after it a
+follow-up needs no name. "neuroflow, stop" stops the turn and the voice; the name alone while it speaks stops the
+voice.
 
 The skill that owns the scripts is `neuroflow:phase-meeting` (its **neuroflow live in the terminal** section). In what
 follows, `<listen>` means `python <phase-meeting skill base dir>/scripts/live_listen.py`.
@@ -53,7 +54,8 @@ it listens, and so does saying it ("neuroflow, listen everywhere").
 
 ## With the neuroflow mod
 
-`/neuroflow:live`, `--focus`, `--global`, `--stop` and `--status` are answered in code, without a model turn: the mod
+`/neuroflow:live`, `--focus`, `--global`, `--voice on|off`, `--stop` and `--status` are answered in code, without a
+model turn: the mod
 runs `<listen>` and says one line — with what this machine still needs and a pointer to `--setup` when it cannot start
 yet. The mod also announces each session to the listener (its folder, whether its terminal has the focus, when you
 last typed there), submits the prompts the listener sends it, ends a turn on a spoken stop, hands the answer back to
@@ -81,6 +83,14 @@ With the mod only (above). `<listen> start [--mode focus|global] --json`:
   `--setup` below (its one question asks first).
 - **Exit 1** otherwise (the listener stopped at once, or did not start within 20 seconds), or **exit 2**: the message,
   and that `~/.neuroflow/app/live/listen.log` says why.
+
+### `--voice off`, `--voice on` — answers on screen only, or read aloud
+
+`<listen> voice off|on --json` (exit 0): this machine's setting, taken at once by a running listener and kept for the
+next start. Off: no answer is read aloud and no tone plays; the answer shows in the session as any answer does, and
+the band says `· no voice`. Said aloud too ("neuroflow, don't talk, just show it"). Answer *"✔ neuroflow live: answers
+only on screen, no voice — /neuroflow:live --voice on reads them aloud again"*, or *"✔ neuroflow live: answers read
+aloud again"*.
 
 ### `--stop`, `--status`
 

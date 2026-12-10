@@ -137,6 +137,8 @@ export type NfListenState = {
   follow: boolean
   /** The microphone gives only digital silence (muted or blocked by the system). */
   micSilent: boolean
+  /** Answers are read aloud; false: only shown in the session (/neuroflow:live --voice off). */
+  speak: boolean
   /** When the file was written, ms since the epoch. */
   at: number
 }

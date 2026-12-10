@@ -715,7 +715,8 @@ is the other half: each session announces itself, takes its inbox and hands the 
 - **Two modes, the machine's own.** `focus` listens only while a Claude Code terminal has the focus, into that one, and
   closes the microphone otherwise (a terminal that reports no focus counts as in front); `global` always, into the Claude in front, else the one used last (typed into or
   focused). Words that name another open session or its folder go there. Switched with `start --mode`, `mode`, or
-  aloud; kept in `~/.neuroflow/app/live/config.json`.
+  aloud; kept in `~/.neuroflow/app/live/config.json`. The voice too: `voice off` keeps the answers on screen only
+  (no speech, no tone), `voice on` reads them aloud; a running listener takes either at its next tick.
 - **Heard and dropped.** The microphone is transcribed on the machine (the same engine as `meeting_audio.py`); no
   audio is written and no transcript kept. Only an utterance with the name in it (`meeting_live.py`'s two-stage wake),
   or one right after neuroflow answered or was called, goes to the reader — with the open sessions' folder names and

@@ -20,6 +20,7 @@ mod](../concepts/mods.md), which puts the words into Claude Code.
 | `/neuroflow:live` | Starts listening in this machine's mode (focus, unless you chose global) |
 | `--focus` | Listens only while a Claude Code terminal has the focus, into that one; with none in front it pauses and closes the microphone |
 | `--global` | Always listens, into the Claude in front, else the one you used last |
+| `--voice off` | Answers only on screen, as any answer in the session — no voice, no tone (`--voice on` reads them aloud again); takes effect at once |
 | `--stop` | Stops listening |
 | `--status` | Whether it listens, in which mode, and into which session |
 | `--setup` | Sets this machine up in one step: asks once, then installs what live needs |
@@ -56,6 +57,7 @@ system?` means the system gives it only silence. In every other session the line
 | only "neuroflow" while it speaks | The voice stops and it listens |
 | "neuroflow, open the tasks" | A command said aloud is written as the command (`/neuroflow:tasks`) |
 | "neuroflow, listen only here" / "everywhere" | Switches focus or global mode |
+| "neuroflow, don't talk, just show it" / "read it aloud again" | Switches the voice off or on |
 | "neuroflow, stop listening" | Ends live |
 | a sentence that only mentions neuroflow | Nothing: it is not a request |
 
