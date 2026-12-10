@@ -1407,6 +1407,9 @@ def summary(result: dict) -> str:
         mic = (result.get("microphone") or {}).get("device") or "the default microphone"
         voices = ", ".join(result.get("voices") or []) or "none (answers are not read aloud)"
         return f"ready: {result.get('engine')} on {result.get('python')}, microphone {mic}, voices {voices}"
+    if "speak" in result:
+        return ("voice off: answers only on screen" if result["speak"] == "off" else "voice on: answers read aloud") \
+            + (", taken by the running listener" if result.get("running") else ", from the next start")
     if "running" in result:
         if not result["running"]:
             return f"not running (mode {result['mode']})"
