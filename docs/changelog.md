@@ -6,6 +6,15 @@ title: Changelog
 
 Every neuroflow release, newest first. The README on GitHub shows only the newest one.
 
+## 0.2.44
+
+**In short:** neuroflow live sends a spoken request where you meant it — to another session only when you name it — and never drops a request because its session blinked for a moment.
+**Try:** `/neuroflow:live --wake context`, then "in the paper project, check the citations"
+
+- **Routed only when named** — the reader could send a request to another open session because its topic fitted that project ("when is the abstract due?" to the paper); now a session other than the one in front is chosen only when the words name its folder (within a few letters, as the recogniser splits names) ([`/live`](commands/live.md#what-you-can-say))
+- **Never dropped for a blink** — a request heard while a session was in front goes to it even when that session's presence vanished for a moment while the request was read (a busy machine, a presence being rewritten)
+- **Checked again** — the 149 spoken scenarios of 0.2.43 run on the released code found two real misses, fixed here; on this release 147 of 149 pass — the two left are an instruction the recogniser turned into a statement about oneself, and the name said alone in the synthetic voice
+
 ## 0.2.43
 
 **In short:** neuroflow live hears you out — every request is judged on its own (no more "it works a few times, then nothing"), a long request said with pauses reaches Claude once and whole, the first word is no longer lost, and without the name it tells a request from a remark more reliably.

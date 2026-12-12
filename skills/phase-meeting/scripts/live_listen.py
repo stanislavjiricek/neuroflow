@@ -277,21 +277,24 @@ def numbered(sessions: list[dict], target: dict | None) -> list[dict]:
              "default": target is not None and s["session"] == target["session"]} for i, s in enumerate(alive, 1)]
 
 
+def says_folder(words: list[str], folder: str) -> bool:
+    """Whether the words name the folder, within a few letters (the recogniser splits or mishears a folder's name:
+    "paper pro jec" for paper-project)."""
+    name = ml.fold(folder).replace(" ", "")
+    if len(name) < 4:
+        return False
+    slack = 1 if len(name) < 10 else 2
+    grams = ("".join(words[i:i + n]) for n in range(1, 5) for i in range(len(words) - n + 1))
+    return any(abs(len(g) - len(name)) <= slack and ml._distance(g, name) <= slack for g in grams)
+
+
 def named_first(said: str, prompt: str, sessions: list[dict]) -> dict | None:
-    """The one other session whose folder the words begin with ("in the paper project, rebuild the figures"; within a
-    few letters, as the recogniser splits or mishears a folder's name) and the reader left out of the prompt: the words
-    are meant for that session. None when not exactly one."""
+    """The one other session whose folder the words begin with ("in the paper project, rebuild the figures") and the
+    reader left out of the prompt: the words are meant for that session. None when not exactly one."""
     head = ml.fold(said).split()[:6]
     told = ml.fold(prompt).replace(" ", "")
-    found = []
-    for s in sessions:
-        name = ml.fold(s["folder"]).replace(" ", "")
-        if s["default"] or len(name) < 4 or name in told:
-            continue
-        slack = 1 if len(name) < 10 else 2
-        grams = ("".join(head[i:i + n]) for n in range(1, 5) for i in range(len(head) - n + 1))
-        if any(abs(len(g) - len(name)) <= slack and ml._distance(g, name) <= slack for g in grams):
-            found.append(s)
+    found = [s for s in sessions if not s["default"] and ml.fold(s["folder"]).replace(" ", "") not in told
+             and says_folder(head, s["folder"])]
     return found[0] if len(found) == 1 else None
 
 
@@ -736,7 +739,7 @@ class Listener:
             self.piece_at = self.clock()
             # a piece of the longest length was cut while the person spoke: they are still speaking
             cut = len(utterance) >= 0.95 * MAX_UTTERANCE_S * RATE
-            self.work.put(("utterance", utterance, None))
+            self.work.put(("utterance", utterance, self.target))  # where it was heard, should that session blink
         speech = bool(getattr(self.segmenter, "in_speech", False))
         if speech and (not self.was_speech or cut):
             self.speech_started = self.clock()
@@ -765,7 +768,7 @@ class Listener:
         return {"sessions": sessions, "recent": self.recent[-RECENT:], "commands": commands(),
                 "today": date.today().isoformat()}
 
-    def handle(self, utterance) -> dict | None:
+    def handle(self, utterance, heard_for: dict | None = None) -> dict | None:
         """One utterance, start to end: what it said, whether it was for neuroflow, and what was sent. Returns what
         happened (tests read it), or None when nothing did. `None` reads the piece held so far on its own."""
         held, self.held = self.held, None
@@ -796,7 +799,9 @@ class Listener:
         follow = began < self.follow_until or (held is not None and held["follow"])
         if not named and not follow and not context:
             return None  # not for neuroflow: never shown, never sent
-        target = pick_target(self.sessions, self.mode) or self.target
+        # the session in front now; else the one the words were heard for (its presence may blink while a mod
+        # rewrites it, or while the machine is busy): a request heard is never dropped for that
+        target = pick_target(self.sessions, self.mode) or self.target or heard_for
         if target is None:
             return None
         if utterance is not None and self.continuing():
@@ -822,6 +827,8 @@ class Listener:
             to = read.get("to")
             listed = numbered(self.sessions, target)
             chosen = next((s for s in listed if s["n"] == to), None) if to else None
+            if chosen is not None and not chosen["default"] and not says_folder(ml.fold(text).split(), chosen["folder"]):
+                chosen = None  # the reader chose by the topic, but the words name no other session: the default
             if chosen is None or chosen["default"]:
                 # the reader named no session, or the default, yet the words begin with another one's folder
                 chosen = named_first(text, read["prompt"], listed) or chosen
@@ -880,7 +887,7 @@ class Listener:
             self.busy = True
             try:
                 if kind == "utterance":
-                    self.handle(payload)
+                    self.handle(payload, lang)  # the third slot of an utterance is the target it was heard for
                 elif kind == "flush":
                     if self.held is not None and self.held["flushing"]:
                         self.handle(None)

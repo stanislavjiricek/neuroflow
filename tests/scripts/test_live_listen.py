@@ -493,6 +493,24 @@ class TestTheListener(Base):
         result = listener.handle(Heard("Neuroflow, compare the figures with the ones in the eeg model"))
         self.assertEqual(result["session"], "here-1", "a folder named inside the request stays a word of it")
 
+    def test_the_reader_routes_only_to_a_session_the_words_name(self) -> None:
+        self.two_sessions()
+        listener, clock, reader, _ = self.listener({"intent": "prompt", "prompt": "When is the abstract due?", "to": 2})
+        listener.tick()
+        result = listener.handle(Heard("Neuroflow, when is the abstract due?"))
+        self.assertEqual(result["session"], "here-1", "chosen by the topic, not named: the session in front")
+        reader.answer = {"intent": "prompt", "prompt": "rebuild the figures", "to": 2}
+        self.assertEqual(listener.handle(Heard("Neuroflow, in eeg model rebuild the figures"))["session"], "other-2")
+
+    def test_a_request_heard_for_a_session_reaches_it_though_its_presence_blinked(self) -> None:
+        self.presence("only", focus="focused", focused_at=ll.now_ms(), folder="work")
+        listener, clock, reader, _ = self.listener({"intent": "prompt", "prompt": "Run the tests."})
+        listener.tick()
+        heard_for = listener.target
+        listener.target, listener.sessions = None, []  # gone for the moment the request is read
+        result = listener.handle(Heard("Neuroflow, run the tests"), heard_for)
+        self.assertEqual(result["session"], "only")
+
     def test_a_failing_reader_is_logged_without_the_words(self) -> None:
         self.two_sessions()
         listener, *_ = self.listener({"intent": "none", "error": "no answer within 20 s"})

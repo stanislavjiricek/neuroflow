@@ -20,10 +20,10 @@
 </div>
 
 <a id="whats-new"></a>
-## What's new in 0.2.43
+## What's new in 0.2.44
 
-- **neuroflow live hears you out** — each request is judged on its own, so "it works a few times, then hears nothing" is fixed; a long request said with pauses reaches Claude once and whole, and a soft first word is no longer lost ([`/live`](commands/live.md))
-- **Request or remark** — without the name, a misheard request after "neuroflow" is still read, and "in neuroflow we sorted that" stays a mention ([`/live`](commands/live.md))
+- **Requests go where you meant** — neuroflow live sends a spoken request to another open session only when you name it, and never drops one because its session blinked ([`/live`](commands/live.md))
+- **neuroflow live hears you out (0.2.43)** — each request is judged on its own, so "it works a few times, then hears nothing" is fixed; a long request said with pauses reaches Claude once and whole ([`/live`](commands/live.md))
 - **Meetings by voice keep up (0.2.42)** — the digest is written and proposals, questions and voices to name are shown while the meeting records, in the terminal and the app ([`/meeting`](commands/meeting.md))
 
 Every earlier release is in the [changelog](https://stanislavjiricek.github.io/neuroflow/changelog/).
