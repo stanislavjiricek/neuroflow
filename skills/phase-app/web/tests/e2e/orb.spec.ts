@@ -32,6 +32,19 @@ test('a spoken command starts the lab meeting after a yes and the room\'s consen
   await voice.getByRole('button', { name: 'Stop recording' }).click()
 })
 
+test('Esc at once stops the ring before the microphone has even opened: nothing is heard or read', async ({ app }) => {
+  await app.context().grantPermissions(['microphone'])
+  await open(app)
+  let read = 0
+  app.on('request', request => { if (request.url().includes('/api/audio/command') && request.postData()?.includes('"wav"')) read += 1 })
+  await app.getByRole('button', { name: /neuroflow live/ }).click()
+  await keys(app, 'Escape')
+  await expect(app.getByRole('dialog', { name: 'neuroflow live' })).toBeHidden()
+  await expect(app.locator('.ap-orb')).not.toHaveClass(/is-busy/, { timeout: 3000 })
+  await app.waitForTimeout(1500)
+  expect(read, 'no clip was read after Esc').toBe(0)
+})
+
 test('Esc closes the ring; the wake phrase is kept per machine; a shared screen has none', async ({ app }) => {
   await app.context().grantPermissions(['microphone'])
   await open(app)

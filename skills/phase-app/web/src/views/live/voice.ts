@@ -100,11 +100,15 @@ async function openMic(onChunk: (samples: Float32Array) => void, rule: ChunkRule
 
 const clip = (samples: Float32Array) => base64(wavBytes(samples))
 
-let listening: { mic: Mic; cancel: () => void } | null = null
+/** The listen under way: cancelled at once by Esc, also while its microphone is still opening (`mic` null). */
+let listening: { mic: Mic | null; cancel: () => void } | null = null
+/** Raised by Esc: a listen, a reading or a command begun before it ends without acting, wherever it was. */
+let generation = 0
 
 /** One utterance from the microphone (it ends when the speaker stops, or after `seconds`), read as a command. */
 async function listenOnce(mode: CommandMode, asked?: string, seconds = COMMAND_S): Promise<CommandReading | null> {
   stopListening()
+  const gen = generation
   voice.state.value = mode === 'confirm' ? 'confirm' : 'command'
   let samples: Float32Array | null = null
   try {
@@ -118,13 +122,15 @@ async function listenOnce(mode: CommandMode, asked?: string, seconds = COMMAND_S
       }
       // at the time limit, what was heard is the command; nothing heard at all ends it a moment later
       const timer = window.setTimeout(() => {
-        listening?.mic.chunker.flush()
+        listening?.mic?.chunker.flush()
         window.setTimeout(() => finish(null), 300)
       }, seconds * 1000)
+      const pending: { mic: Mic | null; cancel: () => void } = { mic: null, cancel: () => finish(null) }
+      listening = pending // Esc ends it now, even while the microphone still opens (that can take seconds)
       openMic(s => finish(s)).then(mic => {
-        if (done) { mic.stop(); return }
-        listening = { mic, cancel: () => finish(null) }
-      }, reject)
+        if (done || gen !== generation) { mic.stop(); finish(null); return }
+        pending.mic = mic
+      }, error => { if (!done) reject(error) })
     })
   } catch (error) {
     voice.error.value = error instanceof DOMException && error.name === 'NotAllowedError' ? 'The microphone is not allowed here.' : describeError(error)
@@ -132,10 +138,11 @@ async function listenOnce(mode: CommandMode, asked?: string, seconds = COMMAND_S
   } finally {
     stopListening()
   }
-  if (!samples) return null
+  if (!samples || gen !== generation) return null
   voice.state.value = 'reading'
   try {
-    return await audioApi.command({ wav: clip(samples), mode, ...(asked ? { asked } : {}) })
+    const reading = await audioApi.command({ wav: clip(samples), mode, ...(asked ? { asked } : {}) })
+    return gen === generation ? reading : null // Esc while it was read: nothing is done with it
   } catch (error) {
     voice.error.value = `Could not read it: ${describeError(error)}`
     return null
@@ -146,7 +153,7 @@ function stopListening(): void {
   const l = listening
   listening = null
   if (l) {
-    l.mic.stop()
+    l.mic?.stop()
     l.cancel()
   }
 }
@@ -434,6 +441,7 @@ const WORD: Record<string, string> = {
 /** What to do with a reading: a question is answered, work goes to Claude, anything else is repeated and waits for a
  *  yes (the room's consent too, before a recording). */
 async function handle(r: CommandReading): Promise<void> {
+  const gen = generation
   voice.reading.value = r
   voice.said.value = r.said
   if (r.error) { voice.error.value = `The model: ${r.error}`; return }
@@ -459,6 +467,7 @@ async function handle(r: CommandReading): Promise<void> {
     await speak(r.consent, r.lang)
     if (!(await waitYes(r.consent))) { voice.line.value = 'Not recorded: not everyone agreed.'; return }
   }
+  if (gen !== generation) { voice.line.value = 'Cancelled: nothing was done.'; return }
   try {
     await act(r)
     voice.line.value = r.intent === 'start_meeting' ? 'Recording the meeting.' : 'Done.'
@@ -490,9 +499,10 @@ export async function talk(): Promise<void> {
   voice.forMe.value = false
   voice.line.value = ''
   pauseWake()
+  const gen = generation
   try {
     const r = await listenOnce('command')
-    if (r) await handle(r)
+    if (r && gen === generation) await handle(r)
   } finally {
     busy = false
     voice.state.value = 'off'
@@ -503,6 +513,7 @@ export async function talk(): Promise<void> {
 
 /** Esc: stop listening and close; nothing done. */
 export function cancel(): void {
+  generation += 1
   hush()
   answerTap(false)
   stopListening()

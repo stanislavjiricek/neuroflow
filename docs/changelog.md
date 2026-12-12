@@ -18,7 +18,7 @@ Every neuroflow release, newest first. The README on GitHub shows only the newes
 - **Called, then misheard** — "neuroflow" followed by a request the recogniser garbled is read as its likeliest short request instead of being dropped; the name followed by a statement ("in neuroflow we sorted that") stays a mention; a remark or a complaint with no request in it ("that's an interesting plot") stays in the room; a remark and a clear request in one breath send only the request; words that begin with a session's name are an instruction to it even when the verb was misheard; the prompt keeps the language you spoke, never translated
 - **Tested with 149 spoken scenarios** — requests, remarks, calls to colleagues, phone talk, commands, routing, stop, long dictation and follow-ups, in two languages, with and without the name, spoken by the local voice into the listener's own pipeline: 148 pass; the misses they found are what this release fixes
 - **Routing that holds** — words that begin with another open session's folder go to it even when the reader named no session or the one in front, and a folder name the recogniser split or misheard by a letter still counts
-- **Fixed** — a failing reader is logged in `listen.log` (never the words), so a request that did nothing is explained
+- **Fixed** — a failing reader is logged in `listen.log` (never the words), so a request that did nothing is explained; in the app, Esc while the ring's microphone is still opening or a command is being read stops it at once, and nothing is done with what was heard
 - **Not yet:** the name said alone, with the request only after a pause, is heard less surely than the name in a sentence — say it with the request
 
 ## 0.2.42
