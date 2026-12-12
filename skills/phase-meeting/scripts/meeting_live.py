@@ -96,6 +96,7 @@ TICK_MAX_WAIT_S = 3.0  # ... or this long after the first one (a line with the n
 RESTART_EVERY = 24  # asks: a fresh session keeps the context small (the state is re-sent from the files) ...
 TICK_RESTART_EVERY = 8  # ... sooner for the extractor, whose history adds nothing: each tick re-sends the state
 STANDBY_BEFORE = 2  # a standby process starts this many asks before the restart, so the swap costs no wait
+FRESH = 1  # restart_every for a reader that judges each utterance alone: one process per ask, the next one booting
 BUDGET_CHARS = 9000  # the tick's input, at most
 EARLIER_LINES = 8  # the lines before the new ones, sent along as context
 HANDLE_RE = re.compile(r"^@?[A-Za-z0-9][A-Za-z0-9-]{0,38}$")
@@ -848,12 +849,14 @@ class ClaudeSession:
     """One `claude -p` process fed stream-json messages; each `ask` waits for its `result`. A dead process is started
     again on the next ask; every `restart_every` asks a fresh one takes over, so the context never grows without
     bound — started a few asks ahead (a standby), so the swap never waits for a process to boot. `warm()` starts the
-    process before the first ask: a process boots in seconds, an answer from a warm one comes in about one."""
+    process before the first ask: a process boots in seconds, an answer from a warm one comes in about one.
+    `restart_every=1` (FRESH) gives every ask a process of its own, booted while the one before answered: no earlier
+    ask is in its context, so a reader judges each utterance alone (a request said again is never taken as done)."""
 
     def __init__(self, argv: list[str], spawn=default_spawn, cwd: Path | None = None,
                  restart_every: int = RESTART_EVERY) -> None:
         self.argv, self.spawn, self.cwd = argv, spawn, cwd
-        self.restart_every = max(2, restart_every)
+        self.restart_every = max(1, restart_every)
         self.proc = None
         self.standby = None
         self.asked = 0
@@ -1311,15 +1314,16 @@ def _distance(a: str, b: str) -> int:
 
 
 def _sound_key(word: str) -> str:
-    """The word as it sounds, roughly: letters doubled once, w and v as f, j and y as i, h dropped, and the name's
-    vowel endings written alike ("flow", "flou", "flov", "floff" all end in "flo"). Letters only, so no language's
-    word list."""
-    key = re.sub(r"(.)\1+", r"\1", word.replace("w", "f").replace("v", "f").replace("h", ""))
+    """The word as it sounds, roughly: letters doubled once, w and v as f, m as n, j and y as i, h dropped, and the
+    name's vowel endings written alike ("flow", "flou", "flov", "floff" all end in "flo"). Letters only, so no
+    language's word list."""
+    key = re.sub(r"(.)\1+", r"\1", word.replace("w", "f").replace("v", "f").replace("m", "n").replace("h", ""))
     key = key.replace("j", "i").replace("y", "i").replace("ou", "o")
-    return re.sub(r"of$", "o", key)
+    return re.sub(r"lof$", "lo", key)
 
 
 WAKE_KEY = _sound_key(WAKE)
+WAKE_SHAPE = re.sub(r"[aeiou]+", "a", WAKE_KEY)  # its consonants with any vowels between: "narafla"
 
 
 def _sounds_like_name(joined: str) -> bool:
@@ -1335,12 +1339,21 @@ def _sounds_like_name(joined: str) -> bool:
     return len(key) >= 6 and abs(len(key) - len(WAKE_KEY)) <= 2 and _distance(key, WAKE_KEY) <= 2
 
 
+def _shaped_like_name(word: str) -> bool:
+    """One word with the name's consonants in order and any vowels between ("niraflo", "nuraflow"): the vowels are
+    what a recogniser that does not know the name gets wrong first. One word only, ending like the name."""
+    shape = re.sub(r"[aeiou]+", "a", _sound_key(word))
+    return shape.endswith("fla") and abs(len(shape) - len(WAKE_SHAPE)) <= 1 and _distance(shape, WAKE_SHAPE) <= 1
+
+
 def wake_match(text: str) -> bool:
     """Whether the words hold a name that sounds like "neuroflow": one word, or two or three said apart ("neuro flow",
     "neural flow", "nero flow" — the recogniser does not know the name), within a small edit distance. The product's
     own name matched by sound, never a list of words in any language; only a candidate: the model decides whether it
     was spoken to neuroflow."""
     words = fold(text).split()
+    if any(_shaped_like_name(w) for w in words):
+        return True
     for n in (1, 2, 3):
         for i in range(len(words) - n + 1):
             if _sounds_like_name("".join(words[i:i + n])):
@@ -1483,13 +1496,19 @@ Rules:
 - Mode "context": the person speaks to neuroflow without its name (they chose so on this machine). addressed is
   true only when the words are clearly meant for Claude: an instruction or a question as they would type it (a task, a
   change, a command, a question about the work). Talk with someone else in the room, a phone call, reading aloud,
-  thinking aloud, half a sentence: addressed false and intent none. When unsure: addressed false. Words that start by
-  calling the name are judged as in mode "wake". When the words mix talk that is not for Claude (a remark, something
+  thinking aloud, half a sentence: addressed false and intent none. A remark, an opinion or a complaint with no
+  request or question in it ("that is an interesting plot", "the reviewer missed the point") is not a prompt either;
+  nor are words that call a person by name ("Dana, will you join us for lunch?") — they are for that person — or a
+  question about the room and the things at hand ("where is the mouse again?"): Claude answers about the work.
+  When unsure: addressed false. Words that start by calling the name are judged as in mode "wake". Words that begin
+  by naming a listed session or its folder are said to Claude: an instruction whose verb the recogniser heard in
+  another person or tense ("paper project, they check the citations") is that instruction. When the words mix talk that is not for Claude (a remark, something
   read aloud) with a clear request for it, the request is addressed and the prompt holds only the request.
 - Mode "follow": neuroflow just answered the person or was called by name, so what they say now is for neuroflow,
   unless it is plainly said to someone else in the room (then addressed false and intent none).
 - prompt: anything to ask Claude or have it do: a question, a task, a change, a command. Write the prompt as the
-  person would type it: their language and their own words, the request complete with every name, number, file and
+  person would type it: in the language the words were said in (never translated: not into the language of the folder
+  names, the earlier prompts or this text) and their own words, the request complete with every name, number, file and
   detail they said, and nothing added. Leave out the name neuroflow, fillers, false starts and words said twice. The
   recogniser mishears: words run together or split, sounds swapped, accents and diacritics lost. Put back a word
   only when you are sure which one was meant ("run the test sweet" is "run the test suite"; a listed folder, a

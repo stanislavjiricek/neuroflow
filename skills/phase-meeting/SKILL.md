@@ -760,7 +760,8 @@ is the other half: each session announces itself, takes its inbox and hands the 
   audio is written and no transcript kept. Only an utterance with the name in it (`meeting_live.py`'s two-stage wake),
   or one right after neuroflow answered or was called, goes to the reader — with `wake: context`, which the person
   switches on themselves, every utterance does, and the reader drops what was not meant for Claude — with the open sessions' folder names and
-  the last three spoken prompts: `meeting_live.py read`, a warm `claude -p` with no tools, which turns it into the
+  the last three spoken prompts: `meeting_live.py read`, a `claude -p` with no tools and a process of its own per
+  utterance (booted while the one before answered, so no earlier utterance sways it), which turns it into the
   prompt — every detail kept, fillers dropped, a misheard word put back only
   when it is sure which was meant, a command said aloud written as `/neuroflow:{name}` — or into stop, mode, off or
   nothing (a mention). Words that start by calling the name and go on with a request are read even when partly

@@ -277,6 +277,15 @@ def numbered(sessions: list[dict], target: dict | None) -> list[dict]:
              "default": target is not None and s["session"] == target["session"]} for i, s in enumerate(alive, 1)]
 
 
+def named_first(said: str, prompt: str, sessions: list[dict]) -> dict | None:
+    """The one other session whose folder the words begin with ("in the paper project, rebuild the figures") and the
+    reader left out of the prompt: it meant to send the words there but named no session. None when not exactly one."""
+    head = " ".join(ml.fold(said).split()[:6])
+    found = [s for s in sessions if not s["default"]
+             and (name := ml.fold(s["folder"])) and f" {name} " in f" {head} " and name not in ml.fold(prompt)]
+    return found[0] if len(found) == 1 else None
+
+
 def send(home: Path | None, session: str, kind: str, text: str | None = None, lang: str | None = None) -> dict:
     """One item into a session's inbox; the neuroflow mod in that session submits it (or stops the turn)."""
     if not SESSION_RE.match(session or ""):
@@ -574,7 +583,8 @@ class Voice:
 
 
 def make_reader(model: str = "haiku"):
-    session = ml.ClaudeSession(ml.claude_argv(model, system=ml.PROMPT_SYSTEM), restart_every=12)
+    # every utterance is read alone: earlier ones in the model's context made it drop a request said again
+    session = ml.ClaudeSession(ml.claude_argv(model, system=ml.PROMPT_SYSTEM), restart_every=ml.FRESH)
     session.warm()  # the process boots now, while nothing is said yet
     return ml.PromptReader(session), session
 
@@ -801,7 +811,8 @@ class Listener:
             return self.hold(text, named, follow)  # more came while it was read: read the whole request once
         if intent == "prompt":
             to = read.get("to")
-            chosen = next((s for s in numbered(self.sessions, target) if s["n"] == to), None) if to else None
+            listed = numbered(self.sessions, target)
+            chosen = next((s for s in listed if s["n"] == to), None) if to else named_first(text, read["prompt"], listed)
             session = chosen["session"] if chosen else target["session"]
             item = send(self.home, session, "prompt", read["prompt"], read.get("lang"))
             self.waiting[item["id"]] = {"lang": read.get("lang") or lang or None, "session": session}

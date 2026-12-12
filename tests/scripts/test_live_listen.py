@@ -480,6 +480,16 @@ class TestTheListener(Base):
         listener.work.get_nowait()
         self.assertFalse(listener.continuing())
 
+    def test_words_that_begin_with_another_session_go_there_when_the_reader_named_none(self) -> None:
+        self.two_sessions()
+        listener, clock, reader, _ = self.listener({"intent": "prompt", "prompt": "rebuild the figures", "to": None})
+        listener.tick()
+        result = listener.handle(Heard("Neuroflow, in eeg model, rebuild the figures"))
+        self.assertEqual(result["session"], "other-2", "the folder it began with, left out of the prompt")
+        reader.answer = {"intent": "prompt", "prompt": "compare it with the eeg model figures", "to": None}
+        result = listener.handle(Heard("Neuroflow, compare the figures with the ones in the eeg model"))
+        self.assertEqual(result["session"], "here-1", "a folder named inside the request stays a word of it")
+
     def test_a_failing_reader_is_logged_without_the_words(self) -> None:
         self.two_sessions()
         listener, *_ = self.listener({"intent": "none", "error": "no answer within 20 s"})
