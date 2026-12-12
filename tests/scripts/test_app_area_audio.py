@@ -107,7 +107,7 @@ class AudioAreaTest(unittest.TestCase):
             sid = self.new()
             self.say(sid, 1, "Held a moment, then heard.")
             self.chunk(sid, 0.0)
-            data = self.until(sid, lambda d: len(d["segments"]) == 1, timeout=5.0)
+            data = self.until(sid, lambda d: len(d["segments"]) == 1 and d["error"] is None, timeout=5.0)
         finally:
             m.transcribe = real
         self.assertEqual(failed, [True], "the first try failed")

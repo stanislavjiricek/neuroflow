@@ -257,14 +257,14 @@ def append_jsonl(path: Path, row: dict) -> None:
         os.fsync(out.fileno())
 
 
-def read_jsonl(path: Path) -> list[dict]:
-    """Every whole line; a line cut by a crash is skipped."""
+_JSONL: dict[str, tuple] = {}  # path → (inode, mtime_ns, size, offset read to, the bytes before it, rows)
+_JSONL_LOCK = threading.Lock()
+_JSONL_MAX = 256
+
+
+def _parse_lines(data: bytes) -> list[dict]:
     rows = []
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError:
-        return rows
-    for line in text.splitlines():
+    for line in data.decode("utf-8", errors="replace").splitlines():
         try:
             row = json.loads(line)
         except ValueError:
@@ -272,6 +272,50 @@ def read_jsonl(path: Path) -> list[dict]:
         if isinstance(row, dict):
             rows.append(row)
     return rows
+
+
+def read_jsonl(path: Path) -> list[dict]:
+    """Every whole line; a line cut by a crash is skipped. Read once: these files only grow (append_jsonl), so a file
+    read before is read on from where the last read ended — a meeting's tick, its labels and its state stay as quick
+    in the second hour as in the first. A file that shrank, was replaced or changed before that point is read whole
+    again. Each call gets its own copies of the rows."""
+    key = str(path)
+    try:
+        st = path.stat()
+    except OSError:
+        with _JSONL_LOCK:
+            _JSONL.pop(key, None)
+        return []
+    with _JSONL_LOCK:
+        hit = _JSONL.get(key)
+    if hit and hit[:3] == (st.st_ino, st.st_mtime_ns, st.st_size):
+        return [dict(r) for r in hit[5]]
+    start, rows, sig = 0, [], b""
+    if hit and hit[0] == st.st_ino and st.st_size >= hit[3]:
+        start, rows, sig = hit[3], hit[5], hit[4]
+    try:
+        with open(path, "rb") as fh:
+            if start:
+                fh.seek(start - len(sig))
+                if fh.read(len(sig)) != sig:  # rewritten in place: read it whole
+                    fh.seek(0)
+                    start, rows = 0, []
+            data = fh.read()
+    except OSError:
+        return []
+    end = data.rfind(b"\n") + 1
+    whole, rest = data[:end], data[end:]
+    rows = rows + _parse_lines(whole)
+    offset = start + len(whole)
+    with _JSONL_LOCK:
+        if len(_JSONL) >= _JSONL_MAX:
+            _JSONL.pop(next(iter(_JSONL)))
+        before = (data if start == 0 else sig + data)[:end + (len(sig) if start else 0)]
+        _JSONL[key] = (st.st_ino, st.st_mtime_ns, st.st_size, offset, before[-32:], rows)
+    out = [dict(r) for r in rows]
+    if rest.strip():  # a last line without its newline yet: counted when whole, never kept half
+        out += _parse_lines(rest)
+    return out
 
 
 def user_keep_days(home: Path | None = None) -> int:
@@ -561,9 +605,17 @@ def repair_index(path: Path) -> list[dict]:
     rows = read_jsonl(path / "chunks.jsonl")
     known = {r.get("file") for r in rows}
     added = []
-    for wav in sorted((path / "chunks").glob("*/*.wav")):
-        rel = wav.relative_to(path).as_posix()
-        if rel in known or not re.match(r"^\d{6}$", wav.stem):
+    unknown = []
+    try:  # one listing of the folders, names only: as quick with two thousand chunks as with ten
+        for source in os.scandir(path / "chunks"):
+            if source.is_dir():
+                unknown += [f"chunks/{source.name}/{e.name}" for e in os.scandir(source.path)
+                            if e.name.endswith(".wav") and f"chunks/{source.name}/{e.name}" not in known]
+    except OSError:
+        return added
+    for rel in sorted(unknown):
+        wav = path / rel
+        if not re.match(r"^\d{6}$", wav.stem):
             continue
         try:
             pcm, rate = read_wav(wav.read_bytes())

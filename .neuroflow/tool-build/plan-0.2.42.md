@@ -68,9 +68,17 @@ neuroflow app, from the same scripts and files; a step is done only when both sh
 
 - [ ] G1 A latency audit of every live path (terminal `/live`, the app's ring, a meeting in the app, a meeting in the
       terminal, the model sessions): each wait, poll, chunk and model call, with its cost.
-- [ ] G2 The changes that cut the most, each measured or tested: warm sessions before the first utterance, shorter
-      waits where they are safe, events instead of polls, work that does not grow with the meeting's length, the
-      first sentence spoken while the rest is still made.
+- [x] G1 done 2026-12-12 (audit: state() + lines 0.3 s at 60 min, 0.54 s at 120 min; labelling 0.56 / 1.35 s;
+      proposals in the app refreshed only by a new line, never after 500 lines; every session cold on first use).
+- [ ] G2a JSONL read once: a cache by size and time that reads only what was appended (state, segments, labels).
+- [ ] G2b The app's Actionable refreshed by the tick's own event (not by a new line), and never frozen at 500 lines.
+- [ ] G2c Sessions warm before they are needed: the extractor at a meeting's start, the reader, the answerer and
+      the voice when the ring is shown; a restart swaps to a standby process instead of waiting for a cold one.
+- [ ] G2d The readers run with their own small system prompt (no Claude Code default prompt, no tools).
+- [ ] G2e A line with the name ticks at once; a lone line waits 3 s, not 6.
+- [ ] G2f Publish first, slow work after (a line before its voice label, proposals before the digest's commit).
+- [ ] G2g Speech sentence by sentence: the first sentence plays while the next is made; the voice loaded ahead.
+- [ ] G2h The labeller keeps its voice clusters in memory instead of rebuilding them from every vector.
 - [ ] G3 Feedback at once: every action shows that it was heard before its result comes.
 
 ## F. Release

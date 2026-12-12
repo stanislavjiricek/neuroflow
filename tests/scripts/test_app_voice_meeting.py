@@ -230,6 +230,83 @@ class VoiceMeetingTest(unittest.TestCase):
         self.assertEqual(self.client.post("/api/meetings/live", {"level": HIVE, "file": FILE, "kind": "heard", "who": "x",
                                                                  "how": "guessed"})[0], 400)
 
+    def test_a_request_waits_for_its_text_and_names_follow_every_line(self) -> None:
+        # #305: "neuroflow, make a task for me" is a proposal at once; a yes needs its text first
+        self.answer = {"stop": None, "digest": [], "proposals": [{"kind": "task", "text": None, "request": True,
+                                                                   "owner": "ana", "evidence": [1]}],
+                       "participants": [{"label": "S1", "name": "Ana Example", "handle": "ana", "how": "introduced", "evidence": [1]}]}
+        sid = self.record()
+        live = self.until(f"/api/audio/live?id={sid}", lambda d: len(d["state"]["proposals"]) == 1)
+        draft = live["state"]["proposals"][0]
+        self.assertEqual((draft["missing"], draft["request"]), ("text", True))
+        self.assertEqual(live["settings"], {"speak": "on", "wake": "name", "final": "on", "follow": "on"})
+        status, out = self.client.post("/api/audio/proposal", {"session": sid, "id": draft["id"], "action": "accept"})
+        self.assertEqual((status, out.get("finding")), (400, "missing-text"), out)
+        status, out = self.client.post("/api/audio/proposal", {"session": sid, "id": draft["id"], "action": "accept",
+                                                               "text": "Send Ben the pilot data"})
+        self.assertEqual(status, 200, out)
+        # the person's word on who is who: a voice named, a line given to someone else
+        segs = self.until(f"/api/audio/session?id={sid}", lambda d: len(d["segments"]) == 2)["segments"]
+        status, out = self.client.post("/api/audio/people", {"session": sid, "kind": "line", "chunk": segs[1]["chunk"],
+                                                             "start": segs[1]["start"], "speaker": "S2"})
+        self.assertEqual(status, 200, out)
+        status, out = self.client.post("/api/audio/people", {"session": sid, "kind": "voice", "label": "S2",
+                                                             "name": "Ben Example", "handle": "ben"})
+        self.assertEqual(status, 200, out)
+        self.assertEqual({v["label"]: v["handle"] for v in out["voices"]}, {"S2": "ben"})
+        self.assertEqual([s.get("speaker") for s in self.client.get(f"/api/audio/session?id={sid}")[1]["segments"]],
+                         [None, "S2"])
+        self.assertEqual(self.client.post("/api/audio/people", {"session": sid, "kind": "voice", "label": "two words"})[0], 400)
+        self.assertEqual(self.client.post("/api/audio/people", {"session": sid, "kind": "line", "chunk": 99, "start": 0.0,
+                                                                "speaker": "S1"})[0], 404)
+        self.assertEqual(self.client.post("/api/audio/people", {"session": sid, "kind": "shout"})[0], 400)
+
+    def test_the_final_pass_runs_when_the_recording_stops_and_the_close_shows_what_waits(self) -> None:
+        sid = self.record()
+        self.until(f"/api/audio/live?id={sid}", lambda d: len(d["state"]["proposals"]) == 2)
+        self.answer = {"proposals": [{"kind": "decision", "text": "Keep the old filter", "evidence": [2]}]}
+        self.assertEqual(self.client.post("/api/audio/stop", {"session": sid})[0], 200)
+        live = self.until(f"/api/audio/live?id={sid}", lambda d: (d["state"].get("final") or {}).get("proposals") == 1
+                          and not d["finalizing"])
+        final = [p for p in live["state"]["proposals"] if p.get("final")]
+        self.assertEqual([p["text"] for p in final], ["Keep the old filter"])
+        self.assertTrue(any("Transcript, part 1 of 1" in sent for proc in self.procs for sent in proc.sent))
+        status, out = self.client.post("/api/meetings/close", {"level": HIVE, "file": FILE})
+        self.assertEqual(status, 200, out)
+        self.assertEqual(sorted(w["text"] for w in out["waiting"]),
+                         ["Average reference for the main analysis", "Keep the old filter", "Rerun the ICA for subject 7"])
+        self.assertTrue(all(w["session"] == sid for w in out["waiting"]))
+        self.assertEqual(self.client.post("/api/audio/final", {"session": sid})[1]["started"], True, "again, on request")
+
+    def test_this_machines_voice_settings_and_the_ring_without_the_name(self) -> None:
+        status, out = self.client.get("/api/voice/settings")
+        self.assertEqual((status, out["settings"]["wake"]), (200, "name"))
+        status, out = self.client.post("/api/voice/settings", {"speak": "off", "wake": "context"})
+        self.assertEqual((status, out["settings"]["speak"], out["settings"]["wake"]), (200, "off", "context"))
+        self.assertEqual(self.client.post("/api/voice/settings", {"speak": "loud"})[0], 400)
+        self.assertEqual(self.client.post("/api/voice/settings", {"colour": "red"})[0], 400)
+        self.answer = {"addressed": True, "intent": "next"}
+        status, out = self.client.post("/api/audio/command", {"text": "next item please", "mode": "wake"})
+        self.assertEqual((status, out["intent"], out["wake"], out["candidate"]), (200, "next", "context", True), out)
+        self.assertIn('"mode": "context"', self.procs[-1].sent[-1])
+        screen = fx.Client(self.app.port, self.app.token, app_server.register_context(self.home, self.world["project"], True))
+        self.assertEqual(screen.post("/api/voice/settings", {"speak": "on"})[0], 403)
+
+    def test_a_voice_profile_is_the_persons_own_yes_per_team(self) -> None:
+        status, out = self.client.get("/api/voice/profiles")
+        self.assertEqual(status, 200, out)
+        self.assertEqual([(h["level"], h["on"]) for h in out["hives"]], [(HIVE, False)])
+        status, out = self.client.post("/api/voice/profile", {"level": HIVE, "on": True})
+        self.assertEqual(status, 200, out)
+        consent = self.hive / "consents" / "voice-profile" / "ana.md"
+        self.assertIn("person: ana", consent.read_text(encoding="utf-8"))
+        self.assertEqual(self.client.get("/api/voice/profiles")[1]["hives"][0]["on"], True)
+        status, out = self.client.post("/api/voice/profile", {"level": HIVE, "on": False})
+        self.assertEqual(status, 200, out)
+        self.assertNotIn("withdrawn: null", consent.read_text(encoding="utf-8"))
+        self.assertEqual(self.client.get("/api/voice/profiles")[1]["hives"][0]["on"], False)
+        self.assertEqual(self.client.post("/api/voice/profile", {"level": "flowie", "on": True})[0], 400)
+
     def close_after_recording(self) -> dict:
         sid = self.record()
         self.until(f"/api/audio/live?id={sid}", lambda d: len(d["state"]["proposals"]) == 2)

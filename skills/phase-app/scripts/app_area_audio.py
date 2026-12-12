@@ -274,6 +274,7 @@ class Extracting:
         self.items: dict[str, object] = {}
         self.cache: dict[str, tuple[float, dict]] = {}
         self.finals: set[str] = set()
+        self.finalizing: set[str] = set()  # recordings whose final pass runs now
         self.thread: threading.Thread | None = None
 
     def poke(self) -> None:
@@ -298,8 +299,11 @@ class Extracting:
         return self.items[sid]
 
     def context(self, sid: str) -> dict:
-        """The meeting as the tick sends it: title, date, today, the roster (handle and name), the agenda stops and
-        the item the room is on."""
+        """The meeting as the tick sends it: title, date, today, the roster (handle and name), the agenda stops, the
+        item the room is on, and how neuroflow is addressed (this machine's `wake` setting, read each tick)."""
+        return {**self.meeting_context(sid), "addressing": ml().settings(self.app.home)["wake"]}
+
+    def meeting_context(self, sid: str) -> dict:
         hit = self.cache.get(sid)
         if hit and time.monotonic() - hit[0] < CONTEXT_TTL:
             return hit[1]
@@ -338,9 +342,10 @@ class Extracting:
                 meetings.append_live(self.app, lv, path, event)
         except DataError:
             pass  # no handle or no clone: the digest stays in the recording's own files
-        for person in row.get("participants") or []:  # a name said: someone introduced or addressed
-            if person.get("how") in ("introduced", "addressed"):  # "not" takes a voice back, it adds nobody
-                heard(self.app, sid, person.get("handle") or person.get("name") or "", person["how"])
+        for person in row.get("participants") or []:  # a name said: someone introduced, answering or addressed
+            if person.get("how") in ("introduced", "answered", "addressed"):  # "not" takes a voice back, adds nobody
+                heard(self.app, sid, person.get("handle") or person.get("name") or "",
+                      "introduced" if person["how"] == "introduced" else "addressed")
         self.app.hub.publish({"type": "audio", "session": sid, "extract": row.get("tick"),
                               "proposals": len(row.get("proposals") or []),
                               **({"question": row["question"]["text"]} if (row.get("question") or {}).get("addressed") else {})})
@@ -362,10 +367,47 @@ class Extracting:
                     ex = self.items.pop(sid, None)
                     if ex is not None:
                         ex.session.close()
+                    if ml().settings(self.app.home)["final"] == "on":
+                        self.final_pass(sid)
                     _meetings.pop(sid, None)
             # a tick waits a few seconds for more lines: look again soon while recordings run
             if _meetings:
                 self.wake.wait(1.0)
+
+
+    def final_pass(self, sid: str, force: bool = False) -> bool:
+        """The whole transcript once more, for what the ticks missed (meeting_live.final_pass), in its own thread and
+        its own session (this machine's `final_model`): its proposals wait in Actionable like any other, marked as
+        found after the meeting, and the close shows every one still waiting. False when one runs already."""
+        if sid in self.finalizing:
+            return False
+        try:
+            context = self.context(sid) if sid in _meetings else {}
+        except Exception:  # noqa: BLE001 — without the meeting's context the pass still reads the lines
+            context = {}
+        lib, m = ml(), ma()
+        folder = m.audio_dir(self.app.home) / sid
+        self.finalizing.add(sid)
+        self.app.hub.publish({"type": "audio", "session": sid, "finalizing": True})
+
+        def work() -> None:
+            conf = lib.settings(self.app.home)
+            session = lib.ClaudeSession(lib.claude_argv(conf["final_model"], getattr(self.app, "claude", None),
+                                                        system=lib.FINAL_SYSTEM), SPAWN or lib.default_spawn,
+                                        cwd=self.app.home)
+            row, error = None, None
+            try:
+                lines = lib.Extractor(folder, lambda: context, session).lines(sid, self.app.home)
+                row = lib.final_pass(folder, lines, context, session, force=force)
+            except Exception as exc:  # noqa: BLE001 — shown in the panel; the meeting closes without it
+                error = str(exc)
+            finally:
+                session.close()
+                self.finalizing.discard(sid)
+            self.app.hub.publish({"type": "audio", "session": sid, "final": len((row or {}).get("proposals") or []),
+                                  **({"error": f"final pass: {error}"} if error else {})})
+        threading.Thread(target=work, name="nf-app-final", daemon=True).start()
+        return True
 
 
 _extracting: dict[int, Extracting] = {}
@@ -522,8 +564,11 @@ def get_live(app, ctx, query, body) -> dict:
     except m.Finding as exc:
         raise DataError(404, str(exc)) from exc
     ex = extracting(app).items.get(sid)
+    conf = ml().settings(app.home)
     return {"state": ml().state(path), "busy": bool(ex is not None and ex.busy.locked()),
-            "error": getattr(ex, "error", None), "meeting": {"level": info.get("level"), "file": info.get("meeting")}}
+            "error": getattr(ex, "error", None), "meeting": {"level": info.get("level"), "file": info.get("meeting")},
+            "finalizing": sid in extracting(app).finalizing, "recording": sid in _meetings,
+            "settings": {k: conf[k] for k in ("speak", "wake", "final", "follow")}}
 
 
 PROPOSAL_LIVE = {"decision": "decision", "update": "note", "tension": "tension"}
@@ -556,6 +601,10 @@ def post_proposal(app, ctx, query, body) -> dict:
     if info.get("kind") != "meeting" or not info.get("level") or not info.get("meeting"):
         raise DataError(409, "only a meeting recording writes to a meeting")
     text = body.get("text") if isinstance(body.get("text"), str) and body["text"].strip() else p["text"]
+    if not (text or "").strip() and p["kind"] != "next":
+        raise DataError(400, "say what it should be first: the proposal has no text yet", "missing-text")
+    if isinstance(text, str) and len(text) > 300:
+        raise DataError(400, "the text is one line of at most 300 characters")
     base = {"level": info["level"], "file": info["meeting"]}
     kind = p["kind"]
     if kind == "task":
@@ -588,6 +637,136 @@ def post_proposal(app, ctx, query, body) -> dict:
         if name in answer:
             out[name] = answer[name]
     return out
+
+
+def post_people(app, ctx, query, body) -> dict:
+    """Who is who in a recording, in the person's own word, which beats the model's: `kind` voice (the voice `label`
+    is `name` / `handle`: every line of it follows, before and after; neither unnames it), not (the voice is NOT
+    `name`: never suggested again), skip (stop asking who `label` is), line (the line at `chunk` and `start` was said
+    by `speaker`, a voice or a handle)."""
+    private(ctx)
+    m, lib = ma(), ml()
+    sid, kind = body.get("session"), body.get("kind")
+    if kind not in ("voice", "not", "skip", "line"):
+        raise DataError(400, "kind is voice, not, skip or line")
+    for name in ("label", "name", "handle", "speaker"):
+        value = body.get(name)
+        if value is not None and (not isinstance(value, str) or len(value) > 80):
+            raise DataError(400, f"{name} is one short line")
+    try:
+        path, _ = m.load_session(sid, app.home)
+    except m.UsageError as exc:
+        raise DataError(400, str(exc)) from exc
+    except m.Finding as exc:
+        raise DataError(404, str(exc)) from exc
+    me = app.data.handle() or "me"
+    try:
+        if kind == "line":
+            chunk, start = body.get("chunk"), body.get("start")
+            if isinstance(chunk, bool) or not isinstance(chunk, int) or isinstance(start, bool) \
+                    or not isinstance(start, (int, float)):
+                raise DataError(400, "a line is its chunk (a number) and its start (seconds)")
+            row = lib.set_line(path, chunk, float(start), body.get("speaker") or "", me)
+        else:
+            row = lib.name_voice(path, body.get("label") or "", body.get("name"), body.get("handle"), me,
+                                 refuse=kind == "not", skip=kind == "skip")
+    except lib.UsageError as exc:
+        raise DataError(400, str(exc)) from exc
+    except lib.Finding as exc:
+        raise DataError(404, str(exc)) from exc
+    if kind == "voice" and (row.get("handle") or row.get("name")):
+        heard(app, sid, row.get("handle") or row.get("name"), "introduced")
+    app.hub.publish({"type": "audio", "session": sid, "people": kind})
+    return {"session": sid, "row": row, "voices": lib.state(path)["voices"]}
+
+
+def post_final(app, ctx, query, body) -> dict:
+    """The final pass again (or for the first time, when it was off): its proposals come as an event."""
+    private(ctx)
+    m = ma()
+    sid = body.get("session")
+    try:
+        m.load_session(sid, app.home)
+    except m.UsageError as exc:
+        raise DataError(400, str(exc)) from exc
+    except m.Finding as exc:
+        raise DataError(404, str(exc)) from exc
+    started = extracting(app).final_pass(sid, force=body.get("force") is True)
+    return {"session": sid, "started": started}
+
+
+def get_voice_settings(app, ctx, query, body) -> dict:
+    """This machine's voice settings (meeting_live.py settings): shared by the app, meetings and /neuroflow:live."""
+    lib = ml()
+    return {"settings": lib.settings(app.home), "choices": {k: list(v) for k, v in lib.SETTINGS_CHOICES.items()}}
+
+
+def post_voice_settings(app, ctx, query, body) -> dict:
+    """Changes some of this machine's voice settings: `{speak: "off"}`, `{wake: "context"}` …; a value null takes
+    a key back to its default."""
+    private(ctx)
+    lib = ml()
+    changes = {k: v for k, v in body.items() if k in lib.SETTINGS_DEFAULTS}
+    if not changes or len(changes) != len(body):
+        raise DataError(400, f"send one or more of {', '.join(lib.SETTINGS_DEFAULTS)}")
+    try:
+        got = lib.set_settings(app.home, **changes)
+    except lib.UsageError as exc:
+        raise DataError(400, str(exc)) from exc
+    app.hub.publish({"type": "voice", "settings": got})
+    return {"settings": got}
+
+
+def get_voice_profiles(app, ctx, query, body) -> dict:
+    """For each team this window shows: whether the person at it lets neuroflow live recognise their voice in that
+    team's meetings (their own consent file in the hive), and whether a profile is kept on this machine."""
+    private(ctx)
+    mv_, me = mv(), app.data.handle()
+    out = []
+    for key, lv in app.data.levels(ctx).items():
+        if lv.kind != "hive":
+            continue
+        consent = mv_.read_consent(lv.root, me) if me else None
+        try:
+            kept = me in mv_.load_profiles(app.home, key.split(":", 1)[1], lv.root) if me else False
+        except Exception:  # noqa: BLE001
+            kept = False
+        out.append({"level": key, "name": lv.name, "on": bool(consent and consent["valid"]), "profile": bool(kept),
+                    "at": (consent or {}).get("at")})
+    return {"handle": me, "hives": out}
+
+
+def post_voice_profile(app, ctx, query, body) -> dict:
+    """The person's own yes or no to a voice profile in one team (`level`, `on`): their consent file in that hive,
+    written or withdrawn for the person at this window only, and recorded like any change to the hive (it leaves with
+    the next sync). With a no, this machine deletes the profile at once."""
+    private(ctx)
+    mv_, me = mv(), app.data.handle()
+    if not me:
+        raise DataError(409, "set up your flowie first: a voice profile is yours, by your handle")
+    on, level = body.get("on"), body.get("level")
+    if not isinstance(on, bool) or not isinstance(level, str):
+        raise DataError(400, "level is a hive and on is true or false")
+    meetings = mt()
+    lv = meetings.level_of(app, ctx, level)
+    if lv.kind != "hive":
+        raise DataError(400, "a voice profile belongs to a team (hive)")
+    try:
+        if on:
+            result = mv_.write_consent(lv.root, me, "written")
+        else:
+            result = mv_.write_consent(lv.root, me, withdraw=True)
+            try:
+                mv_.forget(app.home, level.split(":", 1)[1], me)
+            except Exception:  # noqa: BLE001 — no profile here: nothing to delete
+                pass
+    except mv_.Finding as exc:
+        raise DataError(404, str(exc)) from exc
+    except mv_.UsageError as exc:
+        raise DataError(400, str(exc)) from exc
+    rel = Path(result["file"]).relative_to(lv.root).as_posix()
+    sync = meetings.record(app, lv, [rel], f"voice profile: @{me} {'agrees' if on else 'withdraws'}", None, own=True)
+    return {"level": level, "on": on, **sync}
 
 
 # ── neuroflow live: spoken commands and the voice ───────────────────────────────────────────────
@@ -687,6 +866,9 @@ def post_command(app, ctx, query, body) -> dict:
     mode = body.get("mode", "command")
     if mode not in lib.MODES:
         raise DataError(400, f"mode is one of {', '.join(lib.MODES)}")
+    wake = lib.settings(app.home)["wake"]
+    if mode == "wake" and wake == "context":
+        mode = "context"  # this machine needs no name: the reader decides from the words
     asked = body.get("asked")
     if asked is not None and (not isinstance(asked, str) or len(asked) > 300):
         raise DataError(400, "asked is the question live asked, one line")
@@ -717,7 +899,7 @@ def post_command(app, ctx, query, body) -> dict:
         if not isinstance(text, str) or len(text) > 600:
             raise DataError(400, "text is what was said (at most 600 characters), or send wav")
     quiet = {"said": text, "heard": heard, "addressed": False, "intent": "none", "meeting": None, "series": None, "consent": "",
-             "new": None, "text": None, "answer": None, "say": "", "lang": None, "ms": 0, "error": None}
+             "new": None, "text": None, "answer": None, "say": "", "lang": None, "ms": 0, "error": None, "wake": wake}
     candidate = bool(text.strip()) and (mode != "wake" or lib.wake_match(text))
     if not candidate:
         return {**quiet, "candidate": False}
@@ -726,7 +908,7 @@ def post_command(app, ctx, query, body) -> dict:
     except lib.UsageError as exc:
         raise DataError(400, str(exc)) from exc
     # candidate and not addressed: the name was said, but not to neuroflow (the app shows a quiet "was that for me?")
-    return {**out, "said": text, "heard": heard, "candidate": True}
+    return {**out, "said": text, "heard": heard, "candidate": True, "wake": wake}
 
 
 def post_answer(app, ctx, query, body) -> dict:
@@ -755,14 +937,16 @@ def post_answer(app, ctx, query, body) -> dict:
         except m.Finding as exc:
             raise DataError(404, str(exc)) from exc
         st = lib.state(path)
+        names = lib.speaker_names(st)
         me = app.data.handle()
         context["meeting"] = {
             "title": info.get("title"), "level": info.get("level"), "file": info.get("meeting"),
             "recorded_by": f"@{me}" if me else "the person at this window",
-            "speakers": "S1, S2 … are voices told apart by sound; a @handle is a voice matched to a consented profile",
+            "speakers": "a line names the person when known (Dana (S2)); S1, S2 … alone are voices nobody named yet; "
+                        "a name with ? is a guess",
             "participants": st["participants"], "digest": [d["text"] for d in st["digest"][-12:]],
-            "lines": [{"at": int(x.get("start") or 0), "who": x.get("speaker") or x.get("source"), "text": x.get("text")}
-                      for x in lines]}
+            "lines": [{"at": int(x.get("start") or 0), "text": x.get("text"),
+                       "who": names.get(x.get("speaker") or "", x.get("speaker") or x.get("source"))} for x in lines]}
     try:
         out = answerer(app, ctx).answer(text, context)
     except lib.UsageError as exc:
@@ -827,4 +1011,10 @@ ROUTES = {
     ("POST", "/api/audio/consent"): post_consent,
     ("GET", "/api/audio/live"): get_live,
     ("POST", "/api/audio/proposal"): post_proposal,
+    ("POST", "/api/audio/people"): post_people,
+    ("POST", "/api/audio/final"): post_final,
+    ("GET", "/api/voice/settings"): get_voice_settings,
+    ("POST", "/api/voice/settings"): post_voice_settings,
+    ("GET", "/api/voice/profiles"): get_voice_profiles,
+    ("POST", "/api/voice/profile"): post_voice_profile,
 }
