@@ -806,13 +806,14 @@ NEAR_DAYS = 14  # a series' dates this far ahead are offered to "start the meeti
 
 
 def reader(app):
-    """One persistent command-reading session per app (meeting_live.CommandReader): warm after the first command."""
+    """One command-reading session per app (meeting_live.CommandReader): each command read alone by a process
+    booted while the one before answered (FRESH), so an earlier command never colours the next."""
     key = id(app)
     if key not in _readers:
         lib = ml()
         argv = lib.claude_argv(MEETING_MODEL, getattr(app, "claude", None), system=lib.COMMAND_SYSTEM)
         _readers[key] = lib.CommandReader(lib.ClaudeSession(argv, SPAWN or lib.default_spawn, cwd=app.home,
-                                                            restart_every=12))
+                                                            restart_every=lib.FRESH))
     return _readers[key]
 
 

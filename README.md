@@ -20,11 +20,11 @@
 </div>
 
 <a id="whats-new"></a>
-## What's new in 0.2.42
+## What's new in 0.2.43
 
-- **Meetings by voice keep up** — the digest is written and proposals, questions and voices to name are shown while the meeting records, in the terminal and the app; "neuroflow, make that a task" becomes a task to accept, and each proposal waits until you answer ([`/meeting`](commands/meeting.md))
-- **People by name** — voices named as people introduce themselves, *Who is Voice 2?* when nobody said, and every name or line correctable; your own voice profile one click away in Settings → Voice ([`/app`](commands/app.md))
-- **Every live reaction faster** — warm model sessions, a standby before restarts, speech sentence by sentence, a 2-hour meeting's state in milliseconds; and no name needed if you choose (`/neuroflow:live --wake context`: then every utterance goes to the small reader, which drops what was not meant for Claude) ([`/live`](commands/live.md))
+- **neuroflow live hears you out** — each request is judged on its own, so "it works a few times, then hears nothing" is fixed; a long request said with pauses reaches Claude once and whole, and a soft first word is no longer lost ([`/live`](commands/live.md))
+- **Request or remark** — without the name, a misheard request after "neuroflow" is still read, and "in neuroflow we sorted that" stays a mention ([`/live`](commands/live.md))
+- **Meetings by voice keep up (0.2.42)** — the digest is written and proposals, questions and voices to name are shown while the meeting records, in the terminal and the app ([`/meeting`](commands/meeting.md))
 
 Every earlier release is in the [changelog](https://stanislavjiricek.github.io/neuroflow/changelog/).
 

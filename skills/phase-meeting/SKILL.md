@@ -760,10 +760,18 @@ is the other half: each session announces itself, takes its inbox and hands the 
   audio is written and no transcript kept. Only an utterance with the name in it (`meeting_live.py`'s two-stage wake),
   or one right after neuroflow answered or was called, goes to the reader — with `wake: context`, which the person
   switches on themselves, every utterance does, and the reader drops what was not meant for Claude — with the open sessions' folder names and
-  the last three spoken prompts: `meeting_live.py read`, a warm `claude -p` with no tools, which turns it into the
+  the last three spoken prompts: `meeting_live.py read`, a `claude -p` with no tools and a process of its own per
+  utterance (booted while the one before answered, so no earlier utterance sways it), which turns it into the
   prompt — every detail kept, fillers dropped, a misheard word put back only
   when it is sure which was meant, a command said aloud written as `/neuroflow:{name}` — or into stop, mode, off or
-  nothing (a mention).
+  nothing (a mention). Words that start by calling the name and go on with a request are read even when partly
+  misheard; the name followed by a statement is a mention. The name is a candidate within a few edits of
+  "neuroflow" as written, or as it roughly sounds (`meeting_live.py`'s `_sound_key`: letters only, no word list).
+- **One request, however long.** The recogniser splits speech at a 1.2 s pause or 20 s. While the person speaks on, a
+  piece is held and the next joins it (a piece already waiting does too), so a long request said with pauses is read
+  and sent once, up to 4,000 characters; a held piece is read alone 2.5 s after the last words began with nothing
+  more said. The audio is cut with half a second before the speech, so a soft first word is heard. A session that
+  vanishes for a moment (a presence file being rewritten, a window switch) keeps the words in progress for 2 s.
 - **The files** (`~/.neuroflow/app/live/`, machine-local): `listen.json` the listener's state with the last words
   heard and sent (the band reads it), `sessions/{id}.json` each session's presence (the mod writes it while a listener
   runs), `inbox/{id}/{n}.json` a prompt or a stop for a session (the mod empties it before it acts, and drops one older

@@ -11,6 +11,7 @@ import math
 import queue
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -275,6 +276,25 @@ class SessionTest(unittest.TestCase):
         s.close()
         self.assertTrue(standby.dead)
 
+    def test_a_fresh_session_asks_each_in_its_own_process_booted_ahead(self) -> None:
+        spawned: list[FakeProc] = []
+
+        def spawn(argv, cwd=None):
+            spawned.append(FakeProc(lambda text, n: "{}"))
+            return spawned[-1]
+        s = ml.ClaudeSession(["claude"], spawn, restart_every=ml.FRESH)
+        s.warm()
+        for word in ("a", "b", "c"):
+            s.ask(word, timeout=5)
+        self.assertEqual([p.sent for p in spawned[:3]], [["a"], ["b"], ["c"]], "no earlier ask in any process")
+        self.assertEqual(len(spawned), 4, "the next process already boots for the next ask")
+        self.assertEqual(spawned[3].sent, [])
+        deadline = time.monotonic() + 3
+        while not (spawned[0].dead and spawned[1].dead) and time.monotonic() < deadline:
+            time.sleep(0.02)  # ended on a thread of its own, never waited for
+        self.assertTrue(spawned[0].dead and spawned[1].dead, "a used process is ended")
+        s.close()
+
     def test_a_line_with_the_name_ticks_at_once(self) -> None:
         ex = ml.Extractor(Path("."), dict, None, clock=lambda: 0.0)
         lines = [{"n": 1, "text": "so the filter"}, {"n": 2, "text": "neuroflow, make that a task"}]
@@ -367,9 +387,10 @@ class CommandTest(unittest.TestCase):
 
     def test_the_name_said_apart_or_misheard_is_a_candidate(self) -> None:
         for said in ("neuroflow, start the meeting", "Neural flow, next", "nero flow", "hey neuro flow what is due",
-                     "Neuroflows"):
+                     "Neuroflows", "Nojroflou, what is new", "Eurofloff, show the last commit", "no jeroflou, next", "Neurov, stop it", "Hey Niraflo, show me the last commit", "Mirrorflow stop", "Na Jirflow, what is new"):
             self.assertTrue(ml.wake_match(said), said)
-        for said in ("start the meeting", "a new workflow for the data", "the overflow", ""):
+        for said in ("start the meeting", "a new workflow for the data", "the overflow", "", "never follow",
+                     "heroes follow", "I need your follow up", "europe follows", "new role for you", "no reply yet", "no rule here", "make flow charts"):
             self.assertFalse(ml.wake_match(said), said)
 
     def read(self, answer: dict, mode: str = "command", context: dict | None = None) -> dict:

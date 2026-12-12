@@ -53,6 +53,22 @@ class Heard(list):
         self.text = text
 
 
+class Talking:
+    """A segmenter stub whose `in_speech` a test sets: whether the person is speaking at that moment; `pieces` are the
+    utterances its next feed gives."""
+
+    def __init__(self) -> None:
+        self.in_speech = False
+        self.pieces: list = []
+
+    def feed(self, block) -> list:
+        out, self.pieces = self.pieces, []
+        return out
+
+    def reset(self) -> None:
+        self.in_speech = False
+
+
 class Reader:
     def __init__(self, answer: dict | None = None) -> None:
         self.answer = answer or {"intent": "none"}
@@ -314,11 +330,179 @@ class TestTheListener(Base):
         self.assertEqual(voice.stops, 0)
         voice.speaking = False
         ll.write_config(self.home, wake="name")
+        clock.t += ll.FOLLOW_S + 5  # past the few seconds after a prompt in which the rest of it needs no name
         listener.tick()
         self.assertEqual(listener.wake, "name", "the switch takes at the next tick")
         self.assertIsNone(listener.handle(Heard("rerun it again")))
         with self.assertRaises(ll.UsageError):
             ll.set_wake(self.home, "always")
+
+    def test_a_long_request_said_with_pauses_is_read_and_sent_once(self) -> None:
+        # a pause longer than the utterance's end splits a long prompt: while the person speaks on, the piece is held
+        # and the next joins it — one prompt, not the first half sent and the rest dropped for lacking the name
+        self.two_sessions()
+        listener, clock, reader, voice = self.listener({"intent": "prompt", "prompt": "Write the abstract and plan next week."})
+        listener.segmenter = Talking()
+        listener.tick()
+        listener.segmenter.in_speech = True  # the person goes on talking
+        held = listener.handle(Heard("Neuroflow, write the abstract for the conference", 3.0))
+        self.assertEqual((held["intent"], reader.calls), ("held", []))
+        listener.segmenter.in_speech = False
+        clock.t += 2
+        result = listener.handle(Heard("and then make me a plan for next week", 2.5))
+        self.assertEqual(result["intent"], "prompt")
+        self.assertEqual(reader.calls[0][0], "Neuroflow, write the abstract for the conference and then make me a plan for next week")
+        self.assertEqual(reader.calls[0][1], "wake", "the joined request keeps its name")
+        self.assertEqual(len(self.inbox("here-1")), 1)
+        # what comes right after the prompt needs no name either (a correction, the rest of it)
+        clock.t += 3
+        reader.answer = {"intent": "prompt", "prompt": "Make it Friday."}
+        self.assertEqual(listener.handle(Heard("no, make it Friday"))["intent"], "prompt")
+        self.assertEqual(reader.calls[-1][1], "follow")
+
+    def test_a_held_piece_is_read_alone_when_nothing_more_comes(self) -> None:
+        self.two_sessions()
+        listener, clock, reader, _ = self.listener({"intent": "prompt", "prompt": "Run the tests."})
+        listener.segmenter = Talking()
+        listener.tick()
+        listener.segmenter.in_speech = True
+        self.assertEqual(listener.handle(Heard("Neuroflow, run the tests"))["intent"], "held")
+        listener.segmenter.in_speech = False  # a cough, too short to be an utterance: nothing more comes
+        clock.t += ll.JOIN_WAIT_S + 0.5
+        listener.tick()
+        kind, payload, _ = listener.work.get_nowait()
+        self.assertEqual((kind, payload), ("flush", None))
+        listener.tick()
+        self.assertTrue(listener.work.empty(), "flushed once")
+        self.assertEqual(listener.handle(None)["intent"], "prompt")
+        self.assertEqual([i["text"] for i in self.inbox("here-1")], ["Run the tests."])
+        self.assertIsNone(listener.held)
+        self.assertIsNone(listener.handle(None), "nothing held: nothing to read")
+
+    def test_more_said_while_it_was_read_joins_the_request(self) -> None:
+        self.two_sessions()
+        listener, clock, reader, _ = self.listener({"intent": "prompt", "prompt": "Half of it."})
+        listener.segmenter = Talking()
+        listener.tick()
+
+        def read_while_speaking(text, how, context):
+            listener.segmenter.in_speech = True  # the person goes on while the reader reads
+            reader.calls.append((text, how, context["sessions"]))
+            return {"intent": "prompt", "prompt": "Half of it."}
+
+        listener.reader = type("R", (), {"read": staticmethod(read_while_speaking)})()
+        self.assertEqual(listener.handle(Heard("Neuroflow, rerun the ICA"))["intent"], "held")
+        self.assertEqual(self.inbox("here-1"), [], "nothing sent while the person still speaks")
+        listener.segmenter.in_speech = False
+        listener.reader = reader
+        reader.answer = {"intent": "prompt", "prompt": "Rerun the ICA for subject seven and eight."}
+        clock.t += 2
+        self.assertEqual(listener.handle(Heard("for subject seven and eight"))["intent"], "prompt")
+        self.assertEqual([i["text"] for i in self.inbox("here-1")], ["Rerun the ICA for subject seven and eight."])
+
+    def test_a_presence_being_rewritten_never_drops_the_words_in_progress(self) -> None:
+        # the mod rewrites a session's presence (a turn starts, the focus moves); read at that moment the file is empty
+        # or locked. The session must not vanish, and the words being said must not be thrown away with it.
+        self.two_sessions()
+        listener, clock, reader, _ = self.listener({"intent": "prompt", "prompt": "Plan next week."})
+        listener.segmenter = Talking()
+        listener.tick()
+        self.assertEqual(listener.target["session"], "here-1")
+        (self.live / "sessions" / "here-1.json").write_text("", encoding="utf-8")  # half written
+        (self.live / "sessions" / "other-2.json").write_text("{", encoding="utf-8")
+        listener.segmenter.in_speech = True
+        listener.tick()
+        self.assertEqual([s["session"] for s in listener.sessions], ["here-1", "other-2"], "the last reading is kept")
+        self.assertEqual(listener.target["session"], "here-1")
+        self.assertTrue(listener.segmenter.in_speech, "the words in progress were not reset")
+        self.assertNotEqual(listener.state, "paused")
+
+    def test_a_session_gone_for_a_moment_keeps_the_target_then_pauses(self) -> None:
+        self.presence("only", focus="focused", focused_at=ll.now_ms())
+        listener, clock, reader, _ = self.listener({"intent": "prompt", "prompt": "Run it."})
+        listener.segmenter = Talking()
+        listener.tick()
+        (self.live / "sessions" / "only.json").unlink()  # the window really went away
+        listener.segmenter.in_speech = True
+        listener.tick()
+        self.assertEqual(listener.target["session"], "only", "a moment's absence keeps the words going")
+        self.assertTrue(listener.segmenter.in_speech)
+        clock.t += ll.TARGET_LOST_S + 0.5
+        listener.tick()
+        self.assertIsNone(listener.target)
+        self.assertEqual(listener.state, "paused")
+        self.assertFalse(listener.segmenter.in_speech, "after that, the words in progress are dropped")
+
+    def test_only_speech_begun_after_a_piece_counts_as_speaking_on(self) -> None:
+        # the VAD still reports speech during the silence that ends a piece: that is not the person going on, so a
+        # lone request is read at once, not held
+        self.two_sessions()
+        listener, clock, reader, _ = self.listener({"intent": "prompt", "prompt": "Run the tests."})
+        listener.segmenter = Talking()
+        listener.tick()
+        listener.segmenter.in_speech = True
+        listener.feed([0.0] * ll.BLOCK)  # speech begins
+        clock.t += 2
+        listener.piece_at = clock.t  # the piece ends while the VAD still says speech
+        self.assertFalse(listener.continuing())
+        self.assertEqual(listener.handle(Heard("Neuroflow, run the tests"))["intent"], "prompt", "read at once")
+        listener.segmenter.in_speech = False
+        listener.feed([0.0] * ll.BLOCK)
+        clock.t += 1
+        listener.segmenter.in_speech = True
+        listener.feed([0.0] * ll.BLOCK)  # new words after the piece: the person goes on
+        self.assertTrue(listener.continuing())
+        reader.answer = {"intent": "prompt", "prompt": "Plan next week."}
+        self.assertEqual(listener.handle(Heard("Neuroflow, plan next week"))["intent"], "held")
+        clock.t += ll.JOIN_WAIT_S - 0.5
+        listener.segmenter.in_speech = False
+        listener.tick()
+        self.assertTrue(listener.work.empty(), "the wait counts from the last words begun")
+
+    def test_a_piece_cut_at_the_longest_length_waits_for_the_rest(self) -> None:
+        # twenty seconds without a pause: the recogniser cuts the piece while the person still speaks, so the VAD
+        # never stopped hearing speech; the piece is held for the rest, not sent alone
+        self.two_sessions()
+        listener, clock, reader, _ = self.listener({"intent": "prompt", "prompt": "Process twenty subjects."})
+        listener.segmenter = Talking()
+        listener.tick()
+        listener.segmenter.in_speech = True
+        listener.feed([0.0] * ll.BLOCK)  # speech begins
+        clock.t += ll.MAX_UTTERANCE_S
+        listener.segmenter.pieces = [[0.0] * int(ll.MAX_UTTERANCE_S * ll.RATE)]
+        listener.feed([0.0] * ll.BLOCK)  # cut at the longest, speech goes on
+        self.assertTrue(listener.continuing())
+        listener.work.get_nowait()
+        self.assertEqual(listener.handle(Heard("Neuroflow, process twenty subjects, ten controls"))["intent"], "held")
+        clock.t += 3
+        listener.segmenter.pieces = [[0.0] * ll.RATE]
+        listener.feed([0.0] * ll.BLOCK)  # a short piece ending on a pause, the VAD still on: not going on by itself
+        listener.work.get_nowait()
+        self.assertFalse(listener.continuing())
+
+    def test_words_that_begin_with_another_session_go_there_when_the_reader_named_none(self) -> None:
+        self.two_sessions()
+        listener, clock, reader, _ = self.listener({"intent": "prompt", "prompt": "rebuild the figures", "to": None})
+        listener.tick()
+        result = listener.handle(Heard("Neuroflow, in eeg model, rebuild the figures"))
+        self.assertEqual(result["session"], "other-2", "the folder it began with, left out of the prompt")
+        reader.answer = {"intent": "prompt", "prompt": "rebuild the figures", "to": 1}  # the default, wrongly
+        self.assertEqual(listener.handle(Heard("Neuroflow, in eeg mod el, rebuild the figures"))["session"], "other-2",
+                         "a folder the recogniser split still counts")
+        reader.answer = {"intent": "prompt", "prompt": "compare it with the eeg model figures", "to": None}
+        result = listener.handle(Heard("Neuroflow, compare the figures with the ones in the eeg model"))
+        self.assertEqual(result["session"], "here-1", "a folder named inside the request stays a word of it")
+
+    def test_a_failing_reader_is_logged_without_the_words(self) -> None:
+        self.two_sessions()
+        listener, *_ = self.listener({"intent": "none", "error": "no answer within 20 s"})
+        listener.tick()
+        listener.reader.answer = {"intent": "none", "error": "no answer within 20 s"}
+        result = listener.handle(Heard("Neuroflow, what are my tasks"))
+        self.assertEqual(result["error"], "no answer within 20 s")
+        logged = (ll.live_dir(self.home) / "listen.log").read_text(encoding="utf-8")
+        self.assertIn("reader: no answer within 20 s", logged)
+        self.assertNotIn("tasks", logged)
 
     def test_the_name_alone_calls_it_and_the_next_words_need_no_name(self) -> None:
         self.two_sessions()

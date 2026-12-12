@@ -296,7 +296,7 @@ class VoiceMeetingTest(unittest.TestCase):
         self.answer = {"addressed": True, "intent": "next"}
         status, out = self.client.post("/api/audio/command", {"text": "next item please", "mode": "wake"})
         self.assertEqual((status, out["intent"], out["wake"], out["candidate"]), (200, "next", "context", True), out)
-        self.assertIn('"mode": "context"', self.procs[-1].sent[-1])
+        self.assertIn('"mode": "context"', [sent for proc in self.procs for sent in proc.sent][-1])
         screen = fx.Client(self.app.port, self.app.token, app_server.register_context(self.home, self.world["project"], True))
         self.assertEqual(screen.post("/api/voice/settings", {"speak": "on"})[0], 403)
 

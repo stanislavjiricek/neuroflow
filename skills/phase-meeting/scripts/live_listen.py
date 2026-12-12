@@ -77,9 +77,12 @@ FOLLOW_S = 8.0  # after neuroflow answered or was called, the next words need no
 PAUSE_S = 1.2  # an utterance ends at a pause this long (a thought may pause; a command ends)
 MIN_SPEECH_S = 0.3
 MAX_UTTERANCE_S = 20.0
-PAD_S = 0.25  # audio kept before and after an utterance, so its first and last sounds are heard
+PAD_S = 0.25  # audio kept after an utterance, so its last sounds are heard
+LEAD_S = 0.5  # audio kept before it: the VAD starts late on a soft first sound ("s", "f"), which would be lost
 TICK_S = 0.25
 ECHO_AFTER_S = 1.5  # an utterance this soon after the voice stopped may still be its echo
+JOIN_WAIT_S = 2.5  # a piece held because the person spoke on is read alone after this long with nothing more said
+TARGET_LOST_S = 2.0  # no session in front for this long before the listener pauses and drops the words in progress
 RECENT = 3  # prompts sent by voice, given to the reader as context
 START_WAIT_S = 20.0  # the models load before the listener says it listens
 STOP_WAIT_S = 5.0
@@ -220,14 +223,20 @@ def _ms(value) -> int:
     return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else 0
 
 
-def read_sessions(home: Path | None = None, now: int | None = None) -> list[dict]:
-    """Every Claude Code session the mod announced, with whether it is alive (its presence fresh)."""
+def read_sessions(home: Path | None = None, now: int | None = None, previous: list[dict] | None = None) -> list[dict]:
+    """Every Claude Code session the mod announced, with whether it is alive (its presence fresh). A presence file
+    read while it is being rewritten (empty, half written, or locked on Windows) keeps its last reading from
+    `previous`: a session never vanishes for the moment its mod writes."""
     now = now if now is not None else now_ms()
     folder = live_dir(home) / "sessions"
+    before = {s["session"]: s for s in previous or []}
     out = []
     for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
         raw = read_json(path)
         if not isinstance(raw, dict) or not SESSION_RE.match(str(raw.get("session") or "")) or raw["session"] != path.stem:
+            last = before.get(path.stem)
+            if last is not None:
+                out.append({**last, "alive": 0 <= now - last["at"] <= FRESH_S * 1000})
             continue
         cwd = str(raw.get("cwd") or "")
         at = _ms(raw.get("at"))
@@ -266,6 +275,24 @@ def numbered(sessions: list[dict], target: dict | None) -> list[dict]:
     alive = sorted((s for s in sessions if s["alive"]), key=activity, reverse=True)
     return [{"n": i, "session": s["session"], "folder": s["folder"], "focused": s["focus"] == "focused",
              "default": target is not None and s["session"] == target["session"]} for i, s in enumerate(alive, 1)]
+
+
+def named_first(said: str, prompt: str, sessions: list[dict]) -> dict | None:
+    """The one other session whose folder the words begin with ("in the paper project, rebuild the figures"; within a
+    few letters, as the recogniser splits or mishears a folder's name) and the reader left out of the prompt: the words
+    are meant for that session. None when not exactly one."""
+    head = ml.fold(said).split()[:6]
+    told = ml.fold(prompt).replace(" ", "")
+    found = []
+    for s in sessions:
+        name = ml.fold(s["folder"]).replace(" ", "")
+        if s["default"] or len(name) < 4 or name in told:
+            continue
+        slack = 1 if len(name) < 10 else 2
+        grams = ("".join(head[i:i + n]) for n in range(1, 5) for i in range(len(head) - n + 1))
+        if any(abs(len(g) - len(name)) <= slack and ml._distance(g, name) <= slack for g in grams):
+            found.append(s)
+    return found[0] if len(found) == 1 else None
 
 
 def send(home: Path | None, session: str, kind: str, text: str | None = None, lang: str | None = None) -> dict:
@@ -444,8 +471,8 @@ class VadSegmenter:
                 start, n = self.vad.front.start, len(self.vad.front.samples)
                 samples = self.vad.front.samples
                 self.vad.pop()
-                pad = int(PAD_S * self.rate)
-                a, b = max(start - pad, self.base), min(start + n + pad, self.base + len(self.audio))
+                lead, pad = int(LEAD_S * self.rate), int(PAD_S * self.rate)
+                a, b = max(start - lead, self.base), min(start + n + pad, self.base + len(self.audio))
                 out.append(self.audio[a - self.base:b - self.base].copy() if b > a else np.asarray(samples))
         return out
 
@@ -565,7 +592,8 @@ class Voice:
 
 
 def make_reader(model: str = "haiku"):
-    session = ml.ClaudeSession(ml.claude_argv(model, system=ml.PROMPT_SYSTEM), restart_every=12)
+    # every utterance is read alone: earlier ones in the model's context made it drop a request said again
+    session = ml.ClaudeSession(ml.claude_argv(model, system=ml.PROMPT_SYSTEM), restart_every=ml.FRESH)
     session.warm()  # the process boots now, while nothing is said yet
     return ml.PromptReader(session), session
 
@@ -591,6 +619,10 @@ class Listener:
         self.state = "listening"
         self.level = -120.0
         self.sound_at = clock()  # when the microphone last gave any sound
+        self.speech_started = 0.0  # when the VAD last began hearing speech
+        self.piece_at = 0.0  # when the last piece ended
+        self.was_speech = False
+        self.lost_at: float | None = None  # since when no session is in front
         self.said = ""
         self.sent = ""
         self.target: dict | None = None
@@ -601,6 +633,9 @@ class Listener:
         self.voice_ended = 0.0
         self.ended: str | None = None
         self.last_alive = clock()
+        # a long prompt said with pauses arrives in pieces: while the person speaks on, a piece is held here and the
+        # next one joins it, so the whole request is read and sent once
+        self.held: dict | None = None
         self.work: queue.Queue = queue.Queue()
         self.busy = False
         self.lock = threading.Lock()
@@ -648,9 +683,18 @@ class Listener:
             self.voice.enabled = speak
             if not speak:
                 self.voice.stop()
-        self.sessions = read_sessions(self.home)
+        self.sessions = read_sessions(self.home, previous=self.sessions)
         before = self.target
-        self.target = pick_target(self.sessions, self.mode)
+        found = pick_target(self.sessions, self.mode)
+        if found is None and before is not None:
+            # gone for a moment (a window switch, a presence being written): words in progress are kept until it has
+            # been gone for TARGET_LOST_S
+            self.lost_at = self.lost_at if self.lost_at is not None else self.clock()
+            if self.clock() - self.lost_at < TARGET_LOST_S:
+                found = before
+        else:
+            self.lost_at = None
+        self.target = found
         if any(s["alive"] for s in self.sessions):
             self.last_alive = self.clock()
         elif self.clock() - self.last_alive > IDLE_EXIT_S:
@@ -668,6 +712,10 @@ class Listener:
             ask = self.waiting.pop(reply["id"], None)
             if ask is not None and reply.get("reason") in (None, "answer"):
                 self.work.put(("reply", reply["text"], ask.get("lang")))
+        held = self.held
+        if held is not None and not held["flushing"] and not self.continuing() and self.clock() - max(held["at"], self.speech_started) > JOIN_WAIT_S:
+            held["flushing"] = True  # nothing more came: the held piece is read on its own
+            self.work.put(("flush", None, None))
         if self.voice.speaking:
             self.set_state("speaking")
         elif self.state == "speaking":
@@ -683,12 +731,34 @@ class Listener:
             self.sound_at = self.clock()
         if self.paused:
             return
+        cut = False
         for utterance in self.segmenter.feed(block):
+            self.piece_at = self.clock()
+            # a piece of the longest length was cut while the person spoke: they are still speaking
+            cut = len(utterance) >= 0.95 * MAX_UTTERANCE_S * RATE
             self.work.put(("utterance", utterance, None))
+        speech = bool(getattr(self.segmenter, "in_speech", False))
+        if speech and (not self.was_speech or cut):
+            self.speech_started = self.clock()
+        self.was_speech = speech
         if self.state == "listening" and getattr(self.segmenter, "in_speech", False):
             self.set_state("hearing")
         elif self.state == "hearing" and not getattr(self.segmenter, "in_speech", False):
             self.set_state("listening")
+
+    def continuing(self) -> bool:
+        """Whether the person speaks on: words begun after the last piece ended (the VAD still reports speech during
+        the silence that ends a piece, so that does not count), or a piece already waiting to be read."""
+        if getattr(self.segmenter, "in_speech", False) and self.speech_started >= self.piece_at:
+            return True
+        with self.work.mutex:
+            return any(item is not None and item[0] == "utterance" for item in self.work.queue)
+
+    def hold(self, text: str, named: bool, follow: bool) -> dict:
+        self.held = {"text": text, "named": named, "follow": follow, "at": self.clock(), "flushing": False}
+        self.said = text
+        self.set_state("hearing")
+        return {"intent": "held", "said": text}
 
     def context(self, target: dict | None) -> dict:
         sessions = [{k: s[k] for k in ("n", "folder", "focused", "default")} for s in numbered(self.sessions, target)]
@@ -697,29 +767,40 @@ class Listener:
 
     def handle(self, utterance) -> dict | None:
         """One utterance, start to end: what it said, whether it was for neuroflow, and what was sent. Returns what
-        happened (tests read it), or None when nothing did."""
-        text, lang = self.recognize(utterance)
-        text = (text or "").strip()
+        happened (tests read it), or None when nothing did. `None` reads the piece held so far on its own."""
+        held, self.held = self.held, None
+        if utterance is None:
+            if held is None:
+                return None
+            text, lang, began, now, speaking = "", None, held["at"], self.clock(), False
+        else:
+            text, lang = self.recognize(utterance)
+            text = (text or "").strip()
+            now = self.clock()
+            began = now - len(utterance) / RATE - PAUSE_S  # when the person started saying it
+            speaking = self.voice.speaking
+            if text and (speaking or now - self.voice_ended < ECHO_AFTER_S) and self.voice.text and is_echo(text, self.voice.text):
+                text = ""
+        if held is not None:
+            # the rest of a request said with a pause: one prompt, as it was meant
+            text = f"{held['text']} {text}".strip()
         if not text:
             return None
-        now = self.clock()
-        began = now - len(utterance) / RATE - PAUSE_S  # when the person started saying it
-        speaking = self.voice.speaking
-        if (speaking or now - self.voice_ended < ECHO_AFTER_S) and self.voice.text and is_echo(text, self.voice.text):
-            return None
-        named = ml.wake_match(text)
+        named = ml.wake_match(text) or (held is not None and held["named"])
         context = self.wake == "context"
         if speaking and (named or not context or len(ml.fold(text).split()) >= 3):
             self.voice.stop()  # the person speaks over the voice: it stops at once (a short "mhm" does not, in context)
             self.voice_ended = now
         elif speaking:
             return None  # a backchannel over the voice: neither for neuroflow nor a stop
-        follow = began < self.follow_until
+        follow = began < self.follow_until or (held is not None and held["follow"])
         if not named and not follow and not context:
             return None  # not for neuroflow: never shown, never sent
-        target = pick_target(self.sessions, self.mode)
+        target = pick_target(self.sessions, self.mode) or self.target
         if target is None:
             return None
+        if utterance is not None and self.continuing():
+            return self.hold(text, named, follow)  # the person speaks on: read it whole when they stop
         self.said = text
         if named and name_alone(text):
             self.follow_until = self.clock() + FOLLOW_S
@@ -733,15 +814,24 @@ class Listener:
         result = {"intent": intent, "said": text}
         if read.get("error"):
             result["error"] = read["error"]
+            # never what was said: only that the reader failed, so a request that did nothing is explained
+            log(self.home, f"reader: {str(read['error'])[:200]}")
+        if intent in ("prompt", "none") and self.continuing():
+            return self.hold(text, named, follow)  # more came while it was read: read the whole request once
         if intent == "prompt":
             to = read.get("to")
-            chosen = next((s for s in numbered(self.sessions, target) if s["n"] == to), None) if to else None
+            listed = numbered(self.sessions, target)
+            chosen = next((s for s in listed if s["n"] == to), None) if to else None
+            if chosen is None or chosen["default"]:
+                # the reader named no session, or the default, yet the words begin with another one's folder
+                chosen = named_first(text, read["prompt"], listed) or chosen
             session = chosen["session"] if chosen else target["session"]
             item = send(self.home, session, "prompt", read["prompt"], read.get("lang"))
             self.waiting[item["id"]] = {"lang": read.get("lang") or lang or None, "session": session}
             self.recent = (self.recent + [read["prompt"]])[-RECENT:]
             self.sent = read["prompt"]
-            self.follow_until = 0.0
+            # what is said right after needs no name: the rest of the request, or a correction of it
+            self.follow_until = self.clock() + FOLLOW_S
             result.update(prompt=read["prompt"], session=session, id=item["id"])
         elif intent == "stop":
             self.voice.stop()
@@ -791,6 +881,9 @@ class Listener:
             try:
                 if kind == "utterance":
                     self.handle(payload)
+                elif kind == "flush":
+                    if self.held is not None and self.held["flushing"]:
+                        self.handle(None)
                 else:
                     self.speak_reply(payload, lang)
             except Exception as exc:  # noqa: BLE001 — one bad utterance never ends the listener
