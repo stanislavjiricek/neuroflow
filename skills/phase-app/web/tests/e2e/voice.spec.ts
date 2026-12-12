@@ -29,12 +29,34 @@ test('record a meeting: the transcript, the digest and proposals arrive; a yes w
   await settled(app)
   const result = await new AxeBuilder({ page: app }).include('.ap-voice').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze()
   expect(result.violations.map(v => `${v.id}: ${v.nodes.slice(0, 3).map(n => n.target.join(' ')).join(', ')}`)).toEqual([])
-  // yes to the first proposal (the newest): written as a live line, listed as done
+  // yes to the first proposal (the oldest: they stack and stay until answered): written as a live line, listed as done
   const words = await voice.locator('.ap-vprop.is-first .ap-vprop__text').inputValue()
   await app.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
   await keys(app, 'y')
   await expect(voice.locator('.ap-voice__done')).toContainText(words, { timeout: 10_000 })
   await expect(app.locator('.ap-livestream')).toContainText(words.slice(0, 20))
+  // the line's speaker by name: Ana introduced herself; the other voice is asked about once it spoke three times
+  await expect(voice.locator('.ap-voice__who').first()).toHaveText('Ana Example')
+  const ask = voice.locator('.ap-vask')
+  await expect(ask).toContainText('Who is Voice 2?', { timeout: 30_000 })
+  await ask.getByRole('button', { name: 'Name them' }).click()
+  await ask.getByLabel('Another name').fill('Dana Guest')
+  await ask.getByRole('button', { name: 'Name', exact: true }).click()
+  await expect(voice.locator('.ap-voice__who', { hasText: 'Dana Guest' }).first()).toBeVisible({ timeout: 10_000 })
+  await expect(ask).toHaveCount(0)
+  // a request said to neuroflow before its content waits for its words: no yes without them
+  const draft = voice.locator('.ap-vprop', { has: app.locator('input[placeholder^="What should it say?"]') })
+  await expect(draft).toContainText('asked for', { timeout: 30_000 })
+  await expect(draft.getByRole('button', { name: /Write it/ })).toBeDisabled()
+  await draft.locator('.ap-vprop__text').fill('Send Ben the pilot data')
+  await expect(draft.getByRole('button', { name: /Write it/ })).toBeEnabled()
+  // answers aloud switch off here, for this machine
+  await voice.getByRole('button', { name: 'Answers aloud' }).click()
+  await expect(voice.getByRole('button', { name: 'Answers on screen' })).toBeVisible()
+  await voice.getByRole('button', { name: 'Answers on screen' }).click()
+  // the end: the whole meeting read once more, what it found waits as any proposal does
   await voice.getByRole('button', { name: 'Stop recording' }).click()
   await expect(voice.locator('.ap-voice__rec')).toHaveCount(0, { timeout: 10_000 })
+  await expect(voice.locator('.ap-vprop.is-final')).toContainText('after the meeting', { timeout: 15_000 })
+  await expect(voice.locator('.ap-voice__finaldone')).toContainText('1 more found')
 })

@@ -276,7 +276,15 @@ class VoiceMeetingTest(unittest.TestCase):
         self.assertEqual(sorted(w["text"] for w in out["waiting"]),
                          ["Average reference for the main analysis", "Keep the old filter", "Rerun the ICA for subject 7"])
         self.assertTrue(all(w["session"] == sid for w in out["waiting"]))
-        self.assertEqual(self.client.post("/api/audio/final", {"session": sid})[1]["started"], True, "again, on request")
+        self.assertTrue(out["recorded"], "recorded here: the close offers the person their own voice profile")
+        before = len(self.procs)
+        self.assertEqual(self.client.post("/api/audio/final", {"session": sid, "force": True})[1]["started"], True, "again, on request")
+        # after the recording, read again with the meeting: its roster, not "(none)" (owners would be dropped)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline and not any("Transcript, part 1 of 1" in sent for proc in self.procs[before:] for sent in proc.sent):
+            time.sleep(0.05)
+        again = [sent for proc in self.procs[before:] for sent in proc.sent if "Transcript, part 1 of 1" in sent]
+        self.assertTrue(again and "Roster: (none)" not in again[0], again[:1])
 
     def test_this_machines_voice_settings_and_the_ring_without_the_name(self) -> None:
         status, out = self.client.get("/api/voice/settings")

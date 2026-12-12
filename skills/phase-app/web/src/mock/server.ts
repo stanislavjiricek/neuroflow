@@ -112,6 +112,7 @@ export class MockApi {
     this.ai.glias = this.glias
     this.audio = new AudioMock(event => this.emit(event))
     this.audio.liveAppend = body => this.meetings.postLive(body, false)
+    this.meetings.waiting = (level, file) => this.audio.waitingFor(level, file)
     this.counter = 0
     this.lastContext = null
     resetTeam(this)

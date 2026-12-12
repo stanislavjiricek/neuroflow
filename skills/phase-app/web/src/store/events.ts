@@ -73,8 +73,14 @@ export function applyEvent(event: AppEvent): void {
       invalidate('/api/glias')
       invalidate('/api/ai/centre')
       break
-    case 'audio': // neuroflow live: a chunk transcribed, a consent, a session closed (app_area_audio.py)
+    case 'audio': // neuroflow live: a chunk transcribed, a tick, an answer, a name, the final pass (app_area_audio.py)
       invalidate(`/api/audio/session?id=${encodeURIComponent(event.session)}`)
+      // what the extractor found: redrawn by its own event, never waiting for the next line (#305)
+      if (event.segments === undefined || event.extract !== undefined) invalidate(`/api/audio/live?id=${encodeURIComponent(event.session)}`)
+      if (event.answered || event.extract !== undefined || event.final !== undefined) invalidate('/api/meetings/live')
+      break
+    case 'voice': // this machine's voice settings changed (another window, the terminal)
+      invalidate('/api/voice/')
       break
     case 'job':
       invalidate('/api/ai/') // the AI area: threads, the agent's queue, triage
@@ -145,7 +151,7 @@ export function connectEvents(): void {
 
 // every type applyEvent handles: the stream names each event by its type, and an unlisted one never arrives
 export const EVENT_TYPES = ['ready', 'board', 'meeting', 'wiki', 'glia', 'project', 'sync', 'presence', 'chat', 'job', 'settings', 'news',
-  'machines', 'glias', 'audio'] as const
+  'machines', 'glias', 'audio', 'voice'] as const
 
 /** This window's id on the event stream, from its `ready` event. */
 let clientId: string | null = null

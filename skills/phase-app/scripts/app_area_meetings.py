@@ -1270,10 +1270,11 @@ def rel_to(path: str | Path, roots: list[Path]) -> str:
 
 def waiting_at_close(app, lv: app_data.Level, path: Path) -> dict:
     """What the recordings of this meeting on this machine still propose (#305): every proposal nobody answered yet,
-    the final pass's included, so the close shows them before it writes, and whether a final pass still runs."""
+    the final pass's included, so the close shows them before it writes; whether a final pass still runs; and whether
+    this machine recorded the meeting at all (the close then offers the person their own voice profile)."""
     ma, ml = script("meeting_audio"), script("meeting_live")
     root = ma.audio_dir(app.home)
-    waiting, running = [], False
+    waiting, running, recorded = [], False, False
     try:
         import app_area_audio as audio  # noqa: PLC0415 — loaded by app_areas before any route runs
         finalizing = audio.extracting(app).finalizing
@@ -1284,12 +1285,13 @@ def waiting_at_close(app, lv: app_data.Level, path: Path) -> dict:
         if info.get("kind") != "meeting" or info.get("level") != lv.key or info.get("meeting") != path.name:
             continue
         running = running or folder.name in finalizing
+        recorded = True
         for prop in ml.state(folder)["proposals"]:
             if prop["status"] == "pending":
                 waiting.append({**{k: prop.get(k) for k in ("id", "kind", "text", "owner", "due", "of", "final",
                                                               "request", "missing") if prop.get(k) is not None},
                                 "session": folder.name})
-    return {"waiting": waiting, "finalizing": running}
+    return {"waiting": waiting, "finalizing": running, "recorded": recorded}
 
 
 def transcripts_at_close(app, lv: app_data.Level, path: Path, live: dict, title: str) -> dict:
@@ -1396,7 +1398,7 @@ def close(app, ctx, query, body) -> dict:
     answer = {"level": lv.key, "file": path.name, "merge": counts, "decisions": decisions, "written": False,
               "can_log_decisions": ctx.root is not None, "push": [], "moves": [], "logged": 0,
               "tensions": tensions, "task_info": task_info(app, ctx, lv, [r for t in tensions for r in t["tasks"]]),
-              **(waiting_at_close(app, lv, path) if lv.kind == "hive" else {"waiting": [], "finalizing": False})}
+              **(waiting_at_close(app, lv, path) if lv.kind == "hive" else {"waiting": [], "finalizing": False, "recorded": False})}
     if write and plan.errors == 0:
         for ref in [r for refs in live["made"].values() for r in refs]:  # the tasks made live link to the meeting too
             if ref not in plan.linked_tasks and not (ctx.screen and ref.startswith("flowie:")):

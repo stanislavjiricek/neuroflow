@@ -11,7 +11,8 @@ import { dialogOpen } from '../../shell/ui'
 import { api } from '../../store/data'
 import { rec } from './recorder'
 import { LiveRing, type RingState } from './Ring'
-import { answerTap, cancel, initWake, setWake, talk, voice } from './voice'
+import { currentVoice } from './settings'
+import { answerTap, cancel, initWake, setWake, talk, voice, warmUp } from './voice'
 
 const DOING: Record<string, string> = {
   command: 'listening — say a command', reading: 'reading what you said', confirm: 'waiting for your yes',
@@ -45,10 +46,12 @@ export function LiveOrb() {
   const open = voice.open.value
   const busy = state !== 'off'
   const r = voice.reading.value
+  const context = currentVoice().wake === 'context'
   return (
     <>
       <button type="button" class={`ap-orb${busy ? ' is-busy' : ''}${voice.wakeOn.value ? ' is-wake' : ''}`} onClick={() => void talk()}
-        aria-keyshortcuts="M" title={voice.wakeOn.value ? 'neuroflow live: say "neuroflow, …" or press (M)' : 'neuroflow live: press and speak (M)'}>
+        onPointerEnter={warmUp} onFocus={warmUp}
+        aria-keyshortcuts="M" title={voice.wakeOn.value ? (context ? 'neuroflow live: just speak — no name needed — or press (M)' : 'neuroflow live: say "neuroflow, …" or press (M)') : 'neuroflow live: press and speak (M)'}>
         <LiveRing state={ringState()} level={voice.level.value} speaking={voice.level.value > 0.25} rec={rec.state.value === 'recording'} small />
         <span class="ap-orb__word">neuroflow live</span>
         <Kbd keys="m" />
@@ -73,7 +76,7 @@ export function LiveOrb() {
             )}
             <div class="ap-liveover__foot">
               <label class="ap-liveover__wake">
-                <input type="checkbox" checked={voice.wake.value} onChange={() => setWake(!voice.wake.value)} /> Listen for “neuroflow” on this machine
+                <input type="checkbox" checked={voice.wake.value} onChange={() => setWake(!voice.wake.value)} /> {context ? 'Listen on this machine — no name needed (Settings → Voice)' : 'Listen for “neuroflow” on this machine'}
               </label>
               {voice.falseStarts.value > 0 && <span class="ap-quiet">{voice.falseStarts.value} mention{voice.falseStarts.value === 1 ? '' : 's'} not taken as a command</span>}
               <button type="button" class="ap-btn is-quiet is-small" onClick={() => cancel()}>Close <Kbd keys="escape" /></button>

@@ -319,11 +319,11 @@ class Extracting:
         item the room is on, and how neuroflow is addressed (this machine's `wake` setting, read each tick)."""
         return {**self.meeting_context(sid), "addressing": ml().settings(self.app.home)["wake"]}
 
-    def meeting_context(self, sid: str) -> dict:
+    def meeting_context(self, sid: str, info: dict | None = None) -> dict:
         hit = self.cache.get(sid)
         if hit and time.monotonic() - hit[0] < CONTEXT_TTL:
             return hit[1]
-        info = _meetings[sid]
+        info = info or _meetings[sid]
         meetings = mt()
         query = {"level": [info["level"]], "file": [info["file"]]}
         try:
@@ -392,18 +392,26 @@ class Extracting:
             # a tick waits a few seconds for more lines: the wait above looks again within a second
 
 
-    def final_pass(self, sid: str, force: bool = False) -> bool:
+    def final_pass(self, sid: str, force: bool = False, ctx=None) -> bool:
         """The whole transcript once more, for what the ticks missed (meeting_live.final_pass), in its own thread and
         its own session (this machine's `final_model`): its proposals wait in Actionable like any other, marked as
         found after the meeting, and the close shows every one still waiting. False when one runs already."""
         if sid in self.finalizing:
             return False
-        try:
-            context = self.context(sid) if sid in _meetings else {}
-        except Exception:  # noqa: BLE001 — without the meeting's context the pass still reads the lines
-            context = {}
         lib, m = ml(), ma()
         folder = m.audio_dir(self.app.home) / sid
+        try:
+            if sid in _meetings:
+                context = self.context(sid)
+            else:
+                # after the recording: the meeting it was for, read again from the session, through the window that
+                # asked, so the pass knows the roster and the agenda (owners and outcomes are checked against them)
+                info = m.read_json(folder / "session.json", {})
+                context = ({**self.meeting_context(sid, {"ctx": ctx, "level": info["level"], "file": info["meeting"]}),
+                            "addressing": lib.settings(self.app.home)["wake"]}
+                           if ctx is not None and info.get("kind") == "meeting" and info.get("level") and info.get("meeting") else {})
+        except Exception:  # noqa: BLE001 — without the meeting's context the pass still reads the lines
+            context = {}
         self.finalizing.add(sid)
         self.app.hub.publish({"type": "audio", "session": sid, "finalizing": True})
 
@@ -709,7 +717,7 @@ def post_final(app, ctx, query, body) -> dict:
         raise DataError(400, str(exc)) from exc
     except m.Finding as exc:
         raise DataError(404, str(exc)) from exc
-    started = extracting(app).final_pass(sid, force=body.get("force") is True)
+    started = extracting(app).final_pass(sid, force=body.get("force") is True, ctx=ctx)
     return {"session": sid, "started": started}
 
 

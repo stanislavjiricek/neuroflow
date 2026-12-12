@@ -22,13 +22,19 @@ const SCRIPT = [
   'Look up the 2019 review on P300 latency and age.',
 ]
 
-/** The meeting script: what the extractor proposes after each chunk of a meeting recording. */
+/** The meeting script: what the extractor proposes after each chunk of a meeting recording (a request said to
+ *  neuroflow before its content comes as a draft that waits for its words). */
 const MEETING_SCRIPT: { digest: string; proposal?: Record<string, unknown> }[] = [
   { digest: 'Updates: the preprocessing is done for all 30 subjects; subject 7 has a bad channel.' },
   { digest: 'The ICA for subject 7 is to be rerun before Friday.', proposal: { kind: 'task', text: 'Rerun the ICA for subject 7', owner: 'ana', due: '2026-12-04' } },
   { digest: 'The group agrees on the average reference; mastoids go to the supplement.', proposal: { kind: 'decision', text: 'Average reference for the main analysis; mastoids in the supplement' } },
   { digest: 'New EEG caps are needed by the end of the month.', proposal: { kind: 'task', text: 'Order 40 new EEG caps', owner: null, due: '2026-11-30', ask_owner: true } },
+  { digest: 'Ana asks neuroflow for a task of her own.', proposal: { kind: 'task', text: '', owner: 'ana', request: true, missing: 'text' } },
 ]
+/** Who speaks each line of the script: Ana introduces herself; the second voice never says who it is. */
+const SPEAKERS = ['S1', 'S2', 'S2', 'S1', 'S2']
+const VOICE_DEFAULTS = { speak: 'on', wake: 'name', final: 'on', follow: 'on', model: 'haiku', final_model: 'sonnet' }
+const VOICE_CHOICES: Record<string, string[]> = { speak: ['on', 'off'], wake: ['name', 'context'], final: ['on', 'off'], follow: ['on', 'off'] }
 
 interface MockSession {
   id: string
@@ -46,6 +52,11 @@ interface MockSession {
   done: number
   proposals: Record<string, unknown>[]
   digest: { text: string; stop: string | null; tick: number }[]
+  /** the person's word on who is who: voice label → name and handle; voices not to ask about */
+  names: Record<string, { name: string | null; handle: string | null }>
+  skipped: string[]
+  final: { at: string; proposals: number } | null
+  finalizing: boolean
 }
 
 function err(status: number, error: string): MockAnswer {
@@ -79,14 +90,44 @@ export class AudioMock {
 
   /** POST /api/meetings/live as this window's person (mock/meetings.ts), set by the mock server */
   liveAppend: ((body: Record<string, unknown>) => MockAnswer) | null = null
+  /** this machine's voice settings (GET/POST /api/voice/settings) and the person's voice profiles per team */
+  voice: Record<string, string> = { ...VOICE_DEFAULTS }
+  profiles: Record<string, boolean> = {}
+
+  /** What a meeting's recordings still propose, for the close. */
+  waitingFor(level: string, file: string): { waiting: unknown[]; finalizing: boolean; recorded: boolean } {
+    const mine = [...this.sessions.values()].filter(s => s.level === level && s.meeting === file)
+    return {
+      waiting: mine.flatMap(s => s.proposals.filter(p => p['status'] === 'pending').map(p => ({ ...p, session: s.id }))),
+      finalizing: mine.some(s => s.finalizing),
+      recorded: mine.length > 0,
+    }
+  }
+
+  /** Every voice heard and who it is: the person's word, else Ana's own introduction (S1). */
+  private voices(s: MockSession) {
+    const lines: Record<string, { lines: number; sample: string }> = {}
+    for (const seg of s.segments) {
+      const label = seg['speaker'] as string | null
+      if (!label) continue
+      lines[label] = { lines: (lines[label]?.lines ?? 0) + 1, sample: String(seg['text']).slice(-120) }
+    }
+    return Object.entries(lines).map(([label, v]) => {
+      const set = s.names[label]
+      const own = label === 'S1' && s.digest.length >= 1 ? { name: 'Ana Example', handle: 'ana', how: 'introduced' } : null
+      const who = set ? { ...set, how: set.name || set.handle ? 'set' : null } : own ?? { name: null, handle: null, how: null }
+      return { label, ...v, ...who }
+    })
+  }
 
   constructor(private readonly emit: (event: Record<string, unknown>) => void, private readonly me = 'ana') {}
 
   /** POST /api/audio/command: read with a few rules, as the model would (the real reader is tested in Python). */
   private command(data: Record<string, unknown>): MockAnswer {
     if (data['warm'] === true) return ok({ warm: true })
-    const mode = String(data['mode'] ?? 'command')
-    if (!['wake', 'command', 'confirm'].includes(mode)) return err(400, 'mode is one of wake, command, confirm')
+    let mode = String(data['mode'] ?? 'command')
+    if (!['wake', 'command', 'context', 'confirm'].includes(mode)) return err(400, 'mode is one of wake, command, context, confirm')
+    if (mode === 'wake' && this.voice['wake'] === 'context') mode = 'context' // this machine needs no name
     const said = typeof data['text'] === 'string' ? data['text'] : typeof data['wav'] === 'string' ? heardIn(mode) : null
     if (said === null) return err(400, 'text is what was said, or send wav')
     const words = said.toLowerCase()
@@ -97,7 +138,7 @@ export class AudioMock {
       const answer = /\b(yes|yeah|go|do it)\b/.test(words) ? 'yes' : /\b(no|stop|cancel)\b/.test(words) ? 'no' : null
       return ok(answer ? { ...base, addressed: true, intent: 'confirm', answer, lang: 'en' } : base)
     }
-    const addressed = mode === 'command' || /^\W*(hey )?neuro ?flow\b/.test(words)
+    const addressed = mode === 'command' || mode === 'context' || /^\W*(hey )?neuro ?flow\b/.test(words)
     if (!addressed) return ok(base)
     if (/start.*lab meeting/.test(words)) {
       return ok({ ...base, addressed, intent: 'start_meeting', meeting: { level: 'hive:example-lab', file: '2026-11-27-lab-meeting.md' },
@@ -109,15 +150,16 @@ export class AudioMock {
   }
 
   private state(s: MockSession) {
-    const { chunks, segments, done, proposals: _p, digest: _d, ...session } = s
+    const { chunks, segments, done, proposals: _p, digest: _d, names: _n, skipped: _k, final: _f, finalizing: _z, ...session } = s
     return { session, chunks: chunks.length, behind: chunks.length - done, busy: done < chunks.length, error: null,
              stopping: false, segments }
   }
 
   handle(method: string, path: string, q: URLSearchParams, data: Record<string, unknown>, screen: boolean): MockAnswer | null {
-    if (!path.startsWith('/api/audio/')) return null
+    if (!path.startsWith('/api/audio/') && !path.startsWith('/api/voice/')) return null
     const route = `${method} ${path}`
-    const writes = ['POST /api/audio/session', 'POST /api/audio/chunk', 'POST /api/audio/stop', 'POST /api/audio/consent', 'POST /api/audio/command', 'POST /api/audio/say', 'POST /api/audio/answer']
+    const writes = ['POST /api/audio/session', 'POST /api/audio/chunk', 'POST /api/audio/stop', 'POST /api/audio/consent', 'POST /api/audio/command', 'POST /api/audio/say', 'POST /api/audio/answer',
+      'POST /api/audio/people', 'POST /api/audio/final', 'POST /api/voice/settings', 'POST /api/voice/profile', 'GET /api/voice/profiles']
     if (screen && writes.includes(route)) return err(403, 'not on a shared screen: record from your own window')
     switch (route) {
       case 'GET /api/audio/check':
@@ -141,9 +183,9 @@ export class AudioMock {
         for (let n = 2; this.sessions.has(id); n++) id = `${stamp}-${kind}${tail ? `-${tail}` : ''}-${n}`
         const s: MockSession = { id, kind, level: (data['level'] as string) ?? null, meeting: (data['meeting'] as string) ?? null,
           title: (data['title'] as string) ?? null, created: now.toISOString().slice(0, 19) + 'Z', closed: null, sources: [],
-          consent: [], engine: null, chunks: [], segments: [], done: 0, proposals: [], digest: [] }
+          consent: [], engine: null, chunks: [], segments: [], done: 0, proposals: [], digest: [], names: {}, skipped: [], final: null, finalizing: false }
         this.sessions.set(id, s)
-        const { chunks: _c, segments: _s, done: _d, proposals: _p, digest: _g, ...info } = s
+        const { chunks: _c, segments: _s, done: _d, proposals: _p, digest: _g, names: _n, skipped: _k, final: _f, finalizing: _z, ...info } = s
         return ok(info)
       }
       case 'POST /api/audio/chunk': {
@@ -164,7 +206,8 @@ export class AudioMock {
         s.chunks.push(row)
         if (!s.sources.includes(source)) s.sources.push(source)
         setTimeout(() => {
-          s.segments.push({ chunk: row.n, source, start, end: row.end, text: SCRIPT[(row.n - 1) % SCRIPT.length], lang: 'en', speaker: null })
+          s.segments.push({ chunk: row.n, source, start, end: row.end, text: SCRIPT[(row.n - 1) % SCRIPT.length], lang: 'en',
+            speaker: s.kind === 'meeting' ? SPEAKERS[(row.n - 1) % SPEAKERS.length] : null })
           s.done += 1
           s.engine = 'parakeet'
           this.emit({ type: 'audio', session: id, segments: 1, behind: s.chunks.length - s.done })
@@ -182,8 +225,65 @@ export class AudioMock {
         const id = q.get('id') ?? ''
         const s = this.sessions.get(id)
         if (!s) return err(404, `no session ${id} on this machine`)
+        const voices = this.voices(s)
+        const ask = voices.filter(v => /^S\d+$/.test(v.label) && !v.name && v.lines >= 3 && !s.skipped.includes(v.label))
+          .map(v => ({ label: v.label, lines: v.lines, sample: v.sample }))
         return ok({ state: { digest: s.digest, proposals: s.proposals, points: [], question: null, participants: [], upto: s.segments.length,
-          stop: null, ticks: s.digest.length }, busy: false, error: null, meeting: { level: s.level, file: s.meeting } })
+          voices, ask, refused: [], final: s.final, stop: null, ticks: s.digest.length }, busy: false, error: null,
+          meeting: { level: s.level, file: s.meeting }, finalizing: s.finalizing, recording: !s.closed,
+          settings: { speak: this.voice['speak'], wake: this.voice['wake'], final: this.voice['final'], follow: this.voice['follow'] } })
+      }
+      case 'POST /api/audio/people': {
+        const s = this.sessions.get(String(data['session'] ?? ''))
+        if (!s) return err(404, 'no such recording on this machine')
+        const kind = String(data['kind'] ?? '')
+        if (!['voice', 'not', 'skip', 'line'].includes(kind)) return err(400, 'kind is voice, not, skip or line')
+        if (kind === 'line') {
+          const seg = s.segments.find(x => x['chunk'] === data['chunk'] && x['start'] === data['start'])
+          if (!seg) return err(404, 'no line there in this recording')
+          seg['speaker'] = String(data['speaker'] ?? '').replace(/^@/, '')
+        } else {
+          const label = String(data['label'] ?? '')
+          if (!/^(S\d{1,3}|[A-Za-z0-9][A-Za-z0-9-]{0,38})$/.test(label)) return err(400, 'label is a voice (S1, S2 …) or a handle')
+          if (kind === 'skip') s.skipped.push(label)
+          if (kind === 'not') s.names[label] = { name: null, handle: null }
+          if (kind === 'voice') {
+            for (const [other, who] of Object.entries(s.names)) {
+              if (other !== label && ((data['handle'] && who.handle === data['handle']) || who.name === data['name'])) s.names[other] = { name: null, handle: null }
+            }
+            s.names[label] = { name: (data['name'] as string) ?? null, handle: ((data['handle'] as string) ?? null)?.replace(/^@/, '') ?? null }
+          }
+        }
+        this.emit({ type: 'audio', session: s.id, people: kind })
+        return ok({ session: s.id, voices: this.voices(s) })
+      }
+      case 'POST /api/audio/final': {
+        const s = this.sessions.get(String(data['session'] ?? ''))
+        if (!s) return err(404, 'no such recording on this machine')
+        if (s.finalizing) return ok({ session: s.id, started: false })
+        this.finalPass(s)
+        return ok({ session: s.id, started: true })
+      }
+      case 'GET /api/voice/settings':
+        return ok({ settings: this.voice, choices: VOICE_CHOICES })
+      case 'POST /api/voice/settings': {
+        const keys = Object.keys(data)
+        if (!keys.length || keys.some(k => !(k in VOICE_DEFAULTS))) return err(400, `send one or more of ${Object.keys(VOICE_DEFAULTS).join(', ')}`)
+        for (const k of keys) {
+          const v = data[k]
+          if (v !== null && VOICE_CHOICES[k] && !VOICE_CHOICES[k]!.includes(String(v))) return err(400, `${k} is one of ${VOICE_CHOICES[k]!.join(', ')}`)
+        }
+        for (const k of keys) this.voice[k] = data[k] === null ? VOICE_DEFAULTS[k as keyof typeof VOICE_DEFAULTS] : String(data[k])
+        this.emit({ type: 'voice', settings: this.voice })
+        return ok({ settings: this.voice })
+      }
+      case 'GET /api/voice/profiles':
+        return ok({ handle: this.me, hives: [{ level: 'hive:example-lab', name: 'Example Lab', on: !!this.profiles['hive:example-lab'], profile: false, at: null }] })
+      case 'POST /api/voice/profile': {
+        if (typeof data['on'] !== 'boolean' || typeof data['level'] !== 'string') return err(400, 'level is a hive and on is true or false')
+        if (!String(data['level']).startsWith('hive:')) return err(400, 'a voice profile belongs to a team (hive)')
+        this.profiles[String(data['level'])] = data['on']
+        return ok({ level: data['level'], on: data['on'], sync: 'committed', needs_push: true })
       }
       case 'POST /api/audio/proposal': {
         const s = this.sessions.get(String(data['session'] ?? ''))
@@ -197,6 +297,7 @@ export class AudioMock {
         }
         if (data['action'] !== 'accept') return err(400, 'action is accept or dismiss')
         const text = typeof data['text'] === 'string' && data['text'].trim() ? data['text'].trim() : String(p['text'])
+        if (!text.trim() && p['kind'] !== 'next') return { status: 400, json: { error: 'say what it should be first: the proposal has no text yet', finding: 'missing-text' } }
         const owner = typeof data['owner'] === 'string' && data['owner'] ? data['owner'] : null
         const due = typeof data['due'] === 'string' && data['due'] ? data['due'] : null
         const line = p['kind'] === 'task' ? `${text}${owner ? ` → @${owner}` : ''}${due ? ` due:${due}` : ''}` : text
@@ -216,6 +317,7 @@ export class AudioMock {
         setTimeout(() => {
           s.closed = new Date().toISOString().slice(0, 19) + 'Z'
           this.emit({ type: 'audio', session: id, closed: true, behind: 0 })
+          if (s.kind === 'meeting' && this.voice['final'] === 'on') this.finalPass(s)
         }, this.delayMs * 2)
         return ok({ session: id, stopping: true })
       }
@@ -247,6 +349,22 @@ export class AudioMock {
       default:
         return err(404, `no route ${route}`)
     }
+  }
+
+  /** The final pass: the whole transcript once more, a moment later one more proposal found after the meeting. */
+  private finalPass(s: MockSession): void {
+    s.finalizing = true
+    this.emit({ type: 'audio', session: s.id, finalizing: true })
+    setTimeout(() => {
+      const id = 'p-f1a1f1a1f1'
+      if (!s.proposals.some(p => p['id'] === id)) {
+        s.proposals.push({ id, kind: 'decision', text: 'Keep the 0.1 Hz high-pass for every subject', owner: null, due: null, of: null,
+                           confidence: 0.8, evidence: [1], status: 'pending', final: true })
+      }
+      s.final = { at: new Date().toISOString().slice(0, 19) + 'Z', proposals: 1 }
+      s.finalizing = false
+      this.emit({ type: 'audio', session: s.id, final: 1 })
+    }, this.delayMs * 3)
   }
 
   /** One extractor tick of a meeting recording: a digest bullet (a live event, as the server writes it) and maybe a

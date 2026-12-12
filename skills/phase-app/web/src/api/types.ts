@@ -367,7 +367,10 @@ export type AppEvent =
   | { type: 'meeting' | 'presence' | 'chat'; level?: string }
   | { type: 'machines'; machine?: string; state?: string }
   | { type: 'glias'; glia?: string }
-  | { type: 'audio'; session: string; segments?: number; behind?: number; closed?: boolean; error?: string; consent?: unknown }
+  | { type: 'audio'; session: string; segments?: number; behind?: number; closed?: boolean; error?: string; consent?: unknown
+      extract?: number; proposals?: number; question?: string; answered?: string; speakers?: number; people?: string
+      digest?: number; finalizing?: boolean; final?: number }
+  | { type: 'voice'; settings?: unknown }
 
 // ── POST /api/bridge ──────────────────────────────────────────────────────────────────────────
 export interface BridgeResult {
