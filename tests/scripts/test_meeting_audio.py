@@ -6,6 +6,7 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
+import os
 import math
 import sys
 import tempfile
@@ -236,6 +237,49 @@ class RecordTest(Base):
         self.assertIn("recording mic into", lines[0])
         self.assertEqual(lines[1:], ["[0:00] mic    First point.", "[0:02] mic    Second point."])
         self.assertFalse(ma.live_path(self.home).exists(), "the band's file goes with the recorder")
+
+    def test_a_reader_holding_the_status_file_never_ends_a_recording(self) -> None:
+        # Windows refuses to replace live.json while the mod or the app reads it (#304): the write is tried again,
+        # then skipped, and the recording goes on to its end.
+        from unittest import mock
+        sid = self.session(title="Lab meeting")
+        speech, pause = tone(0.1), [0.0] * (ma.RATE // 10)
+        frames = [speech] * 20 + [pause] * 5 + [speech] * 20 + [pause] * 5
+        real = os.replace
+
+        def held(src, dst, *args, **kwargs):
+            if Path(dst).name == "live.json":
+                raise PermissionError(5, "Access is denied")
+            return real(src, dst, *args, **kwargs)
+
+        with mock.patch.object(ma.os, "replace", held), mock.patch.object(ma.time, "sleep", lambda s: None):
+            result = ma.record(sid, ["mic"], None, self.home, out=io.StringIO(), transcribe_live=False,
+                               frames={"mic": iter(frames)}, engine=ma.StubEngine())
+        self.assertEqual(result["chunks"], {"mic": 2})
+        self.assertEqual(result["errors"], [])
+        self.assertEqual([p.name for p in ma.live_path(self.home).parent.glob(".*.tmp")], [])
+
+    def test_a_status_write_waits_for_a_reader_and_an_important_one_says_so(self) -> None:
+        from unittest import mock
+        path = self.home / "x" / "state.json"
+        real, calls = os.replace, {"n": 0}
+
+        def busy_twice(src, dst, *args, **kwargs):
+            calls["n"] += 1
+            if calls["n"] <= 2:
+                raise PermissionError(5, "Access is denied")
+            return real(src, dst, *args, **kwargs)
+
+        with mock.patch.object(ma.os, "replace", busy_twice), mock.patch.object(ma.time, "sleep", lambda s: None):
+            self.assertTrue(ma.write_json(path, {"a": 1}))
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {"a": 1})
+        with mock.patch.object(ma.os, "replace", side_effect=PermissionError(5, "denied")), \
+                mock.patch.object(ma.time, "sleep", lambda s: None):
+            self.assertFalse(ma.write_json(path, {"a": 2}, best_effort=True))
+            with self.assertRaises(PermissionError):
+                ma.write_json(path, {"a": 3})
+        self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {"a": 1})
+        self.assertEqual(list(path.parent.glob(".*.tmp")), [])
 
     def test_stop_ends_a_running_recorder(self) -> None:
         import threading

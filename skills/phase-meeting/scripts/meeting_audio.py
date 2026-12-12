@@ -201,12 +201,41 @@ def read_json(path: Path, default):
         return default
 
 
-def write_json(path: Path, data) -> None:
-    """Atomic: a crash leaves the old file or the new one, never half of either."""
+REPLACE_TRIES = 25  # 25 × 20 ms: how long a replace waits for a reader that holds the file
+
+
+def replace_file(tmp: Path, path: Path, tries: int = REPLACE_TRIES) -> None:
+    """os.replace, tried again while another process holds the target open (Windows refuses the replace for that
+    moment with PermissionError; elsewhere it never does). The last refusal is raised."""
+    for attempt in range(tries):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if attempt == tries - 1:
+                raise
+            time.sleep(0.02)
+
+
+def write_json(path: Path, data, best_effort: bool = False) -> bool:
+    """Atomic: a crash leaves the old file or the new one, never half of either. On Windows a file another process
+    holds open for reading (the mod's band and panes, the app) cannot be replaced for that moment: the replace is
+    tried again for half a second. A `best_effort` write — a status file written again every tick (live.json) — then
+    gives up and returns False, so a reader never ends a recording (#304); any other write raises."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")
-    os.replace(tmp, path)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")
+        replace_file(tmp, path)
+        return True
+    except OSError:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        if best_effort:
+            return False
+        raise
 
 
 def append_jsonl(path: Path, row: dict) -> None:
@@ -515,9 +544,9 @@ def add_chunk(session: str, source: str, start: float, wav: bytes, home: Path | 
     rel = f"chunks/{source}/{n:06d}.wav"
     target = path / rel
     target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_name(target.name + ".tmp")
+    tmp = target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     tmp.write_bytes(wav)
-    os.replace(tmp, target)
+    replace_file(tmp, target)
     row = {"n": n, "source": source, "start": round(float(start), 3), "end": round(float(start) + len(pcm) / 2 / RATE, 3),
            "rms": rms_dbfs(pcm), "file": rel}
     append_jsonl(path / "chunks.jsonl", row)
@@ -950,12 +979,18 @@ def record(session: str, sources: list[str], seconds: float | None, home: Path |
             wrote.clear()
             try:
                 transcribe_new()
-            except (Finding, UsageError, OSError, RuntimeError, ValueError) as exc:
+            except OSError as exc:  # a file held elsewhere for a moment: the next chunk tries again
+                if f"transcribe: {exc}" not in errors:
+                    errors.append(f"transcribe: {exc}")
+                wrote.set()
+                time.sleep(0.5)
+            except (Finding, UsageError, RuntimeError, ValueError) as exc:
                 errors.append(f"transcribe: {exc}")
                 return
 
     def heartbeat(state: str) -> None:
-        write_json(live_path(home), {
+        """The status the band, the pane and the app read; a write they block is skipped (#304), never fatal."""
+        write_json(live_path(home), best_effort=True, data={
             "session": session, "kind": info.get("kind"), "title": info.get("title"), "pid": os.getpid(),
             "started": info.get("created"), "elapsed": round(time.time() - t0, 1), "state": state,
             "sources": sources, "levels": levels, "chunks": sum(counts.values()), "segments": printed["segments"],

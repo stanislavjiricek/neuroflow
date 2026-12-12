@@ -249,11 +249,25 @@ def user_glias(home: Path) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
     return good, ignored
 
 
+def replace_file(tmp: Path, path: Path, tries: int = 25) -> None:
+    """os.replace, tried again for half a second while another process holds the target open: on Windows a reader
+    (the mod, a second window's request) blocks the replace for that moment. The last refusal is raised."""
+    for attempt in range(tries):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if attempt == tries - 1:
+                tmp.unlink(missing_ok=True)
+                raise
+            time.sleep(0.02)
+
+
 def write_json_atomic(path: Path, data) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     tmp.write_bytes((json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
-    os.replace(tmp, path)
+    replace_file(tmp, path)
 
 
 # ── contexts and levels ─────────────────────────────────────────────────────────────────────────

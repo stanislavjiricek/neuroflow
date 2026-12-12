@@ -215,7 +215,15 @@ def compact_requests(home: Path, now: float | None = None) -> int:
     path = app_dir(home) / "requests.jsonl"
     tmp = path.with_suffix(".jsonl.tmp")
     tmp.write_bytes("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in keep).encode("utf-8"))
-    os.replace(tmp, path)
+    for attempt in range(25):  # every session's mod reads this file: on Windows a reader blocks the replace a moment
+        try:
+            os.replace(tmp, path)
+            break
+        except PermissionError:
+            if attempt == 24:
+                tmp.unlink(missing_ok=True)
+                return 0  # compaction is housekeeping: the file stays as it was, the next append tries again
+            time.sleep(0.02)
     return len(rows) - len(keep)
 
 
