@@ -1310,13 +1310,29 @@ def _distance(a: str, b: str) -> int:
     return prev[-1]
 
 
+def _sound_key(word: str) -> str:
+    """The word as it sounds, roughly: letters doubled once, w and v as f, j and y as i, h dropped, and the name's
+    vowel endings written alike ("flow", "flou", "flov", "floff" all end in "flo"). Letters only, so no language's
+    word list."""
+    key = re.sub(r"(.)\1+", r"\1", word.replace("w", "f").replace("v", "f").replace("h", ""))
+    key = key.replace("j", "i").replace("y", "i").replace("ou", "o")
+    return re.sub(r"of$", "o", key)
+
+
+WAKE_KEY = _sound_key(WAKE)
+
+
 def _sounds_like_name(joined: str) -> bool:
     """Within two edits of "neuroflow"; or within three when it keeps the name's start or its end ("neurof",
-    "yourflow"), the parts a recogniser that does not know the name still hears."""
+    "yourflow"), the parts a recogniser that does not know the name still hears; or within two edits of it by sound
+    ("nojroflou", "eurofloff"), for a word of six sounds or more."""
     d = _distance(joined, WAKE)
     if abs(len(joined) - len(WAKE)) <= 2 and d <= 2:
         return True
-    return abs(len(joined) - len(WAKE)) <= 3 and d <= 3 and (joined.startswith("neur") or joined.endswith(("flow", "flov")))
+    if abs(len(joined) - len(WAKE)) <= 3 and d <= 3 and (joined.startswith("neur") or joined.endswith(("flow", "flov"))):
+        return True
+    key = _sound_key(joined)
+    return len(key) >= 6 and abs(len(key) - len(WAKE_KEY)) <= 2 and _distance(key, WAKE_KEY) <= 2
 
 
 def wake_match(text: str) -> bool:
@@ -1457,14 +1473,19 @@ object and nothing else:
  "lang": "<the speaker's language, BCP-47>"}
 
 Rules:
-- Mode "wake": the words contain a name that sounds like "neuroflow". addressed is true only when the speaker talks
-  TO neuroflow and asks, tells or calls it ("neuroflow, rerun the ICA"); a mention in a sentence about something else
-  ("we put that in neuroflow") is addressed false and intent none. When unsure: addressed false. The name alone,
-  called with nothing asked yet ("neuroflow?", "hey neuroflow, um"): intent summon.
+- Mode "wake": the words contain a name that sounds like "neuroflow". addressed is true when the speaker talks TO
+  neuroflow and asks, tells or calls it ("neuroflow, rerun the ICA"); a mention in a sentence about something else
+  ("we put that in neuroflow") is addressed false and intent none. Words that START by calling the name ("neuroflow,
+  ...", "hey neuroflow ...") and go on with a request or a question are addressed even when the recogniser garbled
+  part of them: never drop them as unclear, make the prompt from them (below). When what follows the name is a
+  statement instead (we did, it is, that was: "neuroflow, we sorted that out yesterday"), it is a mention: addressed
+  false. The name alone, called with nothing asked yet ("neuroflow?", "hey neuroflow, um"): intent summon.
 - Mode "context": the person speaks to neuroflow without its name (they chose so on this machine). addressed is
   true only when the words are clearly meant for Claude: an instruction or a question as they would type it (a task, a
   change, a command, a question about the work). Talk with someone else in the room, a phone call, reading aloud,
-  thinking aloud, half a sentence: addressed false and intent none. When unsure: addressed false.
+  thinking aloud, half a sentence: addressed false and intent none. When unsure: addressed false. Words that start by
+  calling the name are judged as in mode "wake". When the words mix talk that is not for Claude (a remark, something
+  read aloud) with a clear request for it, the request is addressed and the prompt holds only the request.
 - Mode "follow": neuroflow just answered the person or was called by name, so what they say now is for neuroflow,
   unless it is plainly said to someone else in the room (then addressed false and intent none).
 - prompt: anything to ask Claude or have it do: a question, a task, a change, a command. Write the prompt as the
@@ -1472,7 +1493,9 @@ Rules:
   detail they said, and nothing added. Leave out the name neuroflow, fillers, false starts and words said twice. The
   recogniser mishears: words run together or split, sounds swapped, accents and diacritics lost. Put back a word
   only when you are sure which one was meant ("run the test sweet" is "run the test suite"; a listed folder, a
-  neuroflow command, a term from the last prompts); when unsure, keep what was heard. Never guess a meaning. A command said aloud ("slash tasks", "run the tasks command") becomes
+  neuroflow command, a term from the last prompts). When the heard words make no sense as they stand but sound like a
+  common short request said fast (words run together: "what snew in the project" is "what's new in the project"),
+  write that request; otherwise keep what was heard. Never add a meaning the sounds do not carry. A command said aloud ("slash tasks", "run the tasks command") becomes
   /neuroflow:<name> when it names a listed neuroflow command; anything else stays as said. Never answer the question
   yourself and never invent a detail.
 - to: only when the speaker names one of the listed sessions or its folder ("in the paper project, ..."): that
