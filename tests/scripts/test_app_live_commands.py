@@ -140,7 +140,8 @@ class LiveCommandTest(unittest.TestCase):
         self.assertEqual(sent["context"]["today"], "2026-12-03")
         out = self.command(text="start the other one")
         self.assertEqual((out["intent"], out["meeting"], out["say"]), ("none", None, ""))
-        self.assertEqual(len(self.procs), 1, "one warm session for every command")
+        self.assertEqual([len(proc.sent) for proc in self.procs if proc.sent], [1, 1],
+                         "each command read alone, by a process of its own booted ahead")
 
     def test_a_new_meeting_is_written_once_and_opened_after(self) -> None:
         self.answers.append({"intent": "start_meeting", "new": {"title": "Grant kickoff", "level": HIVE, "date": "2026-12-03"},
@@ -174,7 +175,8 @@ class LiveCommandTest(unittest.TestCase):
                          {"intent": "confirm", "answer": "maybe"}]
         self.assertEqual(self.command(text="rerun the ICA for subject 7")["intent"], "work", "the app runs in a project")
         self.assertEqual(self.command(text="yes, go", mode="confirm", asked="Start the lab meeting now?")["answer"], "yes")
-        self.assertEqual(self.procs[0].sent[1]["context"]["asked"], "Start the lab meeting now?")
+        confirms = [sent for proc in self.procs for sent in proc.sent if sent["mode"] == "confirm"]
+        self.assertEqual(confirms[0]["context"]["asked"], "Start the lab meeting now?")
         self.assertEqual(self.command(text="hmm", mode="confirm", asked="Start?")["intent"], "none")
 
     def test_the_voice_and_the_guards(self) -> None:
