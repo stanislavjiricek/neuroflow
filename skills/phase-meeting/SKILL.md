@@ -746,7 +746,9 @@ is the other half: each session announces itself, takes its inbox and hands the 
 
 - **Two modes, the machine's own.** `focus` listens only while a Claude Code terminal has the focus, into that one, and
   closes the microphone otherwise (a terminal that reports no focus counts as in front); `global` always, into the Claude in front, else the one used last (typed into or
-  focused). Words that name another open session or its folder go there. Switched with `start --mode`, `mode`, or
+  focused). Words that name another open session or its folder go there — only then: a session the reader picks by
+  the topic alone is not used, and a request heard while a session was in front goes to it even if that session's
+  presence blinked while the request was read. Switched with `start --mode`, `mode`, or
   aloud; kept in `~/.neuroflow/app/live/config.json`. The voice too: `voice off` keeps the answers on screen only
   (no speech, no tone), `voice on` reads them aloud; a running listener takes either at its next tick. And the name:
   `wake context` sends every utterance to the reader, which takes only what is plainly meant for Claude (a short
