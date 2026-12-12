@@ -511,6 +511,30 @@ class TestTheListener(Base):
         result = listener.handle(Heard("Neuroflow, run the tests"), heard_for)
         self.assertEqual(result["session"], "only")
 
+    def test_a_short_call_then_a_request_goes_to_the_reader_to_judge(self) -> None:
+        # name mode: the name said apart and misheard ("never of love"), then the question: both are read together
+        self.presence("only", focus="focused", focused_at=ll.now_ms(), folder="work")
+        listener, clock, reader, _ = self.listener({"intent": "prompt", "prompt": "What is new?"})
+        listener.tick()
+        self.assertIsNone(listener.handle(Heard("Never of love.")))
+        self.assertEqual(reader.calls, [], "a short piece alone costs nothing")
+        clock.t += 2.5
+        result = listener.handle(Heard("What is new?", seconds=1.0))
+        self.assertEqual(result["intent"], "prompt")
+        self.assertEqual(reader.calls[-1][:2], ("Never of love. What is new?", "maybe"))
+
+    def test_a_short_piece_long_before_the_request_is_not_a_call(self) -> None:
+        self.presence("only", focus="focused", focused_at=ll.now_ms(), folder="work")
+        listener, clock, reader, _ = self.listener({"intent": "prompt", "prompt": "What is new?"})
+        listener.tick()
+        self.assertIsNone(listener.handle(Heard("Never of love.")))
+        clock.t += 20
+        self.assertIsNone(listener.handle(Heard("What is new?")))
+        self.assertIsNone(listener.handle(Heard("so where were we with the data from Monday")))
+        clock.t += 1
+        self.assertIsNone(listener.handle(Heard("What is new?")), "a long piece is never taken for a call")
+        self.assertEqual(reader.calls, [])
+
     def test_a_failing_reader_is_logged_without_the_words(self) -> None:
         self.two_sessions()
         listener, *_ = self.listener({"intent": "none", "error": "no answer within 20 s"})

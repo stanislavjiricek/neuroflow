@@ -94,9 +94,9 @@ export function VoiceSettingsSection() {
         note="Following the talk, the current item moves when the conversation does, not only on a spoken “next”." />
       <dl class="ap-prefs">
         <div class="ap-prefs__row">
-          <dt>Models<span class="ap-mono ap-quiet"> model, final_model</span></dt>
-          <dd class="ap-prefs__value">{v.model} while it records · {v.final_model} for the final pass</dd>
-          <dd class="ap-prefs__how">Change: <span class="ap-mono">meeting_live.py settings --set model=… --set final_model=…</span></dd>
+          <dt>Models<span class="ap-mono ap-quiet"> reader, model, final_model</span></dt>
+          <dd class="ap-prefs__value">{v.reader} reads what you say to neuroflow · {v.model} while a meeting records · {v.final_model} for the final pass</dd>
+          <dd class="ap-prefs__how">Change: <span class="ap-mono">meeting_live.py settings --set reader=… --set model=…</span></dd>
         </div>
         {(profiles?.hives ?? []).map(h => <Profile key={h.level} hive={h} />)}
         {profiles && !profiles.hives.length && (

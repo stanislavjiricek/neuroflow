@@ -82,6 +82,8 @@ LEAD_S = 0.5  # audio kept before it: the VAD starts late on a soft first sound 
 TICK_S = 0.25
 ECHO_AFTER_S = 1.5  # an utterance this soon after the voice stopped may still be its echo
 JOIN_WAIT_S = 2.5  # a piece held because the person spoke on is read alone after this long with nothing more said
+CALL_WORDS = 3  # name mode: a piece this short without the name may be the name misheard, said apart
+CALL_GAP_S = 3.5  # … when the request follows it within this long, both go to the reader to judge
 TARGET_LOST_S = 2.0  # no session in front for this long before the listener pauses and drops the words in progress
 RECENT = 3  # prompts sent by voice, given to the reader as context
 START_WAIT_S = 20.0  # the models load before the listener says it listens
@@ -639,6 +641,9 @@ class Listener:
         # a long prompt said with pauses arrives in pieces: while the person speaks on, a piece is held here and the
         # next one joins it, so the whole request is read and sent once
         self.held: dict | None = None
+        # name mode: the last short piece heard without the name ("never of love"), which may be the name misheard,
+        # said apart from the request that follows
+        self.short: dict | None = None
         self.work: queue.Queue = queue.Queue()
         self.busy = False
         self.lock = threading.Lock()
@@ -797,8 +802,16 @@ class Listener:
         elif speaking:
             return None  # a backchannel over the voice: neither for neuroflow nor a stop
         follow = began < self.follow_until or (held is not None and held["follow"])
+        maybe = False
         if not named and not follow and not context:
-            return None  # not for neuroflow: never shown, never sent
+            short, self.short = self.short, None
+            if short is not None and 0 <= began - short["at"] <= CALL_GAP_S:
+                # a few words, a pause, then this: perhaps the name said apart and misheard; the reader judges both
+                text, maybe = f"{short['text']} {text}", True
+            else:
+                if utterance is not None and len(ml.fold(text).split()) <= CALL_WORDS:
+                    self.short = {"text": text, "at": now}
+                return None  # not for neuroflow: never shown, never sent
         # the session in front now; else the one the words were heard for (its presence may blink while a mod
         # rewrites it, or while the machine is busy): a request heard is never dropped for that
         target = pick_target(self.sessions, self.mode) or self.target or heard_for
@@ -813,7 +826,7 @@ class Listener:
             self.set_state("listening")
             return {"intent": "summon", "said": text}
         self.set_state("reading")
-        how = "follow" if follow else "wake" if named else "context"
+        how = "follow" if follow else "wake" if named else "maybe" if maybe else "context"
         read = self.reader.read(text, how, self.context(target))
         intent = read.get("intent")
         result = {"intent": intent, "said": text}
@@ -1010,7 +1023,7 @@ def run(home: Path | None = None, mode: str | None = None, wav: Path | None = No
         have = ma.installed_models(home)
         vad = ma.models_dir(home) / ma.CATALOG["vad"]["check"]
         segmenter = VadSegmenter(vad) if have["vad"] else EnergySegmenter()
-        reader, session = make_reader()
+        reader, session = make_reader(ml.settings(home)["reader"])
         mic = None if wav else Mic(config["device"])
         listener = Listener(home, mode, SherpaRecognizer(home), reader, Voice(home, config["speak"] == "on"),
                             segmenter, device=str(config["device"]) if config["device"] is not None else None)
