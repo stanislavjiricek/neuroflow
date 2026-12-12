@@ -1340,10 +1340,11 @@ def _sounds_like_name(joined: str) -> bool:
 
 
 def _shaped_like_name(word: str) -> bool:
-    """One word with the name's consonants in order and any vowels between ("niraflo", "nuraflow"): the vowels are
-    what a recogniser that does not know the name gets wrong first. One word only, ending like the name."""
+    """A word, or two said apart, with the name's consonants in order and any vowels between ("niraflo", "na jirflow"):
+    the vowels are what a recogniser that does not know the name gets wrong first. It must end like the name."""
     shape = re.sub(r"[aeiou]+", "a", _sound_key(word))
-    return shape.endswith("fla") and abs(len(shape) - len(WAKE_SHAPE)) <= 1 and _distance(shape, WAKE_SHAPE) <= 1
+    return (shape.endswith("fla") and "r" in shape and abs(len(shape) - len(WAKE_SHAPE)) <= 1
+            and _distance(shape, WAKE_SHAPE) <= 1)
 
 
 def wake_match(text: str) -> bool:
@@ -1352,7 +1353,7 @@ def wake_match(text: str) -> bool:
     own name matched by sound, never a list of words in any language; only a candidate: the model decides whether it
     was spoken to neuroflow."""
     words = fold(text).split()
-    if any(_shaped_like_name(w) for w in words):
+    if any(_shaped_like_name("".join(words[i:i + n])) for n in (1, 2) for i in range(len(words) - n + 1)):
         return True
     for n in (1, 2, 3):
         for i in range(len(words) - n + 1):
@@ -1506,9 +1507,10 @@ Rules:
   - reading aloud, thinking aloud, half a sentence.
   When unsure: addressed false. Words that start by calling neuroflow itself ("neuroflow, ...") are judged as in mode
   "wake". Words that begin by naming a listed session or its folder are said to Claude: an instruction whose verb the
-  recogniser heard in another person or tense ("paper project, they check the citations") is that instruction. When
-  the words mix talk not for Claude with a clear request for it, the request is addressed and the prompt holds only
-  that request.
+  recogniser heard in another person or tense ("paper project, they check the citations") is that instruction, and
+  "to" is that session. When the words mix talk plainly not for Claude (said to someone else, a phone call) with a
+  clear request for it, the prompt holds only the request; sentences about the same work around a request are part
+  of it and stay, even when one was misheard as a statement.
 - Mode "follow": neuroflow just answered the person or was called by name, so what they say now is for neuroflow,
   unless it is plainly said to someone else in the room (then addressed false and intent none).
 - prompt: anything to ask Claude or have it do: a question, a task, a change, a command. Write the prompt as the

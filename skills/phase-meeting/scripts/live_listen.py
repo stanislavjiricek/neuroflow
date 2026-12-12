@@ -278,11 +278,20 @@ def numbered(sessions: list[dict], target: dict | None) -> list[dict]:
 
 
 def named_first(said: str, prompt: str, sessions: list[dict]) -> dict | None:
-    """The one other session whose folder the words begin with ("in the paper project, rebuild the figures") and the
-    reader left out of the prompt: it meant to send the words there but named no session. None when not exactly one."""
-    head = " ".join(ml.fold(said).split()[:6])
-    found = [s for s in sessions if not s["default"]
-             and (name := ml.fold(s["folder"])) and f" {name} " in f" {head} " and name not in ml.fold(prompt)]
+    """The one other session whose folder the words begin with ("in the paper project, rebuild the figures"; within a
+    few letters, as the recogniser splits or mishears a folder's name) and the reader left out of the prompt: the words
+    are meant for that session. None when not exactly one."""
+    head = ml.fold(said).split()[:6]
+    told = ml.fold(prompt).replace(" ", "")
+    found = []
+    for s in sessions:
+        name = ml.fold(s["folder"]).replace(" ", "")
+        if s["default"] or len(name) < 4 or name in told:
+            continue
+        slack = 1 if len(name) < 10 else 2
+        grams = ("".join(head[i:i + n]) for n in range(1, 5) for i in range(len(head) - n + 1))
+        if any(abs(len(g) - len(name)) <= slack and ml._distance(g, name) <= slack for g in grams):
+            found.append(s)
     return found[0] if len(found) == 1 else None
 
 
@@ -812,7 +821,10 @@ class Listener:
         if intent == "prompt":
             to = read.get("to")
             listed = numbered(self.sessions, target)
-            chosen = next((s for s in listed if s["n"] == to), None) if to else named_first(text, read["prompt"], listed)
+            chosen = next((s for s in listed if s["n"] == to), None) if to else None
+            if chosen is None or chosen["default"]:
+                # the reader named no session, or the default, yet the words begin with another one's folder
+                chosen = named_first(text, read["prompt"], listed) or chosen
             session = chosen["session"] if chosen else target["session"]
             item = send(self.home, session, "prompt", read["prompt"], read.get("lang"))
             self.waiting[item["id"]] = {"lang": read.get("lang") or lang or None, "session": session}

@@ -486,6 +486,9 @@ class TestTheListener(Base):
         listener.tick()
         result = listener.handle(Heard("Neuroflow, in eeg model, rebuild the figures"))
         self.assertEqual(result["session"], "other-2", "the folder it began with, left out of the prompt")
+        reader.answer = {"intent": "prompt", "prompt": "rebuild the figures", "to": 1}  # the default, wrongly
+        self.assertEqual(listener.handle(Heard("Neuroflow, in eeg mod el, rebuild the figures"))["session"], "other-2",
+                         "a folder the recogniser split still counts")
         reader.answer = {"intent": "prompt", "prompt": "compare it with the eeg model figures", "to": None}
         result = listener.handle(Heard("Neuroflow, compare the figures with the ones in the eeg model"))
         self.assertEqual(result["session"], "here-1", "a folder named inside the request stays a word of it")

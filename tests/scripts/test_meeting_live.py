@@ -387,10 +387,10 @@ class CommandTest(unittest.TestCase):
 
     def test_the_name_said_apart_or_misheard_is_a_candidate(self) -> None:
         for said in ("neuroflow, start the meeting", "Neural flow, next", "nero flow", "hey neuro flow what is due",
-                     "Neuroflows", "Nojroflou, what is new", "Eurofloff, show the last commit", "no jeroflou, next", "Neurov, stop it", "Hey Niraflo, show me the last commit", "Mirrorflow stop"):
+                     "Neuroflows", "Nojroflou, what is new", "Eurofloff, show the last commit", "no jeroflou, next", "Neurov, stop it", "Hey Niraflo, show me the last commit", "Mirrorflow stop", "Na Jirflow, what is new"):
             self.assertTrue(ml.wake_match(said), said)
         for said in ("start the meeting", "a new workflow for the data", "the overflow", "", "never follow",
-                     "heroes follow", "I need your follow up", "europe follows", "new role for you", "no reply yet", "no rule here"):
+                     "heroes follow", "I need your follow up", "europe follows", "new role for you", "no reply yet", "no rule here", "make flow charts"):
             self.assertFalse(ml.wake_match(said), said)
 
     def read(self, answer: dict, mode: str = "command", context: dict | None = None) -> dict:
