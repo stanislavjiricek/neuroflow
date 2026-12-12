@@ -157,14 +157,14 @@ Rules:
 - Never repeat a proposal already open (their ids are listed); never re-propose something dismissed.
 - participants: the people heard to be here, each with the line numbers that show it (evidence). label is the voice
   (S1, S2 …) that IS the person:
-  - "introduced": they say their own name on their own line ("I am Robert", "Robert here", "it's me, Jana") — that
+  - "introduced": they say their own name on their own line ("I am Robert", "Robert here", "it's me, Dana") — that
     line's speaker; or a voice listed under "Voices nobody named yet" is named now ("that was Dana", "S2 is Dana",
     "the last one was me").
   - "answered": a line asks a person by name ("Dana, what do you think?") and the very next line, from another
     voice, answers — that voice is probably them. It is shown as a guess until a person confirms it.
   - "addressed": someone names a person who is here, but their voice is not known: label null.
   - "not": a correction ("S3 is not Robert", "that was me, not Robert"): that label is NOT that person; when it also
-    says who the voice is ("S3 was Jana"), add that person with that label, how "introduced".
+    says who the voice is ("S3 was Dana"), add that person with that label, how "introduced".
   The person recording is given (Recording:); when they name themselves, use their handle. A name that matches a
   roster member gets their @handle (a short or familiar form of the name counts). Never repeat a participant already
   listed under "Participants so far" unless a correction changes it; never a pairing listed as refused.
@@ -733,11 +733,14 @@ def set_line(folder: Path, chunk: int, start: float, speaker: str, by: str = "me
 # ── the terminal pane's view, and the digest written into the meeting ──────────────────────────
 
 def view(folder: Path, ended: bool = False) -> dict:
-    """What a pane draws: where the talk is, the last digest bullets, every proposal still waiting (oldest first),
-    the voices and the ones to ask about."""
+    """What a pane draws: where the talk is (the stop and, from the session's context.json, its words), the last
+    digest bullets, every proposal still waiting (oldest first), the voices and the ones to ask about."""
     st = state(folder)
     keep = ("id", "kind", "text", "owner", "due", "of", "request", "missing", "final", "ask_owner", "outcome", "who")
-    return {"session": folder.name, "updated": now_iso(), "ended": ended, "stop": st["stop"], "ticks": st["ticks"],
+    context = _meeting_audio().read_json(folder / "context.json", {})
+    stops = {s.get("id"): s.get("text") for s in context.get("stops") or [] if isinstance(s, dict)} if isinstance(context, dict) else {}
+    return {"session": folder.name, "updated": now_iso(), "ended": ended, "stop": st["stop"],
+            "stop_text": stops.get(st["stop"]) if st["stop"] else None, "ticks": st["ticks"],
             "digest": [{"text": d["text"], "stop": d["stop"]} for d in st["digest"][-12:]],
             "pending": [{k: p.get(k) for k in keep if p.get(k) is not None} for p in st["proposals"] if p["status"] == "pending"],
             "question": st["question"], "voices": st["voices"], "ask": st["ask"], "final": st["final"]}
@@ -1092,7 +1095,10 @@ def proposal_line(p: dict) -> str:
     """One proposal as the terminal shows it."""
     words = {"task": "task", "decision": "decision", "outcome": "outcome", "tension": "tension", "update": "update",
              "next": "next item", "consent": "consent"}[p["kind"]]
-    text = p.get("text") or p.get("of") or "(what should it say?)"
+    if p.get("missing") == "text" or (not p.get("text") and p["kind"] != "next"):
+        text = "(what should it say?)"  # a request still waiting for its words: never a stop id as its text
+    else:
+        text = p.get("text") or p.get("of") or "(what should it say?)"
     if p.get("final"):
         words = f"{words} (after the meeting)"
     elif p.get("request"):
@@ -1544,6 +1550,20 @@ def _context_file(path: str | None) -> dict:
     return context if isinstance(context, dict) else {}
 
 
+def _hive_root(home: Path | None, context: dict, hive: str | None) -> Path | None:
+    """The hive's clone, whose consent files say whose profile may name a voice: the context's `hive_root`, else the
+    usual clone `~/.neuroflow/hives/{hive}` when it is one. None when neither is: then no profile is used, and none is
+    deleted (a clone kept elsewhere would otherwise look like a hive without consents)."""
+    given = context.get("hive_root")
+    if isinstance(given, str) and given.strip():
+        root = Path(given).expanduser()
+        return root if root.is_dir() else None
+    if not hive or not re.match(r"^[A-Za-z0-9._-]+$", hive):
+        return None
+    root = _meeting_audio().neuroflow_home(home) / "hives" / hive
+    return root if (root / ".git").exists() else None
+
+
 def _labeller(home: Path | None, context: dict):
     """Names the voices of a terminal recording as it goes (meeting_voices.py), when its speaker model is here: a
     person's handle when their own voice profile in the context's hive matches, else S1, S2. None without the model."""
@@ -1557,15 +1577,27 @@ def _labeller(home: Path | None, context: dict):
         return None
     profiles: dict = {}
     hive = context.get("hive") if isinstance(context.get("hive"), str) else None
-    if hive and re.match(r"^[A-Za-z0-9._-]+$", hive):
+    root = _hive_root(home, context, hive)
+    if hive and re.match(r"^[A-Za-z0-9._-]+$", hive) and root is not None:
         try:
-            profiles = mv.load_profiles(home, hive, _meeting_audio().neuroflow_home(home) / "hives" / hive)
+            profiles = mv.load_profiles(home, hive, root)
         except Exception:  # noqa: BLE001
             profiles = {}
     return lambda session: mv.label_session(session, home, embedder=embedder, profiles=profiles)
 
 
+def _utf8_output() -> None:
+    """Every line this script prints is UTF-8 (→, ✓, a name with accents), also on a console whose code page cannot
+    encode it (Windows): a print must never end the extractor or the follower."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass
+
+
 def main(argv: list[str] | None = None) -> int:
+    _utf8_output()
     p = argparse.ArgumentParser(prog="meeting_live.py", description="neuroflow live in a meeting: the extractor")
     p.add_argument("--json", action="store_true")
     p.add_argument("--home", help=argparse.SUPPRESS)

@@ -201,6 +201,10 @@ describe('the live meeting, read from its file', () => {
       pending: [{ id: 'p-1', kind: 'task', text: 'x', owner: null }, { kind: 'task' }], ask: [{ label: 'S2', sample: 'hi' }] }), 's1', recorder, 5))
     expect(voice).toMatchObject({ recording: true, elapsed: 75, last: 'and Friday', stop: 'u1', digest: ['a'], ask: [{ label: 'S2', sample: 'hi' }], mtime: 5 })
     expect(voice.pending).toEqual([{ id: 'p-1', kind: 'task', text: 'x', owner: null, due: null, final: false, missing: false }])
+    const named = must(parseMeetingVoice(JSON.stringify({ stop: 't14', stop_text: 'Which reference?', pending: [{ id: 'p-2', kind: 'next', of: 't14' }],
+      voices: [{ label: 'S1', name: 'Ana', how: 'introduced' }, { label: 'S2', handle: 'ben', how: 'set' }, { label: 'S3', name: 'Dana', how: 'answered' }, { label: 'S4' }] }), 's1', recorder, 6))
+    expect(named).toMatchObject({ stopText: 'Which reference?', heard: ['Ana', '@ben', 'Dana?'] })
+    expect(proposalWords(must(named.pending[0], 'the next item'))).toBe('next item: t14')
     expect(parseMeetingVoice('not json', 's1', null, 0)).toBe(null)
     expect(must(parseMeetingVoice(null, 's1', recorder, 0)).pending).toEqual([])
     expect(must(parseMeetingVoice('{}', 's2', recorder, 1)).recording).toBe(false)
@@ -337,7 +341,8 @@ describe('the live meeting pane', () => {
     const { filled, fs, clock } = setUp(on)
     const session = '20261007-140000-meeting-2026-10-07-lab'
     const heartbeat = (elapsed: number, last: string): string => JSON.stringify({ session, kind: 'meeting', state: 'recording', elapsed, last, levels: { mic: -30 }, updated: new Date(2026, 9, 7, 14, 0, elapsed).toISOString() })
-    const view = (pending: object[], ended = false): string => JSON.stringify({ session, ended, stop: 'u12', digest: [{ text: 'Jana reran the ICA.', stop: 'u12' }], pending, ask: [{ label: 'S3', lines: 4, sample: 'I can take it' }] })
+    const view = (pending: object[], ended = false): string => JSON.stringify({ session, ended, stop: 'u12', stop_text: 'Re-run ICA on sub-07', digest: [{ text: 'Jana reran the ICA.', stop: 'u12' }], pending, ask: [{ label: 'S3', lines: 4, sample: 'I can take it' }],
+      voices: [{ label: 'S1', name: 'Ana Example', handle: 'ana', how: 'introduced' }, { label: 'S2', name: 'Dana', handle: null, how: 'answered' }, { label: 'S3', name: null, handle: null, how: null }] })
     await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
     await $.command.run({ command: 'neuroflow:meeting', args: '--live lab --record' } as never)
     fs.files[`${HOME}/.neuroflow/app/audio/live.json`] = heartbeat(1, '')
@@ -360,6 +365,9 @@ describe('the live meeting pane', () => {
     expect(drawn).toContain('  task: (what should it say?) → owner?')
     expect(drawn).toContain('? who is S3 — “I can take it” · type S3 = name')
     expect(drawn).toContain('· Jana reran the ICA.')
+    // the agenda follows the talk, and the people heard are named (a guess with ?)
+    expect(drawn).toContain('◉ talk now on: Re-run ICA on sub-07')
+    expect(drawn).toContain('HEARD Ana Example · Dana?')
     await ui.press({ key: 'nf-meeting-yes' })
     expect(filled).toEqual(['y p-1a2b3c4d5e'])
     // the recording ends; the final pass adds one found after the meeting

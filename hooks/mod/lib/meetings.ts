@@ -301,7 +301,6 @@ export const findMeetingFile = async (io: NfIo, dirs: readonly MeetingDir[], slu
   return best
 }
 
-/** The command `resolved` puts in the prompt for the tension under discussion: a decision note the person finishes. */
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
 const str = (value: unknown): string | null => (typeof value === 'string' && value.trim() !== '' ? value : null)
 
@@ -328,7 +327,7 @@ export const parseMeetingVoice = (viewText: string | null, session: string, reco
     const kind = str(p['kind'])
     return id === null || kind === null
       ? []
-      : [{ id, kind, text: str(p['text']) ?? '', owner: str(p['owner']), due: str(p['due']), final: p['final'] === true, missing: p['missing'] === 'text' }]
+      : [{ id, kind, text: str(p['text']) ?? (kind === 'next' ? (str(p['of']) ?? '') : ''), owner: str(p['owner']), due: str(p['due']), final: p['final'] === true, missing: p['missing'] === 'text' }]
   })
   return {
     session,
@@ -337,6 +336,11 @@ export const parseMeetingVoice = (viewText: string | null, session: string, reco
     last: recorder !== null && recorder.session === session ? recorder.last : '',
     ended: view['ended'] === true,
     stop: str(view['stop']),
+    stopText: str(view['stop_text']),
+    heard: (Array.isArray(view['voices']) ? view['voices'] : []).filter(isRecord).flatMap(v => {
+      const who = str(v['name']) ?? (str(v['handle']) !== null ? `@${String(v['handle'])}` : null)
+      return who === null ? [] : [v['how'] === 'answered' ? `${who}?` : who]
+    }),
     digest: (Array.isArray(view['digest']) ? view['digest'] : []).filter(isRecord).flatMap(d => (str(d['text']) === null ? [] : [String(d['text'])])),
     pending,
     ask: (Array.isArray(view['ask']) ? view['ask'] : []).filter(isRecord).flatMap(a => (str(a['label']) === null ? [] : [{ label: String(a['label']), sample: str(a['sample']) ?? '' }])),
@@ -353,4 +357,5 @@ export const proposalWords = (p: NfVoiceProposal): string => {
   return `${kind}${p.final ? ' (after the meeting)' : ''}: ${text}${who}${due}`
 }
 
+/** The command `resolved` puts in the prompt for the tension under discussion: a decision note the person finishes. */
 export const resolvedNote = (tension: string): string => `d: ${tension.replace(/\s+—\s+@[\w.-]+.*$/, '').trim()} — `

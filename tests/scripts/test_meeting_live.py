@@ -486,6 +486,58 @@ class RequestTest(unittest.TestCase):
         self.assertIn("Addressing: by name", ml.tick_input({}, lines, st))
         self.assertEqual(ml.proposal_line({"id": "p-1", "kind": "task", "text": "", "request": True}),
                          "[p-1] task (asked): (what should it say?) → owner?")
+        # a request still waiting for its words never shows its stop as the text (Claude could write a task "u12")
+        self.assertEqual(ml.proposal_line({"id": "p-2", "kind": "task", "text": None, "of": "u12", "request": True,
+                                           "missing": "text", "owner": "ana"}),
+                         "[p-2] task (asked): (what should it say?) → @ana")
+        self.assertEqual(ml.proposal_line({"id": "p-3", "kind": "next", "text": None, "of": "t14"}), "[p-3] next item: t14")
+
+    def test_the_view_says_where_the_talk_is_in_words(self) -> None:
+        # the terminal pane follows the talk: the stop the extractor read, with its words from the session's context
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "20261007-140000-meeting"
+            folder.mkdir()
+            (folder / "context.json").write_text(json.dumps({"stops": [{"id": "u12", "kind": "update", "text": "Re-run ICA"}]}), encoding="utf-8")
+            row = {"tick": 1, "at": "2026-10-07T14:01:00Z", "upto": 3, "stop": "u12", "digest": [], "proposals": [], "points": [],
+                   "question": {"addressed": False, "text": None, "lang": None}, "participants": []}
+            (folder / "extract.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
+            got = ml.view(folder)
+            self.assertEqual((got["stop"], got["stop_text"]), ("u12", "Re-run ICA"))
+            (folder / "context.json").unlink()
+            self.assertIsNone(ml.view(folder)["stop_text"], "no context: the id alone")
+
+    def test_profiles_only_from_a_hive_clone_whose_consents_can_be_read(self) -> None:
+        # a clone kept elsewhere (user.yaml local:) must not look like a hive without consents: that would delete
+        # every profile of the hive on this machine
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            clone = home / ".neuroflow" / "hives" / "lab"
+            self.assertIsNone(ml._hive_root(home, {"hive": "lab"}, "lab"), "no clone: no profile, none deleted")
+            clone.mkdir(parents=True)
+            self.assertIsNone(ml._hive_root(home, {"hive": "lab"}, "lab"), "a folder that is no clone")
+            (clone / ".git").mkdir()
+            self.assertEqual(ml._hive_root(home, {"hive": "lab"}, "lab"), clone)
+            elsewhere = home / "work" / "lab-hive"
+            elsewhere.mkdir(parents=True)
+            self.assertEqual(ml._hive_root(home, {"hive": "lab", "hive_root": str(elsewhere)}, "lab"), elsewhere)
+            self.assertIsNone(ml._hive_root(home, {"hive": "lab", "hive_root": str(home / "gone")}, "lab"))
+            self.assertIsNone(ml._hive_root(home, {"hive": "../x"}, "../x"))
+
+    def test_output_is_utf8_on_a_console_that_cannot_encode_it(self) -> None:
+        # Windows consoles (cp1250, cp1252) cannot encode → or ✓: a print must never end the follower or the extractor
+        import os
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {**os.environ, "PYTHONIOENCODING": "cp1252", "PYTHONUTF8": "0"}
+            out = subprocess.run([sys.executable, str(SCRIPTS / "meeting_live.py"), "settings", "--home", tmp],
+                                 capture_output=True, env=env, timeout=60)
+            self.assertEqual(out.returncode, 0, out.stderr.decode("utf-8", "replace"))
+            code = ("import importlib.util, sys; spec = importlib.util.spec_from_file_location('ml', sys.argv[1]); "
+                    "ml = importlib.util.module_from_spec(spec); spec.loader.exec_module(ml); ml._utf8_output(); "
+                    "print(ml.proposal_line({'id': 'p-1', 'kind': 'task', 'text': 'Žádost', 'owner': 'ana'})); print('✓ done')")
+            out = subprocess.run([sys.executable, "-c", code, str(SCRIPTS / "meeting_live.py")], capture_output=True, env=env, timeout=60)
+            self.assertEqual(out.returncode, 0, out.stderr.decode("utf-8", "replace"))
+            self.assertEqual(out.stdout.decode("utf-8").split(), ["[p-1]", "task:", "Žádost", "→", "@ana", "✓", "done"])
 
 
 class PeopleTest(unittest.TestCase):

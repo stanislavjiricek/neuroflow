@@ -123,9 +123,12 @@ export type NfMeetingVoice = {
   last: string
   /** The extractor has ended (after its final pass). */
   ended: boolean
-  /** The agenda stop the conversation is on, as the extractor read it. */
+  /** The agenda stop the conversation is on, as the extractor read it, and its words (from the meeting's agenda). */
   stop: string | null
+  stopText?: string | null
   digest: string[]
+  /** The people heard, by name: a guess ends in "?". */
+  heard?: string[]
   pending: NfVoiceProposal[]
   /** Voices heard often that nobody named: who is this? */
   ask: { label: string; sample: string }[]

@@ -63,15 +63,27 @@ const stampOf = async ($: EngineInterface, file: string): Promise<number> => {
   return own === 0 ? 0 : own + (await mtimeOf($, join(dirname(file), 'tensions.md')))
 }
 
+/** The recorder heartbeat last seen without a meeting in it (a recording of notes): read once, not each poll. */
+let idleStamp = ''
+
 /**
  * The meeting recorded by voice now (or last, while the pane is open): the recorder's heartbeat, and the extractor's
  * view read again only when it changed. Null when nothing was recorded.
  */
-const readVoice = async ($: EngineInterface, current: NfMeetingVoice | null): Promise<NfMeetingVoice | null> => {
+const readVoice = async ($: EngineInterface, current: NfMeetingVoice | null, home: string | null): Promise<NfMeetingVoice | null> => {
   const io = ioOf($)
-  const home = await io.home()
   if (!home) return current
-  const recorder = parseLive(await io.read(join(toSlash(home), ...LIVE_FILE)), await io.now())
+  const liveFile = join(toSlash(home), ...LIVE_FILE)
+  if (current === null) {
+    // nothing recorded yet: no heartbeat, or the same one as last time (a recording of notes), is no meeting — an
+    // idle pane costs one stat a poll
+    const mtime = (await $.fs.stat(liveFile).catch(() => null))?.mtimeMs
+    if (mtime === undefined) return null
+    const stamp = `${liveFile}@${mtime}`
+    if (mtime !== 0 && stamp === idleStamp) return null
+    idleStamp = stamp
+  }
+  const recorder = parseLive(await io.read(liveFile), await io.now())
   const session = recorder !== null && recorder.kind === 'meeting' ? recorder.session : (current?.session ?? null)
   if (session === null) return null
   const viewFile = join(toSlash(home), ...voiceFolder(session), 'view.json')
@@ -100,7 +112,7 @@ const voiceRuns = (voice: NfMeetingVoice | null | undefined): boolean => voice !
  * While the pane is open on this meeting: the file read again when it changed, the elapsed time redrawn each minute,
  * and a meeting recorded by voice followed every VOICE_POLL_MS.
  */
-const poll = ($: EngineInterface, file: string, every: number = LIVE_POLL_MS): void => {
+const poll = ($: EngineInterface, file: string, home: string | null, every: number = LIVE_POLL_MS, idle = 0): void => {
   $.clock.after(every, () => {
     void (async () => {
       const live = await read($, liveAtom)
@@ -108,14 +120,21 @@ const poll = ($: EngineInterface, file: string, every: number = LIVE_POLL_MS): v
       const mtime = await stampOf($, file)
       const minute = Math.floor((await $.clock.now()) / 60_000)
       // A file system that gives no mtime (0) is read each time.
-      if (mtime === 0 || mtime !== live.mtime) await reread($)
+      const changed = mtime === 0 || mtime !== live.mtime
+      if (changed) await reread($)
       else if (minute !== live.minute) await update($, liveAtom, current => (current === null ? null : { ...current, minute }))
-      const voice = await readVoice($, live.voice ?? null)
+      // no recording seen yet: looked for when the meeting file changed (the consent line comes first) and every
+      // third poll; once one runs, every VOICE_POLL_MS
+      if (live.voice == null && !changed && idle % 3 !== 0) {
+        poll($, file, home, LIVE_POLL_MS, idle + 1)
+        return
+      }
+      const voice = await readVoice($, live.voice ?? null, home)
       if (JSON.stringify(voice) !== JSON.stringify(live.voice ?? null)) {
         await update($, liveAtom, current => (current === null || current.file !== file ? current : { ...current, voice }))
       }
-      poll($, file, voiceRuns(voice) ? VOICE_POLL_MS : LIVE_POLL_MS)
-    })().catch(() => poll($, file))
+      poll($, file, home, voiceRuns(voice) ? VOICE_POLL_MS : LIVE_POLL_MS, voice == null ? idle + 1 : 0)
+    })().catch(() => poll($, file, home))
   })
 }
 
@@ -200,7 +219,8 @@ export const registerMeeting = (on: On, _opts: NfOptions): void => {
     await update($, liveAtom, () => meeting)
     // Beside the prompt, not holding the keys: the person's notes keep going to the capture.
     await $.ui.open({ id: MEETING_PANE, title: 'meeting', rows: paneRows('meeting', measuredRows()), columns: paneColumns('meeting') }).catch(() => undefined)
-    poll($, found.file)
+    // the home folder once, for the whole meeting: an idle poll then costs one stat
+    poll($, found.file, (await io.home()) ?? null)
     return next(e)
   }).catch(($, e, next) => next(e))
 
@@ -282,6 +302,9 @@ export const registerMeeting = (on: On, _opts: NfOptions): void => {
           {fit(head, width)}
         </Text>,
       ]
+      // the agenda follows the talk: where the conversation is now, as the extractor reads it
+      if (voice.stopText && voice.recording) rows.push(<Text wrap="truncate-end">{fit(`◉ talk now on: ${voice.stopText}`, width)}</Text>)
+      if ((voice.heard ?? []).length > 0) rows.push(<Text wrap="truncate-end">{fit(`HEARD ${(voice.heard ?? []).join(' · ')}`, width)}</Text>)
       const room = compact ? 2 : 5
       rows.push(<Box marginTop={gap}>{label('WAITING FOR YOUR YES', voice.pending.length)}</Box>)
       voice.pending.slice(0, room).forEach((p, index) =>
@@ -299,7 +322,7 @@ export const registerMeeting = (on: On, _opts: NfOptions): void => {
         rows.push(<Text wrap="truncate-end">{fit(`? who is ${ask.label} — “${ask.sample}” · type ${ask.label} = name`, width)}</Text>)
       }
       if (!compact && voice.digest.length > 0) {
-        rows.push(<Box marginTop={gap}>{label('HEARD', voice.digest.length)}</Box>)
+        rows.push(<Box marginTop={gap}>{label('DIGEST', voice.digest.length)}</Box>)
         for (const line of voice.digest.slice(-3)) rows.push(<Text dimColor wrap="truncate-end">{fit(`· ${line}`, width)}</Text>)
       }
       if (term) rows.push(<Text dimColor wrap="truncate-end">{rule(width)}</Text>)
