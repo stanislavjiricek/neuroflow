@@ -4,11 +4,11 @@ import type { On } from 'claude-code'
 import { describe, expect, mock, test } from 'claude-code/testing'
 
 import type { NfSnapshot } from '../../../types'
-import { LIVE_POLL_MS, MEETING_PANE } from '../features/meeting'
+import { LIVE_POLL_MS, MEETING_PANE, VOICE_POLL_MS } from '../features/meeting'
 import { bandItems } from '../features/views'
 import { VIEW_KEYS } from '../lib/keys'
 import type { TensionEntry } from '../lib/meetings'
-import { countToReport, currentTension, elapsed, flowieHandle, itemState, parseLiveMeeting, parseTension, reportFrom, resolvedNote, sectionWindow, tensionsFor } from '../lib/meetings'
+import { countToReport, currentTension, elapsed, flowieHandle, itemState, parseLiveMeeting, parseMeetingVoice, parseTension, proposalWords, reportFrom, resolvedNote, sectionWindow, tensionsFor } from '../lib/meetings'
 import { loadSnapshot } from '../lib/project'
 import { buttons, keyProblems, lines } from './drawn'
 import { fakeFs } from './fakefs'
@@ -195,6 +195,19 @@ describe('the live meeting, read from its file', () => {
     ])
   })
 
+  test('a recording by voice, read from the extractor\'s view and the recorder\'s heartbeat', () => {
+    const recorder = { session: 's1', kind: 'meeting', title: null, state: 'recording' as const, elapsed: 75, updated: NOW, level: -30, last: 'and Friday', segments: 9 }
+    const voice = must(parseMeetingVoice(JSON.stringify({ ended: false, stop: 'u1', digest: [{ text: 'a' }, { nope: 1 }],
+      pending: [{ id: 'p-1', kind: 'task', text: 'x', owner: null }, { kind: 'task' }], ask: [{ label: 'S2', sample: 'hi' }] }), 's1', recorder, 5))
+    expect(voice).toMatchObject({ recording: true, elapsed: 75, last: 'and Friday', stop: 'u1', digest: ['a'], ask: [{ label: 'S2', sample: 'hi' }], mtime: 5 })
+    expect(voice.pending).toEqual([{ id: 'p-1', kind: 'task', text: 'x', owner: null, due: null, final: false, missing: false }])
+    expect(parseMeetingVoice('not json', 's1', null, 0)).toBe(null)
+    expect(must(parseMeetingVoice(null, 's1', recorder, 0)).pending).toEqual([])
+    expect(must(parseMeetingVoice('{}', 's2', recorder, 1)).recording).toBe(false)
+    expect(proposalWords({ id: 'p', kind: 'next', text: '', owner: null, due: null, final: false, missing: false })).toBe('next item: ')
+    expect(proposalWords({ id: 'p', kind: 'decision', text: 'Keep it', owner: null, due: null, final: true, missing: false })).toBe('decision (after the meeting): Keep it')
+  })
+
   test('marks, windows and the clock', () => {
     expect([itemState(0, 1), itemState(1, 1), itemState(2, 1)].map(state => `${state.glyph} ${state.word}`)).toEqual(['● reported', '▸ now', '○ not yet'])
     const window = sectionWindow(['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'], 0, 6, 3)
@@ -317,6 +330,45 @@ describe('the live meeting pane', () => {
     await ui.press({ key: 'nf-meeting-close' })
     expect(closed).toEqual([MEETING_PANE])
     expect(lines(await ui.drawn())[0]).toContain('No meeting is running')
+    await ui.unmount()
+  })
+
+  test('a meeting recorded by voice: the pane follows it on its own, and yes puts the answer in the prompt (#303)', { options: { runtime: 'observe' } }, async ($, on) => {
+    const { filled, fs, clock } = setUp(on)
+    const session = '20261007-140000-meeting-2026-10-07-lab'
+    const heartbeat = (elapsed: number, last: string): string => JSON.stringify({ session, kind: 'meeting', state: 'recording', elapsed, last, levels: { mic: -30 }, updated: new Date(2026, 9, 7, 14, 0, elapsed).toISOString() })
+    const view = (pending: object[], ended = false): string => JSON.stringify({ session, ended, stop: 'u12', digest: [{ text: 'Jana reran the ICA.', stop: 'u12' }], pending, ask: [{ label: 'S3', lines: 4, sample: 'I can take it' }] })
+    await $.session.start({ cwd: ROOT, surface: 'terminal', isInteractive: true })
+    await $.command.run({ command: 'neuroflow:meeting', args: '--live lab --record' } as never)
+    fs.files[`${HOME}/.neuroflow/app/audio/live.json`] = heartbeat(1, '')
+    await clock.advance(LIVE_POLL_MS)
+    const ui = await $.ui.mount(pane(120) as never)
+    let drawn = lines(await ui.drawn())
+    expect(drawn).toContain('● REC 0:01 · listening')
+    expect(drawn).toContain('WAITING FOR YOUR YES 0')
+    // the extractor proposes: the pane shows it within a second, without anyone typing
+    fs.files[`${HOME}/.neuroflow/app/audio/live.json`] = heartbeat(14, 'so Ana sends the table')
+    fs.files[`${HOME}/.neuroflow/app/audio/${session}/view.json`] = view([
+      { id: 'p-1a2b3c4d5e', kind: 'task', text: 'Send the QC table', owner: 'ana', due: '2026-10-09' },
+      { id: 'p-2b3c4d5e6f', kind: 'task', text: '', missing: 'text', request: true },
+    ])
+    await clock.advance(VOICE_POLL_MS)
+    drawn = lines(await ui.drawn())
+    expect(drawn).toContain('● REC 0:14 · “so Ana sends the table”')
+    expect(drawn).toContain('WAITING FOR YOUR YES 2')
+    expect(drawn).toContain('▸ task: Send the QC table → @ana due:2026-10-09')
+    expect(drawn).toContain('  task: (what should it say?) → owner?')
+    expect(drawn).toContain('? who is S3 — “I can take it” · type S3 = name')
+    expect(drawn).toContain('· Jana reran the ICA.')
+    await ui.press({ key: 'nf-meeting-yes' })
+    expect(filled).toEqual(['y p-1a2b3c4d5e'])
+    // the recording ends; the final pass adds one found after the meeting
+    delete fs.files[`${HOME}/.neuroflow/app/audio/live.json`]
+    fs.files[`${HOME}/.neuroflow/app/audio/${session}/view.json`] = view([{ id: 'p-3c4d5e6f7a', kind: 'decision', text: 'Keep the 0.1 Hz high-pass', final: true }], true)
+    await clock.advance(VOICE_POLL_MS)
+    drawn = lines(await ui.drawn())
+    expect(drawn).toContain('○ recording ended · 1 waiting')
+    expect(drawn).toContain('▸ decision (after the meeting): Keep the 0.1 Hz high-pass')
     await ui.unmount()
   })
 

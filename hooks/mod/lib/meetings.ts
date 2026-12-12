@@ -1,7 +1,7 @@
 // Meetings as the band and the live-meeting pane read them (skills/phase-meeting): the meetings/ folders of every
 // level, how many items wait to be reported at the next meeting, and a running meeting's agenda, notes, new tasks and
 // decisions. Pure, or reading through an NfIo: the mod reads meeting and task files, never writes them.
-import type { NfCard, NfLiveMeetingView, NfMeeting, NfTaskLevel, NfTaskView } from '../../../types'
+import type { NfCard, NfLiveMeetingView, NfLiveRecording, NfMeeting, NfMeetingVoice, NfTaskLevel, NfTaskView, NfVoiceProposal } from '../../../types'
 import { asList, asString, parseYamlSubset, splitFrontmatter } from './frontmatter'
 import type { NfIo } from './io'
 import { isoDate } from './memory'
@@ -302,4 +302,55 @@ export const findMeetingFile = async (io: NfIo, dirs: readonly MeetingDir[], slu
 }
 
 /** The command `resolved` puts in the prompt for the tension under discussion: a decision note the person finishes. */
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
+const str = (value: unknown): string | null => (typeof value === 'string' && value.trim() !== '' ? value : null)
+
+/** A terminal meeting recording's folder, relative to the home folder (meeting_audio.py, meeting_live.py). */
+export const voiceFolder = (session: string): string[] => ['.neuroflow', 'app', 'audio', session]
+
+/**
+ * A terminal meeting recording as the pane shows it, from the extractor's view.json (meeting_live.py write_view) and
+ * the recorder's heartbeat (null when it is not recording); null when the view is missing or not JSON.
+ */
+export const parseMeetingVoice = (viewText: string | null, session: string, recorder: NfLiveRecording | null, mtime: number): NfMeetingVoice | null => {
+  let raw: unknown = null
+  if (viewText !== null) {
+    try {
+      raw = JSON.parse(viewText)
+    } catch {
+      raw = null
+    }
+  }
+  if (!isRecord(raw) && recorder === null) return null
+  const view = isRecord(raw) ? raw : {}
+  const pending: NfVoiceProposal[] = (Array.isArray(view['pending']) ? view['pending'] : []).filter(isRecord).flatMap(p => {
+    const id = str(p['id'])
+    const kind = str(p['kind'])
+    return id === null || kind === null
+      ? []
+      : [{ id, kind, text: str(p['text']) ?? '', owner: str(p['owner']), due: str(p['due']), final: p['final'] === true, missing: p['missing'] === 'text' }]
+  })
+  return {
+    session,
+    recording: recorder !== null && recorder.session === session,
+    elapsed: recorder !== null && recorder.session === session ? recorder.elapsed : 0,
+    last: recorder !== null && recorder.session === session ? recorder.last : '',
+    ended: view['ended'] === true,
+    stop: str(view['stop']),
+    digest: (Array.isArray(view['digest']) ? view['digest'] : []).filter(isRecord).flatMap(d => (str(d['text']) === null ? [] : [String(d['text'])])),
+    pending,
+    ask: (Array.isArray(view['ask']) ? view['ask'] : []).filter(isRecord).flatMap(a => (str(a['label']) === null ? [] : [{ label: String(a['label']), sample: str(a['sample']) ?? '' }])),
+    mtime,
+  }
+}
+
+/** One waiting proposal as the pane writes it: `task: text → @owner due:…`, marked when found after the meeting. */
+export const proposalWords = (p: NfVoiceProposal): string => {
+  const kind = p.kind === 'next' ? 'next item' : p.kind
+  const text = p.missing ? '(what should it say?)' : p.text
+  const who = p.kind === 'task' ? (p.owner ? ` → @${p.owner}` : ' → owner?') : ''
+  const due = p.due ? ` due:${p.due}` : ''
+  return `${kind}${p.final ? ' (after the meeting)' : ''}: ${text}${who}${due}`
+}
+
 export const resolvedNote = (tension: string): string => `d: ${tension.replace(/\s+—\s+@[\w.-]+.*$/, '').trim()} — `

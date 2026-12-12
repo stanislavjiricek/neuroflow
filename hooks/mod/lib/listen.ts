@@ -65,6 +65,7 @@ export const parseListen = (text: string | null, now: number): NfListenState | n
     follow: raw['follow'] === true,
     micSilent: raw['mic'] === 'silent',
     speak: raw['speak'] !== 'off',
+    context: raw['wake'] === 'context',
     at,
   }
 }
@@ -135,11 +136,14 @@ const WORDS: Record<string, string> = {
   listening: 'listening',
   hearing: 'hearing you',
   reading: 'reading what you said',
-  speaking: 'speaking · say neuroflow to stop',
+  speaking: 'speaking · speak to stop it',
   paused: 'paused',
 }
 
 export type ListenBand = { mark: string; head: string; rest: string; isMine: boolean }
+
+/** What differs from the defaults, on the band: no voice, no name needed. */
+const flags = (s: NfListenState): string => `${s.speak ? '' : ' · no voice'}${s.context ? ' · no name needed' : ''}`
 
 /**
  * The band's line. In the session the words go to: the pulse, `neuroflow live · focus · listening`, a level bar,
@@ -150,13 +154,13 @@ export const listenBand = (s: NfListenState, me: string | null, frame: number, c
   const isMine = me !== null && s.target?.session === me
   if (!isMine) {
     const where = s.target === null ? 'paused · no Claude terminal in front' : `→ ${s.target.folder || 'another session'}`
-    return { mark: '○', head: `neuroflow live · ${s.mode}${s.speak ? '' : ' · no voice'}`, rest: where, isMine }
+    return { mark: '○', head: `neuroflow live · ${s.mode}${flags(s)}`, rest: where, isMine }
   }
   const moving = (s.state === 'listening' || s.state === 'hearing') && !s.micSilent
   const mark = s.micSilent && s.state === 'listening' ? '⚠' : moving ? PULSE[frame % PULSE.length]! : '◉'
   const silent = s.micSilent && (s.state === 'listening' || s.state === 'hearing')
   const word = silent ? 'microphone silent — muted in the system?' : s.state === 'listening' && s.follow ? 'go on' : (WORDS[s.state] ?? s.state)
-  const head = `neuroflow live · ${s.mode}${s.speak ? '' : ' · no voice'} · ${word}`
+  const head = `neuroflow live · ${s.mode}${flags(s)} · ${word}`
   const meter = moving ? `  ${levelBar(s.level)}` : ''
   const words = s.state === 'reading' && s.said ? `“${s.said}”` : s.sent ? `→ “${s.sent}”` : ''
   const room = columns - mark.length - head.length - meter.length - 6
@@ -166,7 +170,7 @@ export const listenBand = (s: NfListenState, me: string | null, frame: number, c
 
 // ── /neuroflow:live in code ──────────────────────────────────────────────────────────────────────
 
-export type LiveMode = 'start' | 'focus' | 'global' | 'stop' | 'status' | 'voice-on' | 'voice-off'
+export type LiveMode = 'start' | 'focus' | 'global' | 'stop' | 'status' | 'voice-on' | 'voice-off' | 'wake-name' | 'wake-context'
 
 /** The modes the mod answers itself; null hands the command to the prose (--setup, anything else). */
 export const liveMode = (args: string): LiveMode | null => {
@@ -174,6 +178,8 @@ export const liveMode = (args: string): LiveMode | null => {
   if (flag === '') return 'start'
   const voice = /^--voice\s+(on|off)$/.exec(flag)
   if (voice !== null) return voice[1] === 'on' ? 'voice-on' : 'voice-off'
+  const wake = /^--wake\s+(name|context)$/.exec(flag)
+  if (wake !== null) return wake[1] === 'name' ? 'wake-name' : 'wake-context'
   const match = /^--(focus|global|stop|status)$/.exec(flag)
   return match === null ? null : (match[1] as LiveMode)
 }
@@ -183,7 +189,8 @@ export const liveArgs = (mode: LiveMode): string[] =>
   mode === 'start' ? ['start', '--json']
     : mode === 'focus' || mode === 'global' ? ['start', '--mode', mode, '--json']
       : mode === 'voice-on' || mode === 'voice-off' ? ['voice', mode === 'voice-on' ? 'on' : 'off', '--json']
-        : [mode, '--json']
+        : mode === 'wake-name' || mode === 'wake-context' ? ['wake', mode === 'wake-name' ? 'name' : 'context', '--json']
+          : [mode, '--json']
 
 /** The one line /neuroflow:live answers with: a glyph and a word for each state, and the fix when something is missing. */
 export const liveAnswer = (mode: LiveMode, run: ScriptRun): string => {
@@ -197,6 +204,12 @@ export const liveAnswer = (mode: LiveMode, run: ScriptRun): string => {
       return mode === 'voice-off'
         ? '✔ neuroflow live: answers only on screen, no voice — /neuroflow:live --voice on reads them aloud again'
         : '✔ neuroflow live: answers read aloud again — /neuroflow:live --voice off keeps them on screen only'
+    }
+  } else if (mode === 'wake-name' || mode === 'wake-context') {
+    if (run.exitCode === 0) {
+      return mode === 'wake-context'
+        ? '✔ neuroflow live: no name needed — it takes what is plainly meant for Claude; /neuroflow:live --wake name asks for the name again'
+        : '✔ neuroflow live: say neuroflow first — /neuroflow:live --wake context needs no name'
     }
   } else if (mode === 'stop') {
     if (run.exitCode === 0) return '✔ neuroflow live stopped'

@@ -837,10 +837,8 @@ def claude_argv(model: str = "haiku", claude: str | None = None, system: str | N
 
 
 def default_spawn(argv: list[str], cwd: Path | None = None):
-    # NEUROFLOW_LIVE_CHILD: this session is one of live's own readers — the neuroflow mod stays out of it
-    env = {**os.environ, "NEUROFLOW_LIVE_CHILD": "1"}
     return subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
-                            encoding="utf-8", errors="replace", bufsize=1, cwd=str(cwd) if cwd else None, env=env)
+                            encoding="utf-8", errors="replace", bufsize=1, cwd=str(cwd) if cwd else None)
 
 
 class ClaudeSession:

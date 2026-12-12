@@ -156,7 +156,8 @@ export const registerListen = (on: On, opts: NfOptions): void => {
     if (mode === null) return next(e)
     const cwd = toSlash(await $.session.cwd())
     const timeoutMs = mode === 'focus' || mode === 'global' ? LISTEN_TIMEOUT_MS.start
-      : mode === 'voice-on' || mode === 'voice-off' ? LISTEN_TIMEOUT_MS.mode : LISTEN_TIMEOUT_MS[mode]
+      : mode === 'voice-on' || mode === 'voice-off' || mode === 'wake-name' || mode === 'wake-context' ? LISTEN_TIMEOUT_MS.mode
+        : LISTEN_TIMEOUT_MS[mode]
     const run = await runScript(ioOf($), LISTEN_SCRIPT, liveArgs(mode), { cwd, timeoutMs })
     if (mode === 'start' || mode === 'focus' || mode === 'global') await startChain($).catch(() => undefined)
     return { text: liveAnswer(mode, run) }

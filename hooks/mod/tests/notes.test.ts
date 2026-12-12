@@ -66,4 +66,32 @@ describe('zero-turn capture in a session', () => {
     await $.prompt.submit({ text: 'done', origin: { kind: 'composer' } } as never)
     expect(reached).toEqual(['done'])
   })
+
+  test('while a meeting is recorded by voice, answers to its proposals go to the model, not the notes (#303)', { options: { runtime: 'observe' } }, async ($, on) => {
+    const meeting = `${root}/.neuroflow/meetings/lab.md`
+    const now = new Date(2026, 9, 7, 14, 30).getTime()
+    const fs = fakeFs(on, setup({
+      [`${root}/.neuroflow/project_config.md`]: '---\nnf_schema: 1\nactive_phase: data\n---\n',
+      [`${root}/.neuroflow/notes/.capturing`]: '.neuroflow/meetings/lab.md#Notes\n',
+      [meeting]: '# Lab\n\n## Notes\n\n## Actions\n',
+    }), root)
+    mock.env(on, { HOME: '/home/me' })
+    mock.clock(on, { now })
+    on('session.start', ($, e) => ({ cwd: e.cwd }))
+    const reached: string[] = []
+    on('prompt.submit', ($, e) => {
+      reached.push(e.text)
+      return { text: e.text }
+    })
+    await $.session.start({ cwd: root, surface: 'terminal', isInteractive: true })
+    // no recording: a bare y is a note; an answer naming its proposal always goes through
+    await $.prompt.submit({ text: 'y', origin: { kind: 'composer' } } as never)
+    await $.prompt.submit({ text: 'y p-1a2b3c4d5e', origin: { kind: 'composer' } } as never)
+    expect(reached).toEqual(['y p-1a2b3c4d5e'])
+    fs.files['/home/me/.neuroflow/app/audio/live.json'] = JSON.stringify({ session: '20261007-143000-meeting-lab', kind: 'meeting', updated: new Date(now).toISOString(), elapsed: 30 })
+    for (const text of ['n', 'stop', '? when is the deadline', 'S2 = Dana', 'S3 != Robert']) await $.prompt.submit({ text, origin: { kind: 'composer' } } as never)
+    await $.prompt.submit({ text: 'we keep the old filter', origin: { kind: 'composer' } } as never)
+    expect(reached).toEqual(['y p-1a2b3c4d5e', 'n', 'stop', '? when is the deadline', 'S2 = Dana', 'S3 != Robert'])
+    expect(fs.files[meeting]).toBe('# Lab\n\n## Notes\n[14:30] y\n[14:30] we keep the old filter\n\n## Actions\n')
+  })
 })

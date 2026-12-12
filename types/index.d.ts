@@ -95,6 +95,42 @@ export type NfLiveMeeting = {
   /** The minute last drawn, so the elapsed time is redrawn once a minute. */
   minute: number
   view: NfLiveMeetingView
+  /** The meeting recorded by voice in the terminal, when one runs or ran while the pane was open (#303). */
+  voice?: NfMeetingVoice | null
+}
+
+/** One proposal of a terminal meeting recording waiting for a yes (meeting_live.py view.json `pending`). */
+export type NfVoiceProposal = {
+  id: string
+  kind: string
+  text: string
+  owner: string | null
+  due: string | null
+  /** Found by the final pass over the whole transcript, after the meeting. */
+  final: boolean
+  /** A request said to neuroflow whose content was not said yet. */
+  missing: boolean
+}
+
+/** A terminal meeting recording, as the meeting pane shows it: the recorder (live.json) and the extractor (view.json). */
+export type NfMeetingVoice = {
+  session: string
+  /** The recorder's heartbeat is fresh. */
+  recording: boolean
+  /** Seconds recorded. */
+  elapsed: number
+  /** The last words heard. */
+  last: string
+  /** The extractor has ended (after its final pass). */
+  ended: boolean
+  /** The agenda stop the conversation is on, as the extractor read it. */
+  stop: string | null
+  digest: string[]
+  pending: NfVoiceProposal[]
+  /** Voices heard often that nobody named: who is this? */
+  ask: { label: string; sample: string }[]
+  /** view.json's mtime when it was read: a change is read again. */
+  mtime: number
 }
 
 /** A terminal recording in progress (meeting_audio.py record → ~/.neuroflow/app/audio/live.json), for the band. */
@@ -139,6 +175,8 @@ export type NfListenState = {
   micSilent: boolean
   /** Answers are read aloud; false: only shown in the session (/neuroflow:live --voice off). */
   speak: boolean
+  /** No name needed: the reader takes what is plainly meant for Claude (/neuroflow:live --wake context). */
+  context: boolean
   /** When the file was written, ms since the epoch. */
   at: number
 }
