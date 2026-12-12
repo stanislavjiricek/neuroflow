@@ -1440,7 +1440,7 @@ class Answerer:
 TERMINAL_INTENTS = ("prompt", "summon", "stop", "mode", "voice", "off", "none")
 TERMINAL_MODES = ("wake", "context", "follow")
 LISTEN_MODES = ("focus", "global")
-MAX_PROMPT = 2000
+MAX_PROMPT = 4000
 PROMPT_SYSTEM = """You are neuroflow live in the terminal. The person speaks, and you turn what they said into the
 prompt they would have typed into Claude Code. Each message gives what was just said (transcribed on their machine,
 so words may be misheard; any language, or several mixed), the mode, and the context: the Claude Code sessions open
@@ -1487,7 +1487,7 @@ Rules:
 
 
 def prompt_input(text: str, mode: str, context: dict) -> str:
-    return json.dumps({"mode": mode, "said": (text or "")[:1200], "context": context}, ensure_ascii=False)
+    return json.dumps({"mode": mode, "said": (text or "")[:4000], "context": context}, ensure_ascii=False)
 
 
 def parse_prompt(answer_text: str | None, context: dict, mode: str) -> dict:

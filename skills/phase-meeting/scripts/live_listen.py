@@ -80,6 +80,7 @@ MAX_UTTERANCE_S = 20.0
 PAD_S = 0.25  # audio kept before and after an utterance, so its first and last sounds are heard
 TICK_S = 0.25
 ECHO_AFTER_S = 1.5  # an utterance this soon after the voice stopped may still be its echo
+JOIN_WAIT_S = 2.5  # a piece held because the person spoke on is read alone after this long with nothing more said
 RECENT = 3  # prompts sent by voice, given to the reader as context
 START_WAIT_S = 20.0  # the models load before the listener says it listens
 STOP_WAIT_S = 5.0
@@ -601,6 +602,9 @@ class Listener:
         self.voice_ended = 0.0
         self.ended: str | None = None
         self.last_alive = clock()
+        # a long prompt said with pauses arrives in pieces: while the person speaks on, a piece is held here and the
+        # next one joins it, so the whole request is read and sent once
+        self.held: dict | None = None
         self.work: queue.Queue = queue.Queue()
         self.busy = False
         self.lock = threading.Lock()
@@ -668,6 +672,10 @@ class Listener:
             ask = self.waiting.pop(reply["id"], None)
             if ask is not None and reply.get("reason") in (None, "answer"):
                 self.work.put(("reply", reply["text"], ask.get("lang")))
+        held = self.held
+        if held is not None and not held["flushing"] and not self.continuing() and self.clock() - held["at"] > JOIN_WAIT_S:
+            held["flushing"] = True  # nothing more came: the held piece is read on its own
+            self.work.put(("flush", None, None))
         if self.voice.speaking:
             self.set_state("speaking")
         elif self.state == "speaking":
@@ -690,6 +698,19 @@ class Listener:
         elif self.state == "hearing" and not getattr(self.segmenter, "in_speech", False):
             self.set_state("listening")
 
+    def continuing(self) -> bool:
+        """Whether the person speaks on: words in progress, or a piece already waiting to be read."""
+        if getattr(self.segmenter, "in_speech", False):
+            return True
+        with self.work.mutex:
+            return any(item is not None and item[0] == "utterance" for item in self.work.queue)
+
+    def hold(self, text: str, named: bool, follow: bool) -> dict:
+        self.held = {"text": text, "named": named, "follow": follow, "at": self.clock(), "flushing": False}
+        self.said = text
+        self.set_state("hearing")
+        return {"intent": "held", "said": text}
+
     def context(self, target: dict | None) -> dict:
         sessions = [{k: s[k] for k in ("n", "folder", "focused", "default")} for s in numbered(self.sessions, target)]
         return {"sessions": sessions, "recent": self.recent[-RECENT:], "commands": commands(),
@@ -697,29 +718,40 @@ class Listener:
 
     def handle(self, utterance) -> dict | None:
         """One utterance, start to end: what it said, whether it was for neuroflow, and what was sent. Returns what
-        happened (tests read it), or None when nothing did."""
-        text, lang = self.recognize(utterance)
-        text = (text or "").strip()
+        happened (tests read it), or None when nothing did. `None` reads the piece held so far on its own."""
+        held, self.held = self.held, None
+        if utterance is None:
+            if held is None:
+                return None
+            text, lang, began, now, speaking = "", None, held["at"], self.clock(), False
+        else:
+            text, lang = self.recognize(utterance)
+            text = (text or "").strip()
+            now = self.clock()
+            began = now - len(utterance) / RATE - PAUSE_S  # when the person started saying it
+            speaking = self.voice.speaking
+            if text and (speaking or now - self.voice_ended < ECHO_AFTER_S) and self.voice.text and is_echo(text, self.voice.text):
+                text = ""
+        if held is not None:
+            # the rest of a request said with a pause: one prompt, as it was meant
+            text = f"{held['text']} {text}".strip()
         if not text:
             return None
-        now = self.clock()
-        began = now - len(utterance) / RATE - PAUSE_S  # when the person started saying it
-        speaking = self.voice.speaking
-        if (speaking or now - self.voice_ended < ECHO_AFTER_S) and self.voice.text and is_echo(text, self.voice.text):
-            return None
-        named = ml.wake_match(text)
+        named = ml.wake_match(text) or (held is not None and held["named"])
         context = self.wake == "context"
         if speaking and (named or not context or len(ml.fold(text).split()) >= 3):
             self.voice.stop()  # the person speaks over the voice: it stops at once (a short "mhm" does not, in context)
             self.voice_ended = now
         elif speaking:
             return None  # a backchannel over the voice: neither for neuroflow nor a stop
-        follow = began < self.follow_until
+        follow = began < self.follow_until or (held is not None and held["follow"])
         if not named and not follow and not context:
             return None  # not for neuroflow: never shown, never sent
         target = pick_target(self.sessions, self.mode)
         if target is None:
             return None
+        if utterance is not None and self.continuing():
+            return self.hold(text, named, follow)  # the person speaks on: read it whole when they stop
         self.said = text
         if named and name_alone(text):
             self.follow_until = self.clock() + FOLLOW_S
@@ -733,6 +765,10 @@ class Listener:
         result = {"intent": intent, "said": text}
         if read.get("error"):
             result["error"] = read["error"]
+            # never what was said: only that the reader failed, so a request that did nothing is explained
+            log(self.home, f"reader: {str(read['error'])[:200]}")
+        if intent in ("prompt", "none") and self.continuing():
+            return self.hold(text, named, follow)  # more came while it was read: read the whole request once
         if intent == "prompt":
             to = read.get("to")
             chosen = next((s for s in numbered(self.sessions, target) if s["n"] == to), None) if to else None
@@ -741,7 +777,8 @@ class Listener:
             self.waiting[item["id"]] = {"lang": read.get("lang") or lang or None, "session": session}
             self.recent = (self.recent + [read["prompt"]])[-RECENT:]
             self.sent = read["prompt"]
-            self.follow_until = 0.0
+            # what is said right after needs no name: the rest of the request, or a correction of it
+            self.follow_until = self.clock() + FOLLOW_S
             result.update(prompt=read["prompt"], session=session, id=item["id"])
         elif intent == "stop":
             self.voice.stop()
@@ -791,6 +828,9 @@ class Listener:
             try:
                 if kind == "utterance":
                     self.handle(payload)
+                elif kind == "flush":
+                    if self.held is not None and self.held["flushing"]:
+                        self.handle(None)
                 else:
                     self.speak_reply(payload, lang)
             except Exception as exc:  # noqa: BLE001 — one bad utterance never ends the listener
