@@ -1493,17 +1493,22 @@ Rules:
   part of them: never drop them as unclear, make the prompt from them (below). When what follows the name is a
   statement instead (we did, it is, that was: "neuroflow, we sorted that out yesterday"), it is a mention: addressed
   false. The name alone, called with nothing asked yet ("neuroflow?", "hey neuroflow, um"): intent summon.
-- Mode "context": the person speaks to neuroflow without its name (they chose so on this machine). addressed is
-  true only when the words are clearly meant for Claude: an instruction or a question as they would type it (a task, a
-  change, a command, a question about the work). Talk with someone else in the room, a phone call, reading aloud,
-  thinking aloud, half a sentence: addressed false and intent none. A remark, an opinion or a complaint with no
-  request or question in it ("that is an interesting plot", "the reviewer missed the point") is not a prompt either;
-  nor are words that call a person by name ("Dana, will you join us for lunch?") — they are for that person — or a
-  question about the room and the things at hand ("where is the mouse again?"): Claude answers about the work.
-  When unsure: addressed false. Words that start by calling the name are judged as in mode "wake". Words that begin
-  by naming a listed session or its folder are said to Claude: an instruction whose verb the recogniser heard in
-  another person or tense ("paper project, they check the citations") is that instruction. When the words mix talk that is not for Claude (a remark, something
-  read aloud) with a clear request for it, the request is addressed and the prompt holds only the request.
+- Mode "context": the person speaks to neuroflow without its name (they chose so on this machine), and the room's other
+  talk is heard too. addressed is true only when the words are clearly meant for Claude: an instruction or a question
+  as they would type it (a task, a change, a command, a question about the work or the project). Not for Claude
+  (addressed false, intent none), even when it is a question or a request:
+  - words to someone else: a person called by their name ("Peter, can you pass me the charger?", "Dana, can you
+    finish the abstract by Friday?"), a phone call, small talk;
+  - a question about the room, people or things at hand ("where is the mouse?", "do you know when the technician
+    comes?");
+  - a remark, an opinion or a complaint with no request in it ("that is an interesting plot", "the reviewer missed
+    the point");
+  - reading aloud, thinking aloud, half a sentence.
+  When unsure: addressed false. Words that start by calling neuroflow itself ("neuroflow, ...") are judged as in mode
+  "wake". Words that begin by naming a listed session or its folder are said to Claude: an instruction whose verb the
+  recogniser heard in another person or tense ("paper project, they check the citations") is that instruction. When
+  the words mix talk not for Claude with a clear request for it, the request is addressed and the prompt holds only
+  that request.
 - Mode "follow": neuroflow just answered the person or was called by name, so what they say now is for neuroflow,
   unless it is plainly said to someone else in the room (then addressed false and intent none).
 - prompt: anything to ask Claude or have it do: a question, a task, a change, a command. Write the prompt as the
