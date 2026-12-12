@@ -797,7 +797,7 @@ def post_voice_profile(app, ctx, query, body) -> dict:
 
 # ── neuroflow live: spoken commands and the voice ───────────────────────────────────────────────
 
-_readers: dict[int, object] = {}
+_readers: dict[tuple, object] = {}
 _speakers: dict[int, object] = {}
 _answerers: dict[tuple[int, str], object] = {}
 MAX_CLIP_S = 15.0
@@ -808,10 +808,11 @@ NEAR_DAYS = 14  # a series' dates this far ahead are offered to "start the meeti
 def reader(app):
     """One command-reading session per app (meeting_live.CommandReader): each command read alone by a process
     booted while the one before answered (FRESH), so an earlier command never colours the next."""
-    key = id(app)
+    lib = ml()
+    model = lib.settings(app.home)["reader"] if MEETING_MODEL == "haiku" else MEETING_MODEL
+    key = (id(app), model)  # a changed setting takes a reader of its own
     if key not in _readers:
-        lib = ml()
-        argv = lib.claude_argv(MEETING_MODEL, getattr(app, "claude", None), system=lib.COMMAND_SYSTEM)
+        argv = lib.claude_argv(model, getattr(app, "claude", None), system=lib.COMMAND_SYSTEM)
         _readers[key] = lib.CommandReader(lib.ClaudeSession(argv, SPAWN or lib.default_spawn, cwd=app.home,
                                                             restart_every=lib.FRESH))
     return _readers[key]

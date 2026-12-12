@@ -20,7 +20,8 @@ sentences — or, with `--voice off`, only shown in the session as any answer is
 follow-up needs no name. A long request said with pauses is read and sent once, when you stop. With `--wake context`
 no name is needed at all: the reader takes what is plainly meant for Claude and lets the rest of the room's talk go.
 "neuroflow, stop" stops the turn and the voice; speaking over the voice stops it — with `--wake context` a short
-"mhm" does not, the name or a sentence does.
+"mhm" does not, the name or a sentence does. The reader's model is this machine's `reader` setting (default sonnet;
+`meeting_live.py settings --set reader=haiku` for a cheaper one).
 
 The skill that owns the scripts is `neuroflow:phase-meeting` (its **neuroflow live in the terminal** section). In what
 follows, `<listen>` means `python <phase-meeting skill base dir>/scripts/live_listen.py`.

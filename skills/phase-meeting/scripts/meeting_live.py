@@ -112,8 +112,10 @@ FINAL_WINDOW_CHARS = 24000  # the final pass reads the transcript in parts this 
 FINAL_KINDS = ("task", "decision", "tension", "outcome", "update")
 
 # This machine's voice settings, in neuroflow live's config file (live_listen.py keeps its own keys there too).
+# reader: the model that reads what is said to neuroflow (/live, the app's voice commands) — it judges, alone, whether
+# words were meant for Claude, so it is the stronger one; model: the meeting extractor's, read many times a minute
 SETTINGS_DEFAULTS = {"speak": "on", "wake": "name", "final": "on", "follow": "on", "model": "haiku",
-                     "final_model": "sonnet"}
+                     "final_model": "sonnet", "reader": "sonnet"}
 SETTINGS_CHOICES = {"speak": ("on", "off"), "wake": ("name", "context"), "final": ("on", "off"),
                     "follow": ("on", "off")}
 MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.:_\-\[\]]{1,80}$")  # an alias (haiku) or a model id
@@ -229,7 +231,7 @@ def settings(home: Path | None = None) -> dict:
     for key, choices in SETTINGS_CHOICES.items():
         if raw.get(key) in choices:
             out[key] = raw[key]
-    for key in ("model", "final_model"):
+    for key in ("model", "final_model", "reader"):
         if isinstance(raw.get(key), str) and MODEL_RE.match(raw[key].strip()):
             out[key] = raw[key].strip()
     return out
@@ -1468,7 +1470,7 @@ class Answerer:
 # ── neuroflow live in the terminal: what was said, as the prompt the person would type ──────────
 
 TERMINAL_INTENTS = ("prompt", "summon", "stop", "mode", "voice", "off", "none")
-TERMINAL_MODES = ("wake", "context", "follow")
+TERMINAL_MODES = ("wake", "context", "follow", "maybe")
 LISTEN_MODES = ("focus", "global")
 MAX_PROMPT = 4000
 PROMPT_SYSTEM = """You are neuroflow live in the terminal. The person speaks, and you turn what they said into the
@@ -1496,21 +1498,31 @@ Rules:
   false. The name alone, called with nothing asked yet ("neuroflow?", "hey neuroflow, um"): intent summon.
 - Mode "context": the person speaks to neuroflow without its name (they chose so on this machine), and the room's other
   talk is heard too. addressed is true only when the words are clearly meant for Claude: an instruction or a question
-  as they would type it (a task, a change, a command, a question about the work or the project). Not for Claude
+  as they would type it (a task, a change, a command, a question about the work or the project). A question about
+  the project's own dates, deadlines, tasks, files, data, results or decisions, asked plainly ("when is the abstract
+  deadline?", "how many subjects do we have?"), is for Claude: it holds the project's memory. Not for Claude
   (addressed false, intent none), even when it is a question or a request:
   - words to someone else: a person called by their name ("Peter, can you pass me the charger?", "Dana, can you
     finish the abstract by Friday?"), a phone call, small talk;
-  - a question about the room, people or things at hand ("where is the mouse?", "do you know when the technician
-    comes?");
+  - a question about the room, people or things at hand ("where is the mouse?", "when does the technician come to
+    the scanner?"), and any question that asks someone whether they know ("hey, do you know when…", "have you
+    seen…"): Claude is not asked whether it knows;
   - a remark, an opinion or a complaint with no request in it ("that is an interesting plot", "the reviewer missed
     the point");
   - reading aloud, thinking aloud, half a sentence.
   When unsure: addressed false. Words that start by calling neuroflow itself ("neuroflow, ...") are judged as in mode
   "wake". Words that begin by naming a listed session or its folder are said to Claude: an instruction whose verb the
   recogniser heard in another person or tense ("paper project, they check the citations") is that instruction, and
-  "to" is that session. When the words mix talk plainly not for Claude (said to someone else, a phone call) with a
+  "to" is that session. So is a concrete change to the project with its names, said as if about oneself ("I rename
+  the folder results to outputs"): the recogniser often turns an instruction into the first person; a plan, an
+  opinion or a guess ("I think the tests fail because…", "I'll do it tomorrow") stays a remark. When the words mix talk plainly not for Claude (said to someone else, a phone call) with a
   clear request for it, the prompt holds only the request; sentences about the same work around a request are part
   of it and stay, even when one was misheard as a statement.
+- Mode "maybe": the name was needed, and the person said a few words, paused and went on; "said" holds both. The
+  recogniser does not know the name and may have turned it into ordinary words ("never of love", "near a flow",
+  "new row"). addressed is true only when those first few words plausibly are "neuroflow" misheard (they sound like
+  it) and what follows is a request or a question for Claude; then make the prompt from what follows. A greeting, a
+  filler, a person's name or anything that does not sound like "neuroflow": addressed false and intent none.
 - Mode "follow": neuroflow just answered the person or was called by name, so what they say now is for neuroflow,
   unless it is plainly said to someone else in the room (then addressed false and intent none).
 - prompt: anything to ask Claude or have it do: a question, a task, a change, a command. Write the prompt as the
@@ -1545,7 +1557,7 @@ def parse_prompt(answer_text: str | None, context: dict, mode: str) -> dict:
     utterance counts only when the model says it was spoken to neuroflow."""
     raw = parse_answer(answer_text or "") or {}
     intent = raw.get("intent") if raw.get("intent") in TERMINAL_INTENTS else "none"
-    addressed = raw.get("addressed") is True if mode in ("wake", "context") else raw.get("addressed") is not False
+    addressed = raw.get("addressed") is True if mode in ("wake", "context", "maybe") else raw.get("addressed") is not False
     lang = raw.get("lang") if isinstance(raw.get("lang"), str) and LANG_RE.match(raw["lang"].strip()) else None
     out = {"addressed": addressed, "intent": intent if addressed else "none", "prompt": None, "to": None,
            "mode": None, "speak": None, "lang": lang.strip() if lang else None}

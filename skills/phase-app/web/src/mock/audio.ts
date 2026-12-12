@@ -33,7 +33,7 @@ const MEETING_SCRIPT: { digest: string; proposal?: Record<string, unknown> }[] =
 ]
 /** Who speaks each line of the script: Ana introduces herself; the second voice never says who it is. */
 const SPEAKERS = ['S1', 'S2', 'S2', 'S1', 'S2']
-const VOICE_DEFAULTS = { speak: 'on', wake: 'name', final: 'on', follow: 'on', model: 'haiku', final_model: 'sonnet' }
+const VOICE_DEFAULTS = { speak: 'on', wake: 'name', final: 'on', follow: 'on', model: 'haiku', final_model: 'sonnet', reader: 'sonnet' }
 const VOICE_CHOICES: Record<string, string[]> = { speak: ['on', 'off'], wake: ['name', 'context'], final: ['on', 'off'], follow: ['on', 'off'] }
 
 interface MockSession {

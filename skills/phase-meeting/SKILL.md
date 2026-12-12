@@ -755,7 +755,7 @@ is the other half: each session announces itself, takes its inbox and hands the 
   "mhm" said over the voice neither stops it nor goes anywhere); `wake name`, the default, needs the name first. The
   voice speaks an answer sentence by sentence, the first while the next is made.
 - **One settings file for every surface.** `config.json` holds this machine's voice settings for the listener, the
-  app and meetings by voice: `speak`, `wake`, `final` (the final pass of a recorded meeting), `follow` (in the app the meeting's current item follows the talk; the terminal pane shows where the talk is either way), `model`, `final_model`. `meeting_live.py settings [--set key=value …] --json` reads or changes
+  app and meetings by voice: `speak`, `wake`, `final` (the final pass of a recorded meeting), `follow` (in the app the meeting's current item follows the talk; the terminal pane shows where the talk is either way), `model` (the meeting extractor's, default haiku), `final_model`, `reader` (the model that reads what is said to neuroflow in `/live` and the app's voice commands, default sonnet: it judges alone whether words were meant for Claude, and on 152 spoken scenarios it was both steadier and faster than haiku). `meeting_live.py settings [--set key=value …] --json` reads or changes
   them (`--set key=` with no value restores its default; exit `0`, `2` a key or value it does not know); the listener's own keys
   (`mode`) stay as they are.
 - **Heard and dropped.** The microphone is transcribed on the machine (the same engine as `meeting_audio.py`); no
@@ -767,7 +767,9 @@ is the other half: each session announces itself, takes its inbox and hands the 
   prompt — every detail kept, fillers dropped, a misheard word put back only
   when it is sure which was meant, a command said aloud written as `/neuroflow:{name}` — or into stop, mode, off or
   nothing (a mention). Words that start by calling the name and go on with a request are read even when partly
-  misheard; the name followed by a statement is a mention. The name is a candidate within a few edits of
+  misheard; the name followed by a statement is a mention. With the name needed, a piece of at most three words
+  heard without it, followed within 3.5 s by a request, goes to the reader with it (`maybe`): taken as a call only
+  when those words sound like the name misheard. The name is a candidate within a few edits of
   "neuroflow" as written, or as it roughly sounds (`meeting_live.py`'s `_sound_key`: letters only, no word list).
 - **One request, however long.** The recogniser splits speech at a 1.2 s pause or 20 s. While the person speaks on, a
   piece is held and the next joins it (a piece already waiting does too), so a long request said with pauses is read

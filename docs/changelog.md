@@ -6,6 +6,16 @@ title: Changelog
 
 Every neuroflow release, newest first. The README on GitHub shows only the newest one.
 
+## 0.2.45
+
+**In short:** neuroflow live hears its name said on its own — "neuroflow", a pause, then the question — even when the recogniser turns the name into other words, and it takes an instruction the recogniser heard as "I rename…" as the instruction.
+**Try:** `/neuroflow:live`, then say "neuroflow", wait a second, and ask "what's new?"
+
+- **The name said apart** — the recogniser does not know the name, and said on its own it may come out as ordinary words ("never of love", "near a flow"); a few words heard without the name, followed within a few seconds by a request, now go to the reader together, which takes them as a call only when they sound like "neuroflow" — "hi." or "okay." before a question stay in the room ([`/live`](commands/live.md#what-you-can-say))
+- **An instruction heard as a statement** — a concrete change with its names said as if about oneself ("I rename the folder results to outputs") is read as the instruction the recogniser turned it from; a plan or an opinion ("I'll do it tomorrow", "I think the tests fail because…") stays a remark
+- **A steadier reader, your choice** — the model that reads what you say to neuroflow is now its own setting, `reader`, default sonnet: on the borderline sentences (a question to a colleague, a remark about the work) it decided the same every time where haiku wavered, and it answered faster; `meeting_live.py settings --set reader=haiku` takes the cheaper one; Settings → Voice shows it
+- **Checked** — 152 spoken scenarios (the 149 of 0.2.43 and three that guard the new call), spoken by the local voice into the listener's own pipeline with the released defaults: all 152 pass
+
 ## 0.2.44
 
 **In short:** neuroflow live sends a spoken request where you meant it — to another session only when you name it — and never drops a request because its session blinked for a moment.

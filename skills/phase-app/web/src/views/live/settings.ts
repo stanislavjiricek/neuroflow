@@ -18,6 +18,7 @@ export interface VoiceSettings {
   follow: OnOff
   model: string
   final_model: string
+  reader: string
 }
 
 export interface VoiceProfiles {
@@ -25,7 +26,7 @@ export interface VoiceProfiles {
   hives: { level: string; name: string; on: boolean; profile: boolean; at?: string | null }[]
 }
 
-export const VOICE_DEFAULTS: VoiceSettings = { speak: 'on', wake: 'name', final: 'on', follow: 'on', model: 'haiku', final_model: 'sonnet' }
+export const VOICE_DEFAULTS: VoiceSettings = { speak: 'on', wake: 'name', final: 'on', follow: 'on', model: 'haiku', final_model: 'sonnet', reader: 'sonnet' }
 
 export const voiceSettings = (): Query<{ settings: VoiceSettings }> => query('/api/voice/settings')
 export const voiceProfiles = (): Query<VoiceProfiles> => query('/api/voice/profiles')
