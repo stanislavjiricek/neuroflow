@@ -1,6 +1,6 @@
 ---
 name: live
-description: neuroflow live in the terminal — talk to Claude Code. One listener on your machine hears you, and what you say to neuroflow ("neuroflow, rerun the ICA for subject 7") goes into the Claude in front of you as the prompt you would have typed; the answer is read back in a few sentences. --focus listens only while a Claude terminal is in front, into that one; --global always, into the Claude you used last. --voice off keeps the answers on screen only. Transcribed on your machine; no audio or transcript kept. Needs the neuroflow mod. --stop, --status, --setup.
+description: neuroflow live in the terminal — talk to Claude Code. One listener on your machine hears you, and what you say to neuroflow ("neuroflow, rerun the ICA for subject 7") goes into the Claude in front of you as the prompt you would have typed; the answer is read back in a few sentences. --focus listens only while a Claude terminal is in front, into that one; --global always, into the Claude you used last. --voice off keeps the answers on screen only. --wake context needs no name: it takes what is plainly meant for Claude. Transcribed on your machine; no audio or transcript kept. Needs the neuroflow mod. --stop, --status, --setup.
 phase: utility
 reads:
   - ~/.neuroflow/app/live/config.json
@@ -8,7 +8,7 @@ writes:
   - ~/.neuroflow/app/live/                  # config.json, control.json, listen.json, ended.json, sessions/, inbox/, replies/, listen.log, env/ (machine-local, never synced)
   - ~/.neuroflow/app/models/                # the speech models and voices, only after the person's yes (--setup)
 lifecycle: light
-argument-hint: "[--focus | --global | --voice on|off | --stop | --status | --setup]"
+argument-hint: "[--focus | --global | --voice on|off | --wake name|context | --stop | --status | --setup]"
 ---
 
 # /live
@@ -17,8 +17,9 @@ neuroflow live in the terminal: you speak, Claude Code gets the prompt. One list
 Claude Code session open there. What you say to neuroflow — its name, then the request — is read into the prompt you
 would have typed and goes into one session, where the neuroflow mod submits it. The answer is read back aloud in a few
 sentences — or, with `--voice off`, only shown in the session as any answer is — and for a few seconds after it a
-follow-up needs no name. "neuroflow, stop" stops the turn and the voice; the name alone while it speaks stops the
-voice.
+follow-up needs no name. With `--wake context` no name is needed at all: the reader takes what is plainly meant for
+Claude and lets the rest of the room's talk go. "neuroflow, stop" stops the turn and the voice; speaking over the
+voice stops it — with `--wake context` a short "mhm" does not, the name or a sentence does.
 
 The skill that owns the scripts is `neuroflow:phase-meeting` (its **neuroflow live in the terminal** section). In what
 follows, `<listen>` means `python <phase-meeting skill base dir>/scripts/live_listen.py`.
@@ -46,7 +47,9 @@ it listens, and so does saying it ("neuroflow, listen everywhere").
 - **Heard and dropped.** The microphone is transcribed on this machine; no audio is written, and no transcript is
   kept. Only an utterance with the name in it, or a follow-up, goes to the reader — a small model through `claude -p`,
   with no tools — together with the open sessions' folder names and the last three spoken prompts, so it can route
-  and resolve "the same for subject 8". The prompt then stays in that session as a typed one does.
+  and resolve "the same for subject 8". The prompt then stays in that session as a typed one does. With `--wake
+  context`, every utterance goes to the reader, which drops what was not meant for Claude: switching it on is the yes
+  for that.
 - **What the files hold** (`~/.neuroflow/app/live/`, machine-local): the settings; while the listener runs, its state
   with the last words heard and sent (for the band), each session's presence, the prompts on their way and the answers
   waiting to be read aloud — all removed when the listener stops and again when one starts; why it last stopped; an
@@ -54,8 +57,8 @@ it listens, and so does saying it ("neuroflow, listen everywhere").
 
 ## With the neuroflow mod
 
-`/neuroflow:live`, `--focus`, `--global`, `--voice on|off`, `--stop` and `--status` are answered in code, without a
-model turn: the mod
+`/neuroflow:live`, `--focus`, `--global`, `--voice on|off`, `--wake name|context`, `--stop` and `--status` are
+answered in code, without a model turn: the mod
 runs `<listen>` and says one line — with what this machine still needs and a pointer to `--setup` when it cannot start
 yet. The mod also announces each session to the listener (its folder, whether its terminal has the focus, when you
 last typed there), submits the prompts the listener sends it, ends a turn on a spoken stop, hands the answer back to
@@ -69,7 +72,8 @@ Talking to Claude Code needs the mod: it is what puts the words into a session, 
 `/live`, `--focus` or `--global` reaches you, the mod is not running: say so in one line, start no listener (it would
 have no session to prompt and stop by itself), and offer the app's ring (`/neuroflow:app`, then `m`, where questions
 and work by voice go to the session through the app) or `/neuroflow:notes --record` to record and transcribe.
-`/neuroflow:doctor` says why the mod is not live. `--status`, `--stop` and `--setup` work as below.
+`/neuroflow:doctor` says why the mod is not live. `--status`, `--stop`, `--voice`, `--wake` and `--setup` work as below
+(the two settings are kept for the next start, and the app's ring and meetings by voice read them too).
 
 ## Step 1 — the mode
 
@@ -91,6 +95,16 @@ next start. Off: no answer is read aloud and no tone plays; the answer shows in 
 the band says `· no voice`. Said aloud too ("neuroflow, don't talk, just show it"). Answer *"✔ neuroflow live: answers
 only on screen, no voice — /neuroflow:live --voice on reads them aloud again"*, or *"✔ neuroflow live: answers read
 aloud again"*.
+
+### `--wake context`, `--wake name` — no name needed, or the name first
+
+`<listen> wake context|name --json` (exit 0): this machine's setting (`wake` in `~/.neuroflow/app/live/config.json`,
+shared with the app's ring and meetings by voice — the app's Settings → Voice switches it too), taken by a running
+listener at once. `context`: no name needed — every utterance goes to the reader, which judges from the words and the
+sessions whether it was meant for Claude, and drops the rest; the band says `· no name needed`. `name` (the default):
+the name first, as above. Answer *"✔ neuroflow live: no name needed — it takes what is plainly meant for Claude;
+/neuroflow:live --wake name asks for the name again"*, or *"✔ neuroflow live: say neuroflow first —
+/neuroflow:live --wake context needs no name"*.
 
 ### `--stop`, `--status`
 

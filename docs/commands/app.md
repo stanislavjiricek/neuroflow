@@ -270,7 +270,9 @@ ring or `Esc`, and it stops talking; what you say next is the new command.
 
 **"neuroflow, …"** works hands-free once you tick *Listen for "neuroflow"* in the ring (per machine, off by default).
 It answers only when it is spoken to: "we put that in neuroflow" is a mention, not a command, and at most shows a
-quiet *Was that for me?*. The clip of a command goes only to the app server on this machine, which transcribes it and
+quiet *Was that for me?*. With **no name needed** (Settings → Voice) you need not say "neuroflow" at all: the words of
+every clip it hears (transcribed on this machine; the audio never leaves it) then go to the small model that reads
+commands (through `claude -p`), which acts only on what was plainly meant for neuroflow. The clip of a command goes only to the app server on this machine, which transcribes it and
 drops it; nothing of it is kept. It speaks with a local voice — one [`/setup`](setup.md) adds for your language, or
 your browser's own local voice — and shows every sentence too.
 
@@ -278,17 +280,34 @@ your browser's own local voice — and shows every sentence too.
 
 A hive meeting's **Voice** panel records the meeting from this window after you tick that everyone in the room agreed.
 Every screen of the meeting shows `REC` and who records; anyone who has not answered yet is asked in their own window
-(**I agree** / **Not me**). The recording window shows three columns: the **transcript** as it is heard (with who
-spoke: a name, or S1, S2), **what is happening** under each agenda item, and **actionable** — proposals to write a task
-(with an owner and a due date to check), a decision, a tension's outcome, a new tension or the next item. **Write it**
-(`y`) writes the first one as the live line it stands for, **Not this** (`n`) drops it; nothing is written without a yes,
-and **undo** takes an accepted line back. The bullets and the accepted lines sync through the hive like typed lines;
-the people heard appear under the panel: someone who says their own name gets their voice (S1, S2), someone named by
-another person is heard without a voice, and "S3 is not Robert" corrects it. A question put to neuroflow in the meeting
-("neuroflow, who is speaking?") is answered out loud in the recording window, from what was said. The transcript reads
-as turns: one voice's pieces join into one line. The close writes the transcript per person to
-`meetings/transcripts/{meeting}/`. The audio and the proposals nobody answered stay on this machine. More:
-[`/meeting`](meeting.md#a-meeting-by-voice).
+(**I agree** / **Not me**). The recording window shows three columns:
+
+- **Transcript** — the words as they are heard, as turns, each with who said it by name: a person who introduced
+  themselves, a guess marked with `?` (someone answering to a name), or *Voice 2* while nobody said. Press a name to
+  rename that voice — every line of it follows, earlier ones too — to confirm or refuse a guess (*Not Robert* is never
+  suggested again), or to give one line to someone else.
+- **What is happening** — a few bullets under each agenda item.
+- **Actionable** — the proposals, oldest first, each staying until you answer it: a task (with an owner and a due date
+  to check), a decision, a tension's outcome, a new tension, the next item; one said to neuroflow ("neuroflow, make that
+  a task") is marked *asked for*, and one said before its content waits for its words (*What should it say?*).
+  **Write it** (`y`) writes the oldest as the live line it stands for, **Not this** (`n`) drops it; nothing is written
+  without a yes, and **undo** takes an accepted line back. A voice heard often that nobody named is asked about here —
+  *Who is Voice 2?* — answered with a tap, a typed name, or aloud ("that was Dana"). The current item moves when the
+  talk does (Settings → Voice: *Follows the talk*), and **Answers aloud** / **Answers on screen** switches how a
+  question to neuroflow is answered.
+
+When you stop, the whole meeting is read once more by a stronger model for what the quick reads missed; what it finds
+waits as *after the meeting* proposals, and **Read it again** runs it anew. The close lists every proposal still
+waiting, to write or drop there, and — when this machine recorded the meeting and your voice profile is off in that
+team — offers it once. The bullets and the accepted lines sync through the hive like typed lines, and the people heard
+appear under the panel. The close writes the transcript per person to `meetings/transcripts/{meeting}/`. The audio and
+the proposals nobody answered stay on this machine. More: [`/meeting`](meeting.md#a-meeting-by-voice).
+
+**Settings → Voice** holds this machine's voice settings, shared with meetings and `/neuroflow:live` in Claude Code:
+answers read aloud or only shown; whether you say "neuroflow" first or need no name (then every utterance's words go to
+the small reader, which acts only on what was meant for it); the final pass after a recorded meeting; whether the
+agenda follows the talk. Below them, per team, **Recognise my voice in this team's meetings**: its consent text first,
+switched on only by your own press, withdrawn with one — withdrawing deletes the profile.
 
 ## The team
 

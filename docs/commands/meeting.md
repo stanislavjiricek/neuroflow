@@ -70,14 +70,32 @@ consent and starts recording ([`/app`](app.md#talk-to-neuroflow)).
   roster and the tensions, and proposes what to write: a task with an owner and a date, a decision, a tension's outcome,
   a new tension, the next item. Nothing is written until someone says yes (`y` on the first, `n` to drop it); an
   accepted line is the same as a typed one, so **undo** takes it back. A task without a clear owner asks who.
+- **They wait for you.** Proposals stack up, oldest first, and each stays until it is answered — none is replaced by
+  the next. A later sentence that completes or corrects one ("…by Friday", "no, Ben takes it") updates it in place.
+- **Ask neuroflow in the room.** "neuroflow, make that a task for me" becomes a proposal like any other, already
+  marked as asked for. Said before its content ("make a task — rerun the ICA for subject 7"), it waits for the words
+  and fills itself when they come. A question ("neuroflow, when is the abstract due?") is answered from the meeting,
+  the level's tasks and wiki, out loud or on screen only (Settings → Voice).
+- **The agenda follows the talk.** In the app, when the conversation moves on to another item, the meeting's current
+  item moves with it, not only on a spoken "next" (switch it off in Settings → Voice to move it by hand); in the
+  terminal, the meeting pane shows the item the talk is on. With no agenda the panel says *Open discussion*.
+- **Read once more at the end.** When the recording stops, a stronger model reads the whole transcript again for what
+  the quick reads missed; what it finds waits as *after the meeting* proposals, and the close shows every proposal
+  still waiting, to write or drop.
 - **Three columns in the app:** the transcript as it is heard, *what is happening* (a few bullets under each agenda
   item), and *actionable* (the proposals). The bullets and every accepted line sync through the hive like a typed
-  line, so the others see the tasks and decisions in their own app a little later.
-- **Who spoke.** Voices are told apart within the meeting (S1, S2), and a name said in the room names one; the people
-  heard join the meeting's participants.
+  line, so the others see the tasks and decisions in their own app a little later. In the terminal, the digest goes
+  into the meeting's notes as it is made, and with the neuroflow mod the meeting pane shows the proposals and the
+  voices to name as they come.
+- **Who spoke, by name.** Voices are told apart within the meeting, and named as soon as the talk says who they are:
+  a person who introduces themselves, someone answering to their name (shown with a `?` until it is sure). A voice
+  heard often that nobody named is asked about — *Who is Voice 2?* — and you answer with a tap, by typing `S2 = Dana`
+  in the terminal, or by saying "that was Dana". Press a name in the transcript to change it: for that voice (every
+  line, earlier ones too) or for one line only. The people heard join the meeting's participants.
 - **Voice profiles, only if you ask.** Your voice is recognised across meetings only with your own consent file in the
-  hive (`consents/voice-profile/{you}.md`), written by you or from your own spoken yes. The profile — voice
-  embeddings, never audio — stays on the machines that record and is deleted when you withdraw.
+  hive (`consents/voice-profile/{you}.md`), which you switch on per team in the app's Settings → Voice (after reading
+  what it allows), or give with your own spoken yes. The profile — voice embeddings, never audio — is learned at the
+  close, stays on the machines that record, and is deleted when you withdraw.
 - **At the close,** the transcript is written per person into `meetings/transcripts/{meeting}/` at the meeting's level,
   after a check for personal data (a line with an email or a participant ID reads `[removed: …]`), and joins the
   meeting's one push question.

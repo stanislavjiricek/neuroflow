@@ -20,12 +20,11 @@
 </div>
 
 <a id="whats-new"></a>
-## What's new in 0.2.41
+## What's new in 0.2.42
 
-- **Talk to Claude Code** — `/neuroflow:live`, then "neuroflow, …": what you say goes into the Claude in front of you as the prompt you would have typed (`--focus`), or into the one you used last (`--global`), and the answer is read back; one step sets each machine up, transcribed on your machine ([`/live`](commands/live.md))
-- **0.2.40: neuroflow live listens** — press the ring above Ask Claude (or `m`), or say "neuroflow, …", and speak: start a meeting, notes, the next item, a question to the team's memory, or work for Claude in the project; it says the command back in your language and acts only on your yes ([`/app`](commands/app.md))
-- **0.2.39: meetings by voice** — the room transcribed on your machine, proposals written only on a yes, who spoke, and a transcript per person at the close ([`/meeting`](commands/meeting.md))
-- **0.2.38: notes by voice** — record yourself, a lecture or a call, and the words appear as you speak; `/notes --record` turns them into notes ([`/notes`](commands/notes.md))
+- **Meetings by voice keep up** — the digest is written and proposals, questions and voices to name are shown while the meeting records, in the terminal and the app; "neuroflow, make that a task" becomes a task to accept, and each proposal waits until you answer ([`/meeting`](commands/meeting.md))
+- **People by name** — voices named as people introduce themselves, *Who is Voice 2?* when nobody said, and every name or line correctable; your own voice profile one click away in Settings → Voice ([`/app`](commands/app.md))
+- **Every live reaction faster** — warm model sessions, a standby before restarts, speech sentence by sentence, a 2-hour meeting's state in milliseconds; and no name needed if you choose (`/neuroflow:live --wake context`: then every utterance goes to the small reader, which drops what was not meant for Claude) ([`/live`](commands/live.md))
 
 Every earlier release is in the [changelog](https://stanislavjiricek.github.io/neuroflow/changelog/).
 

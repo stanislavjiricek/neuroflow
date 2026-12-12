@@ -384,17 +384,23 @@ turns a recording into notes.
 | `GET /api/audio/session?id=` | the session, its chunk count, `behind` (chunks waiting), `busy`, the engine's last `error`, `stopping`, and its last 500 lines |
 | `POST /api/audio/stop` `{session}` | the session closes once its last chunk is transcribed (an `audio` event with `closed`) |
 | `POST /api/audio/consent` `{session, how: tap\|voice\|recording-start, answer: yes\|no, who?}` | one person's own answer, kept in `session.json`; a `tap` is always the person at this window, whatever `who` says |
-| `GET /api/audio/live?id=` | a meeting recording's extractor state (`meeting_live.py state`): the digest, the proposals with their status, the points, the last question addressed to neuroflow, the participants named, and the extractor's `busy` and last `error` |
-| `POST /api/audio/proposal` `{session, id, action: accept\|dismiss, text?, owner?, due?}` | a person's answer on a proposal. `accept` writes it as the live line it stands for, through `POST /api/meetings/live` (a task as an `action` with `→ @owner due:`, which makes the task at once; a decision; a tension's `outcome`; a new tension; the next item as `goto`; a spoken consent as `consent` with `who`), so `undo` works for it; 409 when it was answered already |
-
-| `POST /api/audio/command` `{wav \| text, mode: wake\|command\|confirm, asked?}` or `{warm: true}` | one spoken command: the clip is transcribed in memory and dropped (nothing is written), then read by one persistent command reader per app (`meeting_live.py`'s `CommandReader`, a small model, no tools) against the meetings that can be started, the series' dates of the next two weeks, the levels and whether a project is open. In `wake` mode a clip without a name that sounds like "neuroflow" answers at once with no model call; `candidate` with `addressed: false` is a mere mention. Answers the reading (`intent`, `meeting` / `series` / `new`, `text`, `answer`, `say`, `consent`, `lang`) and what was `said`; a meeting the model names that is not listed is refused. `warm` starts the reader's process and loads the speech engine |
+| `GET /api/audio/live?id=` | a meeting recording's extractor state (`meeting_live.py state`): the digest, the proposals with their status (a `request` said to neuroflow, `missing: text` while its words are not said yet, `final` from the final pass, `filled` when a later line completed it), the points, the last question addressed to neuroflow, the participants named, every `voices` row (label, name, handle, how, lines, sample), the voices to `ask` about, the final pass's `final` (`{at, proposals}`: when it ran and how many it added); the extractor's `busy`, `finalizing`, `recording` and last `error`; and this machine's voice `settings` |
+| `POST /api/audio/proposal` `{session, id, action: accept\|dismiss, text?, owner?, due?}` | a person's answer on a proposal. `accept` writes it as the live line it stands for, through `POST /api/meetings/live` (a task as an `action` with `→ @owner due:`, which makes the task at once; a decision; a tension's `outcome`; a new tension; the next item as `goto`; a spoken consent as `consent` with `who`), so `undo` works for it; 409 when it was answered already; 400 `missing-text` for a request whose words were never said and none given |
+| `POST /api/audio/people` `{session, kind: voice\|not\|skip\|line, label?, name?, handle?, chunk?, start?, speaker?}` | who is who, in the person's own word, which beats the model's (`meeting_live.py name` / `line`): `voice` names a voice (every line of it, before and after), `not` refuses a suggested name for good, `skip` stops asking about a voice, `line` gives one line to another speaker. Answers the `voices`; an `audio` event with `people` follows |
+| `POST /api/audio/final` `{session, force?}` | the final pass over a recording's whole transcript (again, with `force`): `{started}`, then `audio` events with `finalizing` and `final` |
+| `GET /api/voice/settings` | this machine's voice settings (`meeting_live.py settings`, the file `/neuroflow:live` uses too): `speak` on\|off, `wake` name\|context, `final` on\|off, `follow` on\|off, `model`, `final_model`, with the `choices` |
+| `POST /api/voice/settings` `{speak?, wake?, final?, follow?, model?, final_model?}` | changes some of them (`null` takes one back to its default); a `voice` event follows, so every window and a running listener take it |
+| `GET /api/voice/profiles` | per team this window shows: whether the person's own voice-profile consent is in that hive (`on`) and whether a profile is kept on this machine (`profile`) |
+| `POST /api/voice/profile` `{level, on}` | the person's own yes or no to a voice profile in one team: their consent file in that hive, written or withdrawn for the person at this window only (`meeting_voices.py`), recorded like any change to the hive; a no deletes this machine's profile at once. 409 without a flowie handle; 404 a withdrawal with no consent to withdraw |
+| `POST /api/audio/command` `{wav \| text, mode: wake\|command\|confirm\|context, asked?}` or `{warm: true, lang?}` | one spoken command: the clip is transcribed in memory and dropped (nothing is written), then read by one persistent command reader per app (`meeting_live.py`'s `CommandReader`, a small model, no tools) against the meetings that can be started, the series' dates of the next two weeks, the levels and whether a project is open. In `wake` mode a clip without a name that sounds like "neuroflow" answers at once with no model call; `candidate` with `addressed: false` is a mere mention. Answers the reading (`intent`, `meeting` / `series` / `new`, `text`, `answer`, `say`, `consent`, `lang`) and what was `said`; a meeting the model names that is not listed is refused. `warm` starts the reader's process and loads the speech engine |
 | `POST /api/audio/answer` `{text, lang?, session?}` | a question asked aloud, answered by one warm answering session per app and project folder (`meeting_live.py`'s `Answerer`: a small model with Read, Glob and Grep only, in the project, the flowie and this window's hives; it writes nothing). With `session` (the recording it was asked in) the meeting's last lines, its participants and who records go with it. `{answer, say, ms, thread}`: `answer` for the screen, `say` its first sentences without markdown (`meeting_audio.speakable`); the question and answer are kept as a flowie thread (`via: voice`). `warm` on `/api/audio/command` starts this session too. 409 `model` when the model failed |
 | `POST /api/audio/say` `{key? \| text?, lang?}` | a sentence in a local voice: a prepared phrase (`key`, from the bank: at once) or any sentence (`text`, rendered now) by the installed Piper voice for the language; `{wav: base64, voice, from}`. 404 `no-voice` when none speaks that language: the browser's own local voice speaks it then |
 | `POST /api/meetings/new` `{level, title, date?, time?}` | a one-off meeting with an empty agenda (`meeting_series.py new`); one of that name there already is opened, never overwritten |
 
 **neuroflow live's ring.** `views/live/Orb.tsx` puts a small ring above *Ask Claude* in every private window; a press
 or `m` opens the large ring over the view and listens for one command (`views/live/voice.ts`). Live repeats the
-reading's `say` sentence out loud and waits for a yes (said: a `confirm` clip; or tapped: Yes / No, `y` / `n`), then
+reading's `say` sentence out loud (sentence by sentence: the first plays while the next is made; only shown with
+`speak: off`) and waits for a yes (said: a `confirm` clip; or tapped: Yes / No, `y` / `n`), then
 the room's consent for a recording, and acts through the routes the app already has: a meeting opened (or written)
 and recorded, notes started, `next` and take-back sent to the meeting view, the recording ended. A question goes to
 `POST /api/audio/answer` and its `say` is spoken while the whole answer is shown; work in a project goes to the live
@@ -406,20 +412,35 @@ at once, and what came with the name is the next command — words that are most
 echo and ignored. In a meeting this window records, a question the extractor marks as put to neuroflow is answered
 out loud once (`POST /api/audio/answer` with the recording's `session`). The transcript column joins one voice's
 pieces into turns (`turns`, as `meeting_audio.py` does for the transcript files). The wake phrase is a per-machine
-switch kept by the browser (`nf.live.wake`), off by default, paused while the person types and while the window is
-hidden; mentions that were not commands are counted.
+switch kept by the browser (`nf.live.wake`), off by default, paused while the person types, while the window is
+hidden and while it records a meeting (whose extractor reads every line); mentions that were not commands are
+counted. With the machine's `wake: context` no name is needed: the reader judges whether what was said was meant for
+neuroflow. The readers, the answering session and the voice start when the wake loop starts and when the pointer
+comes near the ring (`warm`, at most once a minute), so the first command is as quick as the next.
 The audio is played through Web Audio (`decodeAudioData`), so the CSP needs no `blob:` or `data:` media.
 
 **A meeting by voice.** The meeting's Voice panel records the room through the same chunker; for a `meeting` session
 the server runs `meeting_live.py`'s extractor in a background thread (one persistent `claude -p` session per
-recording, a small model, no tools) after each transcribed chunk, and `meeting_voices.py` labels who spoke when the
-speaker model is installed — a person's handle where their own consented voice profile matches, else `S1`, `S2`.
+recording, a small model, no tools, started as the recording starts and replaced by a standby one before it grows
+slow) after each transcribed chunk — at once for a line that names neuroflow — and `meeting_voices.py` labels who spoke
+when the speaker model is installed — a person's handle where their own consented voice profile matches, else `S1`,
+`S2`. The model names a voice from the talk, checked against the lines it cites (a self-introduction is `introduced`,
+a name answered to only `answered`, shown with `?`); the person's own word (`POST /api/audio/people`) beats both. The
+panel (`views/meetings/Voice.tsx`) keeps every pending proposal, oldest first, until it is answered; asks *Who is
+Voice 2?* for a voice heard often that nobody named; lets the person press a speaker's name to rename the voice or
+give one line to someone else; moves the meeting's current item when the talk moves (`follow`); and, when the
+recording stops, shows the final pass (a stronger model over the whole transcript, `final_model`) and what it found.
 Each tick's digest bullets become `digest` live events of the person recording, and a person named by their profile
 or by a name said in the room becomes a `heard` event: both sync through the hive like every live line (`app_live`).
 `recording` (on/off) shows REC on every screen of the meeting; `consent` is each person's own yes or no (a tap in
 their own app, or a spoken answer the recording window heard, with `who`). The close writes the transcript per person
 (`meetings/transcripts/{meeting}/`, after `pii_scan.py`; `transcripts` in its answer) and grows the voice profiles of
 the people who consented (`learned`). The audio and the proposals nobody answered stay on the recording machine.
+`POST /api/meetings/close` also answers the proposals still `waiting` on this machine's recordings of that meeting,
+whether a final pass is `finalizing`, and whether this machine `recorded` the meeting (the close then offers the person
+their own voice profile when it is off); the close dialog writes or drops each in place. Settings → Voice
+(`views/live/VoiceSettings.tsx`) switches this machine's voice settings and, per team, the person's own voice profile
+— its consent text shown first, written only on their own press.
 
 A shared screen may read a session but gets 403 on every write.
 

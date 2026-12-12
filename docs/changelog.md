@@ -6,6 +6,23 @@ title: Changelog
 
 Every neuroflow release, newest first. The README on GitHub shows only the newest one.
 
+## 0.2.42
+
+**In short:** meetings by voice keep up and understand you: what is said is written and shown while the meeting runs, "neuroflow, make that a task" becomes a task to accept, the people heard are named as they introduce themselves, and every live reaction is several times faster — in the terminal and in the app.
+**Try:** `/neuroflow:meeting --live <slug> --record`, then say "neuroflow, make a task for me: rerun the ICA for subject 7"
+
+- **Written while it records** — in the terminal the digest goes into the meeting's notes as it is made, and the proposals, questions and voices to name reach the session as they come (Claude Code's Monitor tool runs `meeting_live.py follow`), with nobody typing; the mod's meeting pane follows the recording each second: REC and the time, the last words, the proposals waiting with *yes* and *no*, who was heard ([#303](https://github.com/stanislavjiricek/neuroflow/issues/303), [`/meeting`](commands/meeting.md#a-meeting-by-voice))
+- **Ask neuroflow to do it** — "neuroflow, make a task for me" in a recorded meeting becomes a task proposal, owner and date filled from who said it and what; said before its content, it waits for the words and fills itself when they come; a later "…by Friday" or "no, Ben takes it" updates the proposal in place; only a real question is answered ([#305](https://github.com/stanislavjiricek/neuroflow/issues/305))
+- **Proposals wait for you** — they stack up oldest first and each stays until it is answered; `y` and `n` take the oldest, the close lists every one still waiting and writes or drops it in place
+- **Read once more at the end** — when the recording stops, a stronger model reads the whole transcript for what the quick reads missed; its finds wait as *after the meeting* proposals (Settings → Voice switches it off)
+- **The agenda follows the talk** — in the app the current item moves when the conversation does, not only on "next", and the terminal's meeting pane shows the item the talk is on; a meeting without an agenda says *Open discussion*, one not yet started names its first item — never a bare "Before the agenda"
+- **People by name** — voices are named as soon as the talk says who they are: a self-introduction, someone answering to their name (shown with `?` until sure); a voice heard often that nobody named is asked about (*Who is Voice 2?*), answered with a tap, `S2 = Dana` in the terminal, or aloud; every name and every line stays correctable — press a name to rename that voice everywhere, earlier lines too, or to give one line to someone else
+- **Your voice profile, one click away** — Settings → Voice switches on, per team, that neuroflow may recognise your voice in that team's meetings (its consent text first, your own press; withdrawing deletes it), and the close of a meeting you recorded offers it once
+- **No name needed, by choice** — `wake: context` (Settings → Voice, or `/neuroflow:live --wake context`) sends every utterance, as text, to the small reader, which judges whether it was meant for neuroflow and drops the rest; answers aloud or on screen only from the meeting panel too; one settings file per machine for the app, meetings and `/live`
+- **Fast** — the model sessions start before they are needed and a fresh one stands by before a restart; the readers run with their own short prompt; a line naming neuroflow is read at once, a lone line after 3 s instead of 6; answers are spoken sentence by sentence; a 2-hour meeting's state is read in 13 ms instead of 254, the speaker labels in 20 ms instead of 1.35 s; the app redraws proposals on the extractor's own event
+- **Fixed** — on Windows, a reader holding `live.json` no longer ends a recording with WinError 5: the write is tried again, the status file is written best effort, and the transcriber survives a passing file error ([#304](https://github.com/stanislavjiricek/neuroflow/issues/304)); `meeting_live.py` takes `--json` after the subcommand and prints UTF-8, so a Windows console no longer stops the terminal extractor at its first `→`
+- **Not yet:** a speculative transcript before the speaker's pause ends, moving voice profiles between machines
+
 ## 0.2.41
 
 **In short:** neuroflow live in the terminal — talk to Claude Code. What you say to neuroflow goes into the Claude in front of you as the prompt you would have typed, or into the one you used last while you are elsewhere, and the answer is read back in a few sentences. One step sets each machine up, its own way.
