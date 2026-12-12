@@ -759,6 +759,12 @@ def transcribe(session: str, engine_name: str = "auto", home: Path | None = None
 def segments(session: str, home: Path | None = None) -> list[dict]:
     """The session's utterances in time order; a chunk transcribed twice (a crash) keeps its last transcription."""
     path, _ = load_session(session, home)
+    return segments_in(path)
+
+
+def segments_in(path: Path) -> list[dict]:
+    """segments() of a session folder already found. Who spoke comes from speakers.jsonl, where the last row of an
+    utterance wins: a person's correction of one line (`manual`, meeting_live.py line) beats the voice model."""
     rows = read_jsonl(path / "segments.jsonl")
     newest: dict = {}
     for row in rows:

@@ -4,6 +4,9 @@ Branch `next-version`. Source: the open issues #303, #304, #305 and the maintain
 started this plan (smart naming of the people heard; changing a name or who said a line in the live transcript;
 everything configurable). Each step is small, tested on its own, and checked off here when done.
 
+**Both surfaces, always.** Every step below works in Claude Code (the terminal, with and without the mod) and in the
+neuroflow app, from the same scripts and files; a step is done only when both show it.
+
 ## A. Windows: a reader never ends a recording (#304)
 
 - [x] A1 `meeting_audio.write_json`: the replace is tried again for half a second while a reader holds the file;
@@ -44,6 +47,10 @@ everything configurable). Each step is small, tested on its own, and checked off
       named yet" with the roster's likeliest guess marked as a guess. Names follow every earlier line at once.
 - [ ] D2 In the live transcript: rename a person (every line of that voice), and change who said one line. Both
       written to the session (the corrections the extractor already honours), both shown everywhere at once.
+- [ ] D4 Ask when unsure: a voice still unnamed after it has spoken a few times gets a question in the panel —
+      "Who is this? (said: '…')" with the roster's names — answered by a tap or aloud ("that is Dana"); the answer
+      renames every line of that voice at once. Every name and every line stays correctable afterwards, during the
+      meeting and after it, and the transcript, the digest and the proposals follow.
 
 - [ ] D3 Voice profiles easy to choose, never taken unasked: a profile is learned only with the person's own consent
       file in the hive (unchanged: it identifies a person). Today nobody finds that switch, so nothing is ever
@@ -57,9 +64,45 @@ everything configurable). Each step is small, tested on its own, and checked off
       `/live`, the microphone — in the app's Settings and through `/live`.
 - [ ] E2 Defaults stay private and quiet: the name required, answers aloud only where a voice is installed.
 
+## G. Speed: every live reaction as fast as it can be
+
+- [ ] G1 A latency audit of every live path (terminal `/live`, the app's ring, a meeting in the app, a meeting in the
+      terminal, the model sessions): each wait, poll, chunk and model call, with its cost.
+- [ ] G2 The changes that cut the most, each measured or tested: warm sessions before the first utterance, shorter
+      waits where they are safe, events instead of polls, work that does not grow with the meeting's length, the
+      first sentence spoken while the rest is still made.
+- [ ] G3 Feedback at once: every action shows that it was heard before its result comes.
+
 ## F. Release
 
 - [ ] F1 Docs: commands, skills, docs pages, mods page.
 - [ ] F2 Changelog 0.2.42, README What's new, version bump.
 - [ ] F3 Python suite, mod tests on latest and 2.1.292, app unit and end-to-end tests, validate_pr, sentinel-dev.
 - [ ] F4 PR, CI green, merge after the maintainer's yes.
+
+## Design (decided 2026-12-12, before the code)
+
+One data model under `~/.neuroflow/app/audio/{session}/`, read and written by the same functions in both surfaces:
+
+| File | New in 0.2.42 |
+|---|---|
+| `extract.jsonl` | a proposal may carry `request` (asked of neuroflow), `missing` (`text` / `owner`), `fills` (the id of an open proposal it completes or corrects), `final` (from the final pass); a tick row may be `final` |
+| `people.jsonl` | the person's corrections, which beat the model: `{kind: voice, label, name, handle}` names a voice; `{kind: skip, label}` stops asking about it |
+| `speakers.jsonl` | a line's speaker changed by hand: `{chunk, start, label, manual: true}` (the last row of a line wins, so the transcript and the close follow) |
+| `view.json` | written by the terminal extractor after each tick and each answer: what the mod's pane draws (one Python implementation of the state, no TypeScript copy) |
+
+- `state()` also returns `voices` (each label: its name, how it is known, lines, a sample), `ask` (voices heard a few
+  times that nobody named, minus those skipped) and drafts merged with what `fills` them.
+- Per-machine voice settings in `~/.neuroflow/app/live/config.json` (already the listener's file): `speak`,
+  `wake` (`name` | `context`), `final` (on | off), `follow` (on | off: the agenda position follows the conversation),
+  `model`, `final_model`. `meeting_live.py settings` reads and writes them; the app's Settings, the meeting view, `/live`
+  and `live_listen.py` all use that one writer.
+- The terminal: `meeting_live.py run --meeting {file}` writes the digest into `## Notes` itself (compare-and-swap on
+  the file's size and time, then a check two seconds later that heals a line a racing writer dropped; a line the person
+  removed later stays removed); `meeting_live.py follow` prints each new proposal and question as one line, for Claude
+  Code's Monitor tool, so proposals reach the conversation as they are made, also without the mod.
+- The mod lets `y`, `n`, `y p-…`, `stop` and `? …` through to the model while a recording runs (today the note capture
+  swallows them).
+- The final pass: `meeting_live.py final` reads the whole transcript once more (a stronger model, in windows) and
+  appends what was missed as `final` proposals; it runs on its own when the recording ends (`final: on`), and the close
+  shows every proposal still waiting before it writes.

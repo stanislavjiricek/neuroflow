@@ -222,7 +222,8 @@ class VoiceMeetingTest(unittest.TestCase):
         self.assertEqual([s["speaker"] for s in data["segments"]], ["ben", "S1"])
         state = self.until(f"/api/meetings/live?level={HIVE}&file={FILE}", lambda d: len(d.get("heard") or []) == 3)
         self.assertEqual({(h["who"], h["how"]) for h in state["heard"]},
-                         {("ben", "voice-profile"), ("ana", "addressed"), ("Dana Guest", "introduced")})
+                         {("ben", "voice-profile"), ("ana", "addressed"), ("Dana Guest", "addressed")},
+                         "a voice no line of the recording shows keeps the name heard, never the voice")
         self.assertNotIn("ben", state["here"], "heard is not a presence: only an open app joins")
         mv.write_consent(self.hive, "ben", withdraw=True)
         self.assertEqual(mv.load_profiles(self.home, "example-lab-hive", self.hive), {})

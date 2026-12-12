@@ -3,7 +3,8 @@
 
 The listener records the microphone, cuts it into utterances, and transcribes each one on this machine. An utterance
 counts when it is spoken to neuroflow: the name ("neuroflow, rerun the ICA"), or anything said in the few seconds after
-neuroflow answered or was called. A small model reads that utterance into the prompt the person would have typed, and
+neuroflow answered or was called. With `wake context` (this machine's choice) no name is needed: every utterance goes
+to the reader, which takes only what is plainly meant for Claude. A small model reads that utterance into the prompt the person would have typed, and
 the listener hands it to one Claude Code session, where the neuroflow mod submits it as if typed. The session's answer
 comes back and is read aloud in a few sentences, so the conversation goes on by voice.
 
@@ -15,11 +16,12 @@ Which session gets the words is the mode:
 
 Words that name another open session ("in the paper project, ...") go to that one. Nothing is kept: no audio, no
 transcript. Only the utterances with the name in them, and those right after an answer, leave the machine, as a
-prompt does.
+prompt does — or, with `wake context`, every utterance, to the reader alone.
 
 Files (this machine only, ~/.neuroflow/app/live/, never synced):
 
-    config.json          this machine's settings: mode (focus|global), python, device, speak (on|off)
+    config.json          this machine's settings: mode (focus|global), python, device, and the voice settings it
+                         shares with meetings (meeting_live.py settings): speak (on|off), wake (name|context), …
     listen.json          the listener's state, four times a second while it runs: mode, state, level, target
     control.json         a mode switch asked while it runs
     stop                 asks it to stop
@@ -36,7 +38,9 @@ Subcommands (each takes --json):
     mode focus|global                switches the mode, and keeps it as this machine's default
     stop                             stops the listener
     status                           whether it runs, in which mode, and where the words go (exit 1 when it does not)
-    setup [--python P] [--device D] [--speak on|off] [--mode M]   this machine's settings
+    voice on|off                     answers read aloud, or only on screen
+    wake name|context                the name needed, or no name: the reader decides from the words
+    setup [--python P] [--device D] [--speak on|off] [--wake name|context] [--mode M]   this machine's settings
     devices                          the microphones on this machine
     run [--mode M] [--wav FILE] [--seconds N]   the listener itself, in the foreground (start runs this)
 
@@ -170,13 +174,21 @@ def read_config(home: Path | None = None) -> dict:
     device = raw.get("device")
     if isinstance(device, (str, int)) and not isinstance(device, bool) and str(device).strip():
         out["device"] = device
-    if raw.get("speak") in ("on", "off"):
-        out["speak"] = raw["speak"]
+    shared = ml.settings(home)
+    out["speak"] = shared["speak"]
+    out["wake"] = shared["wake"]
     return out
 
 
 def write_config(home: Path | None = None, **changes) -> dict:
-    """Merges the changes into this machine's settings (a value None removes the key)."""
+    """Merges the changes into this machine's settings (a value None removes the key). The voice settings shared with
+    meetings (speak, wake, …) go through their one writer, meeting_live.py settings."""
+    shared = {k: changes.pop(k) for k in list(changes) if k in ml.SETTINGS_DEFAULTS}
+    if shared:
+        try:
+            ml.set_settings(home, **shared)
+        except ml.UsageError as exc:
+            raise UsageError(str(exc)) from exc
     path = live_dir(home) / "config.json"
     raw = read_json(path, {})
     raw = raw if isinstance(raw, dict) else {}
@@ -534,6 +546,7 @@ class Listener:
         if mode not in MODES:
             raise UsageError(f"mode is one of {', '.join(MODES)}")
         self.home, self.mode = home, mode
+        self.wake = ml.settings(home)["wake"]  # name | context: whether the name is needed
         self.recognize, self.reader, self.voice, self.segmenter = recognizer, reader, voice, segmenter
         self.clock = clock
         self.pid = pid or os.getpid()
@@ -563,7 +576,7 @@ class Listener:
                 "target": {"session": t["session"], "folder": t["folder"]} if t else None,
                 "said": self.said[-160:], "sent": self.sent[-160:], "follow": self.clock() < self.follow_until,
                 "device": self.device, "mic": "silent" if self.mic_silent else "ok",
-                "speak": "on" if self.voice.enabled else "off", "started": self.started,
+                "speak": "on" if self.voice.enabled else "off", "wake": self.wake, "started": self.started,
                 "updated": iso_now(), "at": now_ms()}
 
     @property
@@ -590,8 +603,11 @@ class Listener:
         if isinstance(control, dict) and control.get("mode") in MODES and control["mode"] != self.mode:
             self.mode = control["mode"]
             self.follow_until = 0.0
-        # the voice switch (config.json `speak`), at once: /neuroflow:live --voice, or said aloud
-        speak = read_config(self.home)["speak"] == "on"
+        # the voice switch (config.json `speak`) and the name (`wake`), at once: /neuroflow:live --voice / --wake,
+        # the app's Settings, or said aloud
+        config = read_config(self.home)
+        self.wake = config["wake"]
+        speak = config["speak"] == "on"
         if speak != self.voice.enabled:
             self.voice.enabled = speak
             if not speak:
@@ -656,11 +672,14 @@ class Listener:
         if (speaking or now - self.voice_ended < ECHO_AFTER_S) and self.voice.text and is_echo(text, self.voice.text):
             return None
         named = ml.wake_match(text)
-        if speaking:
-            self.voice.stop()  # the person speaks over the voice: it stops at once
+        context = self.wake == "context"
+        if speaking and (named or not context or len(ml.fold(text).split()) >= 3):
+            self.voice.stop()  # the person speaks over the voice: it stops at once (a short "mhm" does not, in context)
             self.voice_ended = now
+        elif speaking:
+            return None  # a backchannel over the voice: neither for neuroflow nor a stop
         follow = began < self.follow_until
-        if not named and not follow:
+        if not named and not follow and not context:
             return None  # not for neuroflow: never shown, never sent
         target = pick_target(self.sessions, self.mode)
         if target is None:
@@ -672,7 +691,8 @@ class Listener:
             self.set_state("listening")
             return {"intent": "summon", "said": text}
         self.set_state("reading")
-        read = self.reader.read(text, "wake" if named and not follow else "follow", self.context(target))
+        how = "follow" if follow else "wake" if named else "context"
+        read = self.reader.read(text, how, self.context(target))
         intent = read.get("intent")
         result = {"intent": intent, "said": text}
         if read.get("error"):
@@ -1118,6 +1138,15 @@ def set_voice(home: Path | None, speak: str) -> dict:
     return {**status(home), "speak": speak}
 
 
+def set_wake(home: Path | None, wake: str) -> dict:
+    """The name needed (name) or not (context): this machine's setting, shared with meetings and the app, taken by a
+    running listener at its next tick."""
+    if wake not in ("name", "context"):
+        raise UsageError("wake is name or context")
+    write_config(home, wake=wake)
+    return {**status(home), "wake": wake, "changed": "wake"}
+
+
 def set_mode(home: Path | None, mode: str) -> dict:
     if mode not in MODES:
         raise UsageError(f"mode is one of {', '.join(MODES)}")
@@ -1151,7 +1180,7 @@ def stop(home: Path | None = None) -> dict:
 
 
 def setup(home: Path | None = None, python: str | None = None, device=None, speak: str | None = None,
-          mode: str | None = None) -> dict:
+          mode: str | None = None, wake: str | None = None) -> dict:
     changes = {}
     if python is not None:
         if python and not Path(python).exists():
@@ -1163,6 +1192,10 @@ def setup(home: Path | None = None, python: str | None = None, device=None, spea
         if speak not in ("on", "off"):
             raise UsageError("speak is on or off")
         changes["speak"] = speak
+    if wake is not None:
+        if wake not in ("name", "context"):
+            raise UsageError("wake is name or context")
+        changes["wake"] = wake
     if mode is not None:
         if mode not in MODES:
             raise UsageError(f"mode is one of {', '.join(MODES)}")
@@ -1412,6 +1445,10 @@ def summary(result: dict) -> str:
         mic = (result.get("microphone") or {}).get("device") or "the default microphone"
         voices = ", ".join(result.get("voices") or []) or "none (answers are not read aloud)"
         return f"ready: {result.get('engine')} on {result.get('python')}, microphone {mic}, voices {voices}"
+    if result.get("changed") == "wake":
+        return ("no name needed: neuroflow takes what is plainly meant for it" if result["wake"] == "context"
+                else "the name needed: say neuroflow first") \
+            + (", taken by the running listener" if result.get("running") else ", from the next start")
     if "speak" in result:
         return ("voice off: answers only on screen" if result["speak"] == "off" else "voice on: answers read aloud") \
             + (", taken by the running listener" if result.get("running") else ", from the next start")
@@ -1442,6 +1479,8 @@ def main(argv: list[str] | None = None) -> int:
     m.add_argument("mode", choices=MODES)
     vo = sub.add_parser("voice", parents=[common], help="answers read aloud (on) or only on screen (off)")
     vo.add_argument("speak", choices=("on", "off"))
+    wk = sub.add_parser("wake", parents=[common], help="the name needed (name) or not (context)")
+    wk.add_argument("wake", choices=("name", "context"))
     sub.add_parser("stop", parents=[common], help="stop the listener")
     sub.add_parser("status", parents=[common], help="whether it runs, and where the words go")
     sub.add_parser("devices", parents=[common], help="the microphones on this machine")
@@ -1449,6 +1488,7 @@ def main(argv: list[str] | None = None) -> int:
     su.add_argument("--python")
     su.add_argument("--device")
     su.add_argument("--speak", choices=("on", "off"))
+    su.add_argument("--wake", choices=("name", "context"))
     su.add_argument("--mode", choices=MODES)
     ins = sub.add_parser("install", parents=[common], help="what this machine needs for live; --yes puts it in place")
     ins.add_argument("--yes", action="store_true", help="install: neuroflow's own environment, the packages, the models")
@@ -1475,6 +1515,8 @@ def main(argv: list[str] | None = None) -> int:
             result = set_mode(home, args.mode)
         elif args.cmd == "voice":
             result = set_voice(home, args.speak)
+        elif args.cmd == "wake":
+            result = set_wake(home, args.wake)
         elif args.cmd == "stop":
             result = stop(home)
         elif args.cmd == "status":
@@ -1483,7 +1525,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.cmd == "devices":
             result = {"microphones": devices_in(interpreter(home))}
         elif args.cmd == "setup":
-            result = setup(home, args.python, args.device, args.speak, args.mode)
+            result = setup(home, args.python, args.device, args.speak, args.mode, args.wake)
         elif args.cmd == "install":
             result = install(home, args.yes, args.voice, args.python)
             code = 0 if result["ready"] else 1

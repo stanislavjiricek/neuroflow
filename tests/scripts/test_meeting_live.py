@@ -3,7 +3,9 @@ claude process) and the extractor over a recording (the stub engine). No model, 
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import math
 import queue
@@ -201,7 +203,8 @@ class ParticipantTest(unittest.TestCase):
         earlier = [{"n": 1, "at": "0:01", "speaker": "S1", "text": "So the data from"}]
         text = ml.tick_input(ctx, [{"n": 2, "at": "0:03", "speaker": "S1", "text": "the pilot is in."}], st, earlier=earlier)
         for part in ("Recording: @stan (Stan Example)", "S1 = @stan", "voice not known = Robert",
-                     "Earlier lines (context only", "[1] 0:01 S1: So the data from", "New lines:\n[2] 0:03 S1: the pilot is in."):
+                     "Earlier lines (context only", "[1] 0:01 @stan (S1): So the data from",
+                     "New lines:\n[2] 0:03 @stan (S1): the pilot is in.", "Addressing: by name"):
             self.assertIn(part, text)
         self.assertLess(text.index("[1] 0:01"), text.index("New lines:"), "the earlier lines come before the new ones")
 
@@ -318,7 +321,8 @@ class ExtractorTest(unittest.TestCase):
                       "question": {"addressed": True, "text": "When is the deadline?"}}
             out = io.StringIO()
             result = ml.run(sid, {"roster": [{"handle": "ana", "name": "Ana"}], "stops": []}, home, out=out,
-                            spawn=lambda argv, cwd=None: FakeProc(lambda text, n: json.dumps(answer)), poll=0.01, idle_exit=1.0)
+                            spawn=lambda argv, cwd=None: FakeProc(lambda text, n: json.dumps(answer)), poll=0.01, idle_exit=1.0,
+                            final=False)
             lines = out.getvalue().splitlines()
             self.assertEqual(lines[0], "· Ana reruns the ICA by Friday.")
             self.assertRegex(lines[1], r"^\[p-[0-9a-f]{10}\] task: Rerun the ICA → @ana due:2026-12-11$")
@@ -377,6 +381,351 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(asked[0]["said"], "neuroflow, end the meeting")
         with self.assertRaises(ml.UsageError):
             reader.read("x", "yell", self.CONTEXT)
+
+
+def recording(home: Path, said: list[tuple[str, str | None]]) -> tuple[str, Path]:
+    """A closed meeting recording whose transcript is `said` (text, voice label), one chunk per line."""
+    sid = ma.new_session("meeting", meeting="2026-12-12-lab", home=home)["id"]
+    folder = ma.audio_dir(home) / sid
+    (folder / "chunks" / "mic").mkdir(parents=True, exist_ok=True)
+    tone = [0.2 * math.sin(i / 10) for i in range(ma.RATE)]
+    for n, (text, _) in enumerate(said, 1):
+        (folder / "chunks" / "mic" / f"{n:06d}.txt").write_text(text, encoding="utf-8")
+        ma.add_chunk(sid, "mic", float(n), ma.wav_bytes(ma.pcm16(tone)), home)
+    ma.transcribe(sid, home=home, engine=ma.StubEngine())
+    for row, (_, label) in zip(ma.segments(sid, home), said):
+        if label:
+            ma.append_jsonl(folder / "speakers.jsonl", {"chunk": row["chunk"], "start": row["start"], "label": label})
+    return sid, folder
+
+
+class RequestTest(unittest.TestCase):
+    """#305: a request said to neuroflow becomes a proposal at once, and its content may come later."""
+
+    def test_a_request_before_its_content_waits_and_a_later_line_fills_it(self) -> None:
+        kept, dropped = ml.validate({"proposals": [{"kind": "task", "text": None, "request": True, "owner": "@ana", "evidence": [4]},
+                                                   {"kind": "decision", "text": None}]}, STOPS, ROSTER, salt=4)
+        self.assertEqual(len(kept["proposals"]), 1, "a draft only when it was asked for")
+        draft = kept["proposals"][0]
+        self.assertEqual((draft["text"], draft["missing"], draft["request"], draft["owner"]), ("", "text", True, "ana"))
+        self.assertTrue(any("decision without text" in d for d in dropped))
+        again, _ = ml.validate({"proposals": [{"kind": "task", "text": None, "request": True, "evidence": [9]}]}, STOPS, ROSTER, salt=9)
+        self.assertNotEqual(again["proposals"][0]["id"], draft["id"], "two requests said apart are two proposals")
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            ma.append_jsonl(folder / "extract.jsonl", {"tick": 1, "upto": 4, **kept})
+            fill, _ = ml.validate({"proposals": [{"kind": "task", "text": "Send the pilot data to Ben", "owner": "ana",
+                                                  "due": "2026-12-18", "fills": draft["id"]},
+                                                 {"kind": "task", "text": "Book the room", "fills": "p-notopen00"}]},
+                                  STOPS, ROSTER, known={draft["id"]}, open_ids={draft["id"]}, salt=6)
+            self.assertEqual(fill["proposals"][0]["fills"], draft["id"])
+            self.assertNotIn("fills", fill["proposals"][1], "only an open proposal can be filled")
+            ma.append_jsonl(folder / "extract.jsonl", {"tick": 2, "upto": 6, **fill})
+            st = ml.state(folder)
+            pending = [p for p in st["proposals"] if p["status"] == "pending"]
+            self.assertEqual(len(pending), 2, "the filler is not a second card")
+            got = next(p for p in pending if p["id"] == draft["id"])
+            self.assertEqual((got["text"], got["due"], got["missing"], got["filled"]),
+                             ("Send the pilot data to Ben", "2026-12-18", None, 1))
+            self.assertIn(fill["proposals"][0]["id"], st["seen"], "the filler is never proposed again")
+            # a correction of the same text with another owner is new, and moves the card
+            fix, _ = ml.validate({"proposals": [{"kind": "task", "text": "Send the pilot data to Ben", "owner": "ben",
+                                                 "fills": draft["id"]}]}, STOPS, ROSTER, known=set(st["seen"]),
+                                 open_ids={draft["id"]})
+            self.assertEqual(len(fix["proposals"]), 1)
+            ma.append_jsonl(folder / "extract.jsonl", {"tick": 3, "upto": 7, **fix})
+            ml.answer(folder, draft["id"], "accept", "ana")
+            late, _ = ml.validate({"proposals": [{"kind": "task", "text": "Something else", "fills": draft["id"]}]},
+                                  STOPS, ROSTER, open_ids=set())
+            self.assertNotIn("fills", late["proposals"][0], "an answered proposal is filled no more")
+            st = ml.state(folder)
+            self.assertEqual(next(p for p in st["proposals"] if p["id"] == draft["id"])["owner"], "ben")
+
+    def test_the_tick_names_drafts_people_and_how_neuroflow_is_addressed(self) -> None:
+        st = {"proposals": [{"id": "p-1", "kind": "task", "text": "", "status": "pending", "missing": "text", "owner": "ana"}],
+              "participants": [{"label": "S2", "name": "Dana", "handle": None, "how": "answered"}],
+              "voices": [{"label": "S1", "name": None, "handle": None, "sample": "so we need the caps"},
+                         {"label": "S2", "name": "Dana", "handle": None, "sample": "yes"}],
+              "refused": [{"label": "S1", "name": "robert"}]}
+        lines = [{"n": 3, "at": "0:03", "speaker": "S2", "text": "I can do it."}]
+        text = ml.tick_input({"addressing": "context", "stops": []}, lines, st)
+        for part in ("p-1 task (waiting for its text) → @ana", "S2 = Dana (a guess)", "Addressing: from context",
+                     "Voices nobody named yet: S1 (said: \"so we need the caps\")", "Refused pairings (never again): S1 is not robert",
+                     "[3] 0:03 Dana? (S2): I can do it.", "(none: this meeting has no agenda)"):
+            self.assertIn(part, text)
+        self.assertIn("Addressing: by name", ml.tick_input({}, lines, st))
+        self.assertEqual(ml.proposal_line({"id": "p-1", "kind": "task", "text": "", "request": True}),
+                         "[p-1] task (asked): (what should it say?) → owner?")
+
+
+class PeopleTest(unittest.TestCase):
+    """Who is who: names held to the lines, guesses marked, and the person's word over the model's."""
+
+    LINES = {1: {"n": 1, "speaker": "S1", "text": "Hi, I am Dana, from the imaging core."},
+             2: {"n": 2, "speaker": "S2", "text": "Robert, what do you think?"},
+             3: {"n": 3, "speaker": "S3", "text": "I think we wait."},
+             4: {"n": 4, "speaker": "S2", "text": "So S3 is Robert, and the one before was Danou."}}
+
+    def test_a_name_is_held_to_the_lines_it_cites(self) -> None:
+        got = ml.check_people([
+            {"label": "S1", "name": "Dana", "how": "introduced", "evidence": [1]},
+            {"label": "S3", "name": "Robert", "how": "introduced", "evidence": [2, 3]},
+            {"label": "S3", "name": "Robert", "how": "introduced", "evidence": [4]},
+            {"label": "S1", "name": "Dana", "how": "introduced", "evidence": [4]},
+            {"label": "S4", "name": "Eva", "how": "introduced", "evidence": [2]},
+            {"label": "S3", "name": "Robert", "how": "not", "evidence": []},
+            {"label": "S2", "name": "Ben", "how": "introduced", "evidence": []},
+        ], self.LINES, fallback=[3])
+        self.assertEqual([(p["label"], p["how"]) for p in got],
+                         [("S1", "introduced"), ("S3", "answered"), ("S3", "introduced"), ("S1", "answered"),
+                          ("", "addressed"), ("S3", "not"), ("", "addressed")])
+
+    def test_the_persons_word_beats_the_model(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            sid, folder = recording(home, [("Hi, I am Dana.", "S1"), ("Robert, ready?", "S1"), ("Yes.", "S2"),
+                                           ("Good.", "S2"), ("Fine.", "S2"), ("Next.", "S3")])
+            ma.append_jsonl(folder / "extract.jsonl", {"tick": 1, "upto": 3, "participants": [
+                {"label": "S1", "name": "Dana", "handle": None, "how": "introduced"},
+                {"label": "S2", "name": "Robert", "handle": None, "how": "answered"}]})
+            st = ml.state(folder)
+            names = {v["label"]: (v["name"], v["how"], v["lines"]) for v in st["voices"]}
+            self.assertEqual(names, {"S1": ("Dana", "introduced", 2), "S2": ("Robert", "answered", 3), "S3": (None, None, 1)})
+            self.assertEqual(st["ask"], [], "S3 spoke once: nobody is asked yet")
+            ma.append_jsonl(folder / "extract.jsonl", {"tick": 2, "upto": 6, "participants": [
+                {"label": "S1", "name": "Eva", "handle": None, "how": "answered"}]})
+            self.assertEqual({v["label"]: v["name"] for v in ml.state(folder)["voices"]}["S1"], "Dana",
+                             "a guess never takes the voice of someone who introduced themselves")
+            ml.name_voice(folder, "S2", refuse=True, name="Robert")
+            st = ml.state(folder)
+            self.assertIsNone(next(v for v in st["voices"] if v["label"] == "S2")["name"])
+            self.assertEqual([a["label"] for a in st["ask"]], ["S2"], "heard three times, nobody named: asked")
+            self.assertEqual(st["refused"], [{"label": "S2", "name": "robert"}])
+            ma.append_jsonl(folder / "extract.jsonl", {"tick": 3, "upto": 6, "participants": [
+                {"label": "S2", "name": "Robert", "handle": None, "how": "introduced"}]})
+            self.assertIsNone(next(v for v in ml.state(folder)["voices"] if v["label"] == "S2")["name"],
+                              "a refused pairing stays refused")
+            ml.name_voice(folder, "S2", name="Ben Example", handle="@ben")
+            st = ml.state(folder)
+            self.assertEqual(next(v for v in st["voices"] if v["label"] == "S2")["handle"], "ben")
+            self.assertEqual(st["ask"], [])
+            ml.name_voice(folder, "S1", name="Ben Example", handle="ben")
+            voices = {v["label"]: v["handle"] for v in ml.state(folder)["voices"]}
+            self.assertEqual((voices["S1"], voices["S2"]), ("ben", None), "one person, one voice: the newest word wins")
+            ml.name_voice(folder, "S2", skip=True)
+            ml.name_voice(folder, "S2")  # unnamed again
+            self.assertEqual(ml.state(folder)["ask"], [], "a skipped voice is not asked about again")
+            with self.assertRaises(ml.UsageError):
+                ml.name_voice(folder, "not a label!", name="x")
+            with self.assertRaises(ml.UsageError):
+                ml.name_voice(folder, "S2", refuse=True)
+            view = json.loads((folder / "view.json").read_text(encoding="utf-8"))
+            self.assertEqual(view["session"], sid)
+
+    def test_one_line_given_to_another_voice(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            sid, folder = recording(home, [("First.", "S1"), ("Second.", "S1")])
+            row = ma.segments(sid, home)[1]
+            ml.set_line(folder, row["chunk"], row["start"], "@ana")
+            self.assertEqual([r["speaker"] for r in ma.segments(sid, home)], ["S1", "ana"])
+            ml.set_line(folder, row["chunk"], row["start"], "S2")
+            self.assertEqual([r["speaker"] for r in ma.segments(sid, home)], ["S1", "S2"], "the last word on a line wins")
+            with self.assertRaises(ml.Finding):
+                ml.set_line(folder, 99, 0.0, "S1")
+            with self.assertRaises(ml.UsageError):
+                ml.set_line(folder, row["chunk"], row["start"], "two words")
+
+
+class NotesTest(unittest.TestCase):
+    """#303: the digest goes into the meeting as it is made, beside whatever else writes the file."""
+
+    def test_the_digest_goes_to_the_end_of_the_notes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "m.md"
+            path.write_bytes("\ufeff---\ntitle: Lab\n---\r\n## Agenda\r\n- one\r\n\r\n## Notes\r\n[10:00] typed\r\n\r\n## Decisions\r\n".encode("utf-8"))
+            line = ml.digest_line("Ana reruns the ICA.", "2026-12-12T09:05:00Z")
+            self.assertRegex(line, r"^\[\d\d:\d\d\] Ana reruns the ICA\. — live$")
+            self.assertEqual(ml.write_notes(path, [line]), 1)
+            self.assertEqual(ml.write_notes(path, [line]), 0, "a line already there is not written twice")
+            raw = path.read_bytes()
+            self.assertTrue(raw.startswith(b"\xef\xbb\xbf"), "the BOM stays")
+            text = raw.decode("utf-8-sig")
+            self.assertIn(f"[10:00] typed\r\n{line}\r\n\r\n## Decisions", text, "CRLF kept, before the next section")
+            bare = Path(tmp) / "bare.md"
+            bare.write_text("# Lab\n\nSome text.\n", encoding="utf-8")
+            ml.write_notes(bare, [line])
+            self.assertEqual(bare.read_text(encoding="utf-8"), f"# Lab\n\nSome text.\n\n## Notes\n\n{line}\n")
+            empty = Path(tmp) / "empty.md"
+            empty.write_text("## Notes\n\n## Decisions\n", encoding="utf-8")
+            ml.write_notes(empty, [line])
+            self.assertEqual(empty.read_text(encoding="utf-8"), f"## Notes\n\n{line}\n\n## Decisions\n")
+
+    def test_a_writer_that_raced_is_read_again(self) -> None:
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "m.md"
+            path.write_text("## Notes\n[10:00] typed\n", encoding="utf-8")
+            real = ml._meeting_audio().replace_file
+            calls = {"n": 0}
+            original_stat = Path.stat
+
+            def racing_stat(self, *a, **k):
+                result = original_stat(self, *a, **k)
+                if self == path and calls["n"] == 1:  # the second look, just before the write: someone wrote it
+                    calls["n"] += 1
+                    data = self.read_text(encoding="utf-8") + "[10:01] typed meanwhile\n"
+                    self.write_text(data, encoding="utf-8")
+                    import os as _os
+                    _os.utime(self, ns=(result.st_atime_ns, result.st_mtime_ns + 10_000_000))
+                    return original_stat(self, *a, **k)
+                if self == path:
+                    calls["n"] += 1
+                return result
+            with mock.patch.object(Path, "stat", racing_stat):
+                self.assertEqual(ml.write_notes(path, ["[10:02] digest — live"]), 1)
+            self.assertEqual(path.read_text(encoding="utf-8"),
+                             "## Notes\n[10:00] typed\n[10:01] typed meanwhile\n[10:02] digest — live\n")
+            del real
+
+
+class SettingsTest(unittest.TestCase):
+    def test_this_machines_voice_settings(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            self.assertEqual(ml.settings(home), ml.SETTINGS_DEFAULTS)
+            path = ml.settings_path(home)
+            path.parent.mkdir(parents=True)
+            path.write_text(json.dumps({"mode": "global", "python": "/x/python", "speak": "loud", "wake": "context"}), encoding="utf-8")
+            self.assertEqual((ml.settings(home)["speak"], ml.settings(home)["wake"]), ("on", "context"), "a bad value reads as the default")
+            got = ml.set_settings(home, speak="off", final="off", final_model="opus")
+            self.assertEqual((got["speak"], got["final"], got["final_model"]), ("off", "off", "opus"))
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual((raw["mode"], raw["python"]), ("global", "/x/python"), "neuroflow live's own keys stay")
+            for bad in ({"wake": "shout"}, {"volume": "11"}, {"model": "two words"}):
+                with self.assertRaises(ml.UsageError):
+                    ml.set_settings(home, **bad)
+            self.assertEqual(ml.set_settings(home, speak=None)["speak"], "on", "None takes it back to the default")
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(ml.main(["--home", str(home), "settings", "--set", "follow=off", "--json"]), 0)
+            self.assertEqual(ml.settings(home)["follow"], "off")
+            self.assertEqual(ml.main(["--home", str(home), "settings", "--set", "follow"]), 2)
+
+
+class FinalPassTest(unittest.TestCase):
+    """#305: before the close, the whole transcript once more for what the live ticks missed."""
+
+    def test_windows_overlap_so_nothing_said_across_a_cut_is_lost(self) -> None:
+        lines = [{"n": i, "text": "x" * 100} for i in range(1, 41)]
+        parts = ml.windows(lines, budget=1000)
+        self.assertGreater(len(parts), 3)
+        for a, b in zip(parts, parts[1:]):
+            self.assertEqual(a[-ml.EARLIER_LINES:], b[:ml.EARLIER_LINES])
+        self.assertEqual(parts[-1][-1]["n"], 40)
+
+    def test_the_final_pass_adds_what_was_missed_once(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            sid, folder = recording(home, [("Ana takes the ethics form.", "S1"), ("And we keep the old filter.", "S2")])
+            old = ml.stable_id("task", "Ethics form", None)
+            ma.append_jsonl(folder / "extract.jsonl", {"tick": 1, "upto": 2, "proposals": [
+                {"id": old, "kind": "task", "text": "Ethics form", "owner": None}]})
+            ml.answer(folder, old, "dismiss", "ana")
+            answer = {"proposals": [{"kind": "task", "text": "Ethics form"},
+                                    {"kind": "decision", "text": "Keep the old filter", "evidence": [2]},
+                                    {"kind": "consent", "text": "yes"}]}
+            sent = []
+
+            class Session:
+                def ask(self, text, timeout):
+                    sent.append(text)
+                    return json.dumps(answer), 2.0, None
+            lines = ml.Extractor(folder, dict, Session()).lines(sid, home)
+            row = ml.final_pass(folder, lines, {"stops": [], "roster": []}, Session())
+            self.assertEqual([(p["kind"], p["text"], p["final"]) for p in row["proposals"]],
+                             [("decision", "Keep the old filter", True)], "never a dismissed one, never a consent")
+            self.assertIn("Proposals dismissed: task \"Ethics form\"", sent[0])
+            self.assertIn("Transcript, part 1 of 1", sent[0])
+            self.assertIsNone(ml.final_pass(folder, lines, {}, Session()), "once per recording")
+            st = ml.state(folder)
+            self.assertEqual(st["final"]["proposals"], 1)
+            self.assertTrue(next(p for p in st["proposals"] if p["kind"] == "decision")["final"])
+            self.assertTrue(ml.proposal_line(row["proposals"][0]).endswith("] decision (after the meeting): Keep the old filter"))
+
+            class Silent:
+                def ask(self, text, timeout):
+                    return None, 1.0, "no answer in 180 s"
+            with self.assertRaises(RuntimeError):
+                ml.final_pass(folder, lines, {}, Silent(), force=True)
+
+
+class TerminalRunTest(unittest.TestCase):
+    """#303: in the terminal the digest reaches the meeting, and proposals reach a watcher, while it records."""
+
+    def test_run_writes_the_digest_into_the_meeting_and_follow_prints_each_proposal_once(self) -> None:
+        import io
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            sid, folder = recording(home, [("Ana reruns the ICA.", "S1"), ("By Friday.", "S1")])
+            ma.close_session(sid, home)
+            meeting = home / "2026-12-12-lab.md"
+            meeting.write_text("---\ntitle: Lab\n---\n## Notes\n\n## Decisions\n", encoding="utf-8")
+            tick = {"digest": ["Ana reruns the ICA by Friday."],
+                    "proposals": [{"kind": "task", "text": "Rerun the ICA", "owner": "ana", "due": "2026-12-18"}]}
+            last = {"proposals": [{"kind": "decision", "text": "Average reference", "evidence": [1]}]}
+
+            def spawn(argv, cwd=None):
+                final = ml.FINAL_SYSTEM in argv
+                return FakeProc(lambda text, n: json.dumps(last if final else tick))
+            out = io.StringIO()
+            ml.run(sid, {"roster": [{"handle": "ana", "name": "Ana"}], "stops": []}, home, out=out, spawn=spawn,
+                   poll=0.01, idle_exit=1.0, meeting=meeting, final=True)
+            printed = out.getvalue().splitlines()
+            self.assertIn("· Ana reruns the ICA by Friday.", printed)
+            self.assertTrue(any(line.endswith("decision (after the meeting): Average reference") for line in printed))
+            self.assertIn("✓ final pass: 1 more", printed)
+            self.assertRegex(meeting.read_text(encoding="utf-8"),
+                             r"## Notes\n\n\[\d\d:\d\d\] Ana reruns the ICA by Friday\. — live\n\n## Decisions")
+            view = json.loads((folder / "view.json").read_text(encoding="utf-8"))
+            self.assertTrue(view["ended"])
+            self.assertEqual([p["kind"] for p in view["pending"]], ["task", "decision"])
+            watched = io.StringIO()
+            self.assertEqual(ml.follow(sid, home, out=watched, poll=0.01)["printed"], 2)
+            self.assertTrue(watched.getvalue().endswith("✓ the recording has ended\n"))
+            again = io.StringIO()
+            self.assertEqual(ml.follow(sid, home, out=again, poll=0.01)["printed"], 0, "a watcher started again goes on")
+            pid = view["pending"][0]["id"]
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(ml.main(["--home", str(home), "answer", "--session", sid, "--id", pid, "--action", "accept", "--json"]), 0)
+            self.assertEqual(len(json.loads((folder / "view.json").read_text(encoding="utf-8"))["pending"]), 1,
+                             "an answer redraws the pane")
+
+
+class ContextModeTest(unittest.TestCase):
+    """#305: no wake word, when the person chose so — the model decides from the words."""
+
+    def test_context_needs_the_model_to_say_it_was_addressed_but_no_name(self) -> None:
+        asked = []
+
+        class Session:
+            def __init__(self, answer):
+                self.answer = answer
+
+            def ask(self, text, timeout):
+                asked.append(json.loads(text))
+                return json.dumps(self.answer), 0.3, None
+        context = CommandTest.CONTEXT
+        got = ml.CommandReader(Session({"addressed": True, "intent": "next"})).read("next item please", "context", context)
+        self.assertEqual(got["intent"], "next")
+        self.assertEqual(asked[-1]["mode"], "context", "no name needed: the words go to the reader")
+        self.assertEqual(ml.CommandReader(Session({"intent": "next"})).read("next item please", "context", context)["intent"],
+                         "none", "unless the model says it was for neuroflow, nothing happens")
+        got = ml.PromptReader(Session({"addressed": True, "intent": "prompt", "prompt": "rerun the ICA"})).read(
+            "rerun the ICA", "context", {"sessions": []})
+        self.assertEqual(got["prompt"], "rerun the ICA")
+        self.assertEqual(ml.PromptReader(Session({"intent": "prompt", "prompt": "x"})).read("x", "context", {})["intent"], "none")
+        self.assertIn('Mode "context"', ml.COMMAND_SYSTEM)
+        self.assertIn('Mode "context"', ml.PROMPT_SYSTEM)
 
 
 if __name__ == "__main__":
