@@ -261,17 +261,32 @@ class Embedder:
         return norm(list(self.ext.compute(stream)))
 
 
+_CLUSTERS: dict[str, tuple] = {}  # a session folder → (its Speakers, the utterances already assigned)
+
+
 def label_session(session: str, home: Path | None = None, embedder=None, profiles: dict | None = None,
                   speakers: Speakers | None = None) -> list[dict]:
     """Labels every utterance not labelled yet, in order; returns the new labels. `embedder.embed(samples, rate)` and
     `profiles` are injectable (tests)."""
     ma = _meeting_audio()
     folder, _ = ma.load_session(session, home)
-    done = {(r.get("chunk"), r.get("start")) for r in ma.read_jsonl(folder / "speakers.jsonl")}
-    speakers = speakers or Speakers()
-    for row in ma.read_jsonl(folder / "speakers.jsonl"):  # rebuild the meeting's speakers from what is labelled
-        if isinstance(row.get("vec"), list) and str(row.get("label", "")).startswith("S"):
+    rows = ma.read_jsonl(folder / "speakers.jsonl")
+    done = {(r.get("chunk"), r.get("start")) for r in rows}
+    if speakers is None:
+        # the meeting's voices, kept from the last call: only vectors not seen yet are assigned, so labelling stays as
+        # quick in the second hour as in the first (rebuilt from the file when this process has not seen it)
+        cached = _CLUSTERS.get(str(folder))
+        if cached and not cached[1] <= done:
+            cached = None  # the file was rewritten: build the voices again from what it holds
+        speakers, assigned = cached if cached else (Speakers(), set())
+        _CLUSTERS[str(folder)] = (speakers, assigned)
+    else:
+        assigned = set()
+    for row in rows:  # rebuild the meeting's speakers from what is labelled
+        key = (row.get("chunk"), row.get("start"))
+        if key not in assigned and isinstance(row.get("vec"), list) and str(row.get("label", "")).startswith("S"):
             speakers.assign(row["vec"])
+            assigned.add(key)
     profiles = profiles or {}
     emb = embedder or Embedder(home)
     chunks = {c["n"]: c for c in ma.read_jsonl(folder / "chunks.jsonl")}
@@ -302,6 +317,8 @@ def label_session(session: str, home: Path | None = None, embedder=None, profile
                    "vec": [round(x, 5) for x in vec]}
         ma.append_jsonl(folder / "speakers.jsonl", row)
         done.add(key)
+        if not row["profile"]:
+            assigned.add(key)  # assigned above, as the row was made
         new.append(row)
     return new
 

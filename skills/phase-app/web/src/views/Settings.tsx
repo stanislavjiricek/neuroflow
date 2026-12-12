@@ -1,8 +1,9 @@
 // Settings: the app's own preferences (theme, density, aliases), saved to the flowie's app settings;
 // then Updates, two choices of this machine's ~/.neuroflow/user.yaml the app writes (auto_migrate,
 // update_check); then the person's other preferences and consents from user.yaml, read-only, each
-// with the way to change it. Settings never changes a consent. A shared screen never sees
-// any of it: /api/settings answers 403 there.
+// with the way to change it. Settings never changes a consent of user.yaml. Voice: this machine's voice settings, and
+// the person's own voice profile per team, given only after they read what it allows (their consent file in that
+// hive). A shared screen never sees any of it: /api/settings answers 403 there.
 
 import { useState } from 'preact/hooks'
 import { postJson } from '../api/client'
@@ -14,6 +15,7 @@ import { optimistic } from '../store/optimistic'
 import { appSettings, saveApp } from '../store/settings'
 import { Loading, PageHead, Section } from './parts'
 import { NotificationSettings } from './team/parts'
+import { VoiceSettingsSection } from './live/VoiceSettings'
 
 /** user.yaml keys the app knows: what each is, whether it is a consent, and how to change it. */
 export const USER_KEYS: Record<string, { label: string; consent?: boolean; how: string }> = {
@@ -158,6 +160,9 @@ export function Settings(_: { peek?: boolean }) {
       </Section>
       <Section label="Notifications">
         <NotificationSettings />
+      </Section>
+      <Section label="Voice">
+        <VoiceSettingsSection />
       </Section>
       <Loading q={q} what="your preferences">
         {settings => {

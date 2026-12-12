@@ -293,6 +293,9 @@ function slugify(title: string): string {
 
 /** The meetings area of the mock: one instance per MockApi, its state reset with the fixtures. */
 export class MeetingsMock {
+  /** What this meeting's recordings still propose (the audio mock), for the close (#305). */
+  waiting: ((level: string, file: string) => { waiting: unknown[]; finalizing: boolean; recorded: boolean }) | null = null
+
   constructor(private readonly host: MockHost) {}
 
   private get fx(): Fixtures {
@@ -1017,6 +1020,7 @@ export class MeetingsMock {
       level: lv.key, file: f.file, merge: { notes: notes.length, decisions: decisions.length, actions: actions.length, tensions: live.tensions.length },
       decisions: merged.decisions, written: false, can_log_decisions: !!this.fx.context.project, push: [], moves: [], logged: 0,
       tensions: list, task_info: this.taskInfo(list.flatMap(t => t.tasks)),
+      ...((this.waiting?.(lv.key, f.file) ?? { waiting: [], finalizing: false, recorded: false }) as Pick<CloseResult, 'waiting' | 'finalizing' | 'recorded'>),
       plan: {
         meeting: f.file, meeting_level: lv.kind, items, reported, created: [], linked_tasks: [], warnings: [],
         project: this.fx.context.project?.card ?? null, project_source: items.some(i => i.level !== 'project') ? 'card' : '', errors,

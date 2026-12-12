@@ -25,6 +25,9 @@ import { Loading, PageHead, Section } from '../parts'
 import { askAttr } from '../ai/ask-object'
 import { closeMeeting, following, meetingPath, meetingsApi, ownStop, sendLive, setOwnStop, shareStop, taskFromItem, tensionWrite, type CloseChoice } from './data'
 import { VoiceMeeting } from './Voice'
+import { audioApi } from '../live/api'
+import { voiceProfiles } from '../live/settings'
+import { Profile } from '../live/VoiceSettings'
 import { StateMark, consentText, useNow } from './Meetings'
 import { agendaItems, countdownText, followedStop, normalizeAction, parseAction, parseShorthand, secondsUntil, step, whenText } from './model'
 import { completeMention, mentionAt } from '../team/team-model'
@@ -631,6 +634,23 @@ function CloseTensionRow({ tension, info, hiveName, value, onChange }: {
   )
 }
 
+/** At the close of a meeting this machine recorded: the person's own voice profile in that team, offered when it is
+ *  off — its consent text first, written only on their own press (Settings → Voice has the same switch). */
+function OwnVoiceOffer({ level }: { level: string }) {
+  const pq = voiceProfiles()
+  useEffect(() => { void pq.load() }, [])
+  const hive = pq.data.value?.hives.find(h => h.level === level)
+  if (!hive || hive.on) return null
+  return (
+    <>
+      <h3 class="ap-label">Your voice in this team's meetings</h3>
+      <dl class="ap-prefs">
+        <Profile hive={hive} />
+      </dl>
+    </>
+  )
+}
+
 function CloseBody({ detail }: { detail: MeetingDetail }) {
   const [plan, setPlan] = useState<CloseResult | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -677,6 +697,18 @@ function CloseBody({ detail }: { detail: MeetingDetail }) {
       setBusy(false)
     }
   }
+  /** A proposal still waiting, answered at the close: written as in the Voice panel, then the plan is read again. */
+  const answerWaiting = async (session: string, id: string, action: 'accept' | 'dismiss') => {
+    setBusy(true)
+    try {
+      await audioApi.proposal({ session, id, action })
+      setPlan(await closeMeeting(detail.level, detail.file, { write: false }))
+    } catch (e) {
+      setError(describeError(e))
+    } finally {
+      setBusy(false)
+    }
+  }
   const items = plan?.plan.items ?? []
   const reported = (plan?.plan.reported ?? []).filter(r => r.column)
   const merge = plan?.merge
@@ -701,6 +733,23 @@ function CloseBody({ detail }: { detail: MeetingDetail }) {
               </ul>
             </>
           )}
+          {(plan.waiting ?? []).length > 0 && (
+            <>
+              <h3 class="ap-label">Still waiting for a yes</h3>
+              <p class="ap-quiet">What the recording proposed and nobody answered yet{plan.waiting!.some(w => w.final) ? ', with what the final pass found after the meeting' : ''}. Write or drop each here (edit one in the Voice panel), or close without them.</p>
+              <ul class="ap-mclose__waiting">
+                {plan.waiting!.map(w => (
+                  <li key={w.id}>
+                    <span class="ap-chip">{w.kind}{w.final ? ' · after the meeting' : ''}</span> {w.text || '(no words yet)'}{w.owner ? <span class="ap-mono"> @{w.owner}</span> : null}
+                    {' '}<button type="button" class="ap-btn is-small" disabled={busy || !w.text} onClick={() => void answerWaiting(w.session, w.id, 'accept')}>Write it</button>
+                    {' '}<button type="button" class="ap-btn is-quiet is-small" disabled={busy} onClick={() => void answerWaiting(w.session, w.id, 'dismiss')}>Not this</button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {plan.finalizing && <p class="ap-quiet"><Spiking label="Reading the whole meeting" /> The final pass is still reading the whole meeting: what it finds shows up above in a minute.</p>}
+          {plan.recorded && <OwnVoiceOffer level={detail.level} />}
           <h3 class="ap-label">Action items</h3>
           {items.length ? (
             <ul class="ap-mclose__items">

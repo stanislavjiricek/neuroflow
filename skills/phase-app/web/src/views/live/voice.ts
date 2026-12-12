@@ -14,6 +14,7 @@ import { askSession } from '../ai/ai-store'
 import { sendLive } from '../meetings/data'
 import { audioApi, type CommandMode, type CommandReading, type PhraseKey } from './api'
 import { rec, startRecording, stopRecording } from './recorder'
+import { speakOn, voiceSettings } from './settings'
 
 export type VoiceState = 'off' | 'command' | 'reading' | 'confirm' | 'acting' | 'speaking'
 
@@ -268,17 +269,37 @@ function browserSay(text: string, lang: string | null): Promise<void> {
   }).then(() => { hushNow = null })
 }
 
-/** Says a sentence out loud in a local voice (the app server's, or the browser's own), and shows it. With `barge`, the
- *  name said meanwhile stops it: answers the reading of what was said then (null when it was not stopped so). */
+/** The sentences of a text, each spoken on its own. */
+export function sentences(text: string): string[] {
+  return plain(text).split(/(?<=[.!?…])\s+/).map(s => s.trim()).filter(Boolean)
+}
+
+/** Says a sentence out loud in a local voice (the app server's, or the browser's own), and shows it. A longer text is
+ *  spoken sentence by sentence: the first plays as soon as it is made while the next is made, so the answer starts in
+ *  a fraction of the time the whole takes. With answers aloud off on this machine (Settings → Voice) it is only
+ *  shown. With `barge`, the name said meanwhile stops it: answers the reading of what was said then (null when it was
+ *  not stopped so). */
 export async function speak(text: string, lang: string | null, key?: PhraseKey, barge = false): Promise<CommandReading | null> {
   if (text) voice.line.value = text
   if (!text && !key) return null
+  if (!speakOn()) return null
   voice.speaking.value = true
   hushed = false
   const ear = barge ? bargeIn(text) : null
+  const parts = !key && text ? sentences(text) : []
   try {
-    const out = await audioApi.say({ ...(key ? { key } : {}), ...(text ? { text } : {}), lang })
-    if (!hushed) await playWav(out.wav)
+    if (parts.length > 1) {
+      let next = audioApi.say({ text: parts[0]!, lang })
+      for (let i = 0; i < parts.length && !hushed; i++) {
+        const out = await next
+        if (i + 1 < parts.length) next = audioApi.say({ text: parts[i + 1]!, lang })
+        if (!hushed) await playWav(out.wav)
+      }
+      next.catch(() => undefined)
+    } else {
+      const out = await audioApi.say({ ...(key ? { key } : {}), ...(text ? { text } : {}), lang })
+      if (!hushed) await playWav(out.wav)
+    }
   } catch {
     if (!hushed) await browserSay(text, lang)
   } finally {
@@ -498,8 +519,9 @@ function onKey(e: KeyboardEvent): void {
 }
 
 async function heardOnWake(samples: Float32Array): Promise<void> {
-  // paused while the person types, while the window is hidden, and while a command runs
-  if (paused || busy || document.hidden || Date.now() - typedAt < 2000) return
+  // paused while the person types, while the window is hidden, and while a command runs; and while this window
+  // records a meeting, whose extractor reads every line (a request said there becomes a proposal, never twice)
+  if (paused || busy || document.hidden || Date.now() - typedAt < 2000 || recordingMeeting()) return
   let r: CommandReading
   try {
     r = await audioApi.command({ wav: clip(samples), mode: 'wake' })
@@ -538,7 +560,7 @@ async function startWake(): Promise<void> {
     wakeMic = await openMic(s => void heardOnWake(s))
     voice.wakeOn.value = true
     document.addEventListener('keydown', onKey, true)
-    void audioApi.warm().catch(() => undefined)
+    warmUp()
   } catch (error) {
     voice.error.value = `The wake phrase needs the microphone: ${describeError(error)}`
     setWake(false)
@@ -574,8 +596,19 @@ export function setWake(on: boolean): void {
   else stopWake()
 }
 
-/** The orb mounted: the wake loop starts when it is on. */
+let warmedAt = 0
+
+/** The readers, the answering session and the voice boot ahead (the first command and answer are then as quick as
+ *  the next): when the wake loop starts, and when the person comes near the ring. At most once a minute. */
+export function warmUp(): void {
+  if (Date.now() - warmedAt < 60_000) return
+  warmedAt = Date.now()
+  void audioApi.warm(document.documentElement.lang || null).catch(() => undefined)
+}
+
+/** The orb mounted: the wake loop starts when it is on; this machine's voice settings are read. */
 export function initWake(): () => void {
+  void voiceSettings().load()
   if (voice.wake.value) void startWake()
   return () => stopWake()
 }

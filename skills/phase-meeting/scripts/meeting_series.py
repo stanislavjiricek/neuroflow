@@ -49,6 +49,7 @@ import json
 import os
 import re
 import sys
+import time
 import unicodedata
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -145,10 +146,20 @@ def read_lines(path: Path) -> tuple[list[str], str]:
 
 
 def write_text(path: Path, text: str) -> None:
+    """Atomic. On Windows the mod's meeting pane reading the file blocks the replace for a moment: it is tried again
+    for half a second, then the refusal is raised."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     tmp.write_bytes(text.encode("utf-8"))
-    os.replace(tmp, path)
+    for attempt in range(25):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if attempt == 24:
+                tmp.unlink(missing_ok=True)
+                raise
+            time.sleep(0.02)
 
 
 def fm_bounds(lines: list[str]) -> tuple[int, int] | None:

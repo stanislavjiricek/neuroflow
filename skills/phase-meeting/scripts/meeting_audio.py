@@ -201,12 +201,41 @@ def read_json(path: Path, default):
         return default
 
 
-def write_json(path: Path, data) -> None:
-    """Atomic: a crash leaves the old file or the new one, never half of either."""
+REPLACE_TRIES = 25  # 25 × 20 ms: how long a replace waits for a reader that holds the file
+
+
+def replace_file(tmp: Path, path: Path, tries: int = REPLACE_TRIES) -> None:
+    """os.replace, tried again while another process holds the target open (Windows refuses the replace for that
+    moment with PermissionError; elsewhere it never does). The last refusal is raised."""
+    for attempt in range(tries):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if attempt == tries - 1:
+                raise
+            time.sleep(0.02)
+
+
+def write_json(path: Path, data, best_effort: bool = False) -> bool:
+    """Atomic: a crash leaves the old file or the new one, never half of either. On Windows a file another process
+    holds open for reading (the mod's band and panes, the app) cannot be replaced for that moment: the replace is
+    tried again for half a second. A `best_effort` write — a status file written again every tick (live.json) — then
+    gives up and returns False, so a reader never ends a recording (#304); any other write raises."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")
-    os.replace(tmp, path)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    try:
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")
+        replace_file(tmp, path)
+        return True
+    except OSError:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        if best_effort:
+            return False
+        raise
 
 
 def append_jsonl(path: Path, row: dict) -> None:
@@ -228,14 +257,14 @@ def append_jsonl(path: Path, row: dict) -> None:
         os.fsync(out.fileno())
 
 
-def read_jsonl(path: Path) -> list[dict]:
-    """Every whole line; a line cut by a crash is skipped."""
+_JSONL: dict[str, tuple] = {}  # path → (inode, mtime_ns, size, offset read to, the bytes before it, rows)
+_JSONL_LOCK = threading.Lock()
+_JSONL_MAX = 256
+
+
+def _parse_lines(data: bytes) -> list[dict]:
     rows = []
-    try:
-        text = path.read_text(encoding="utf-8")
-    except OSError:
-        return rows
-    for line in text.splitlines():
+    for line in data.decode("utf-8", errors="replace").splitlines():
         try:
             row = json.loads(line)
         except ValueError:
@@ -243,6 +272,50 @@ def read_jsonl(path: Path) -> list[dict]:
         if isinstance(row, dict):
             rows.append(row)
     return rows
+
+
+def read_jsonl(path: Path) -> list[dict]:
+    """Every whole line; a line cut by a crash is skipped. Read once: these files only grow (append_jsonl), so a file
+    read before is read on from where the last read ended — a meeting's tick, its labels and its state stay as quick
+    in the second hour as in the first. A file that shrank, was replaced or changed before that point is read whole
+    again. Each call gets its own copies of the rows."""
+    key = str(path)
+    try:
+        st = path.stat()
+    except OSError:
+        with _JSONL_LOCK:
+            _JSONL.pop(key, None)
+        return []
+    with _JSONL_LOCK:
+        hit = _JSONL.get(key)
+    if hit and hit[:3] == (st.st_ino, st.st_mtime_ns, st.st_size):
+        return [dict(r) for r in hit[5]]
+    start, rows, sig = 0, [], b""
+    if hit and hit[0] == st.st_ino and st.st_size >= hit[3]:
+        start, rows, sig = hit[3], hit[5], hit[4]
+    try:
+        with open(path, "rb") as fh:
+            if start:
+                fh.seek(start - len(sig))
+                if fh.read(len(sig)) != sig:  # rewritten in place: read it whole
+                    fh.seek(0)
+                    start, rows = 0, []
+            data = fh.read()
+    except OSError:
+        return []
+    end = data.rfind(b"\n") + 1
+    whole, rest = data[:end], data[end:]
+    rows = rows + _parse_lines(whole)
+    offset = start + len(whole)
+    with _JSONL_LOCK:
+        if len(_JSONL) >= _JSONL_MAX:
+            _JSONL.pop(next(iter(_JSONL)))
+        before = (data if start == 0 else sig + data)[:end + (len(sig) if start else 0)]
+        _JSONL[key] = (st.st_ino, st.st_mtime_ns, st.st_size, offset, before[-32:], rows)
+    out = [dict(r) for r in rows]
+    if rest.strip():  # a last line without its newline yet: counted when whole, never kept half
+        out += _parse_lines(rest)
+    return out
 
 
 def user_keep_days(home: Path | None = None) -> int:
@@ -515,9 +588,9 @@ def add_chunk(session: str, source: str, start: float, wav: bytes, home: Path | 
     rel = f"chunks/{source}/{n:06d}.wav"
     target = path / rel
     target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_name(target.name + ".tmp")
+    tmp = target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     tmp.write_bytes(wav)
-    os.replace(tmp, target)
+    replace_file(tmp, target)
     row = {"n": n, "source": source, "start": round(float(start), 3), "end": round(float(start) + len(pcm) / 2 / RATE, 3),
            "rms": rms_dbfs(pcm), "file": rel}
     append_jsonl(path / "chunks.jsonl", row)
@@ -532,9 +605,17 @@ def repair_index(path: Path) -> list[dict]:
     rows = read_jsonl(path / "chunks.jsonl")
     known = {r.get("file") for r in rows}
     added = []
-    for wav in sorted((path / "chunks").glob("*/*.wav")):
-        rel = wav.relative_to(path).as_posix()
-        if rel in known or not re.match(r"^\d{6}$", wav.stem):
+    unknown = []
+    try:  # one listing of the folders, names only: as quick with two thousand chunks as with ten
+        for source in os.scandir(path / "chunks"):
+            if source.is_dir():
+                unknown += [f"chunks/{source.name}/{e.name}" for e in os.scandir(source.path)
+                            if e.name.endswith(".wav") and f"chunks/{source.name}/{e.name}" not in known]
+    except OSError:
+        return added
+    for rel in sorted(unknown):
+        wav = path / rel
+        if not re.match(r"^\d{6}$", wav.stem):
             continue
         try:
             pcm, rate = read_wav(wav.read_bytes())
@@ -730,6 +811,12 @@ def transcribe(session: str, engine_name: str = "auto", home: Path | None = None
 def segments(session: str, home: Path | None = None) -> list[dict]:
     """The session's utterances in time order; a chunk transcribed twice (a crash) keeps its last transcription."""
     path, _ = load_session(session, home)
+    return segments_in(path)
+
+
+def segments_in(path: Path) -> list[dict]:
+    """segments() of a session folder already found. Who spoke comes from speakers.jsonl, where the last row of an
+    utterance wins: a person's correction of one line (`manual`, meeting_live.py line) beats the voice model."""
     rows = read_jsonl(path / "segments.jsonl")
     newest: dict = {}
     for row in rows:
@@ -950,12 +1037,18 @@ def record(session: str, sources: list[str], seconds: float | None, home: Path |
             wrote.clear()
             try:
                 transcribe_new()
-            except (Finding, UsageError, OSError, RuntimeError, ValueError) as exc:
+            except OSError as exc:  # a file held elsewhere for a moment: the next chunk tries again
+                if f"transcribe: {exc}" not in errors:
+                    errors.append(f"transcribe: {exc}")
+                wrote.set()
+                time.sleep(0.5)
+            except (Finding, UsageError, RuntimeError, ValueError) as exc:
                 errors.append(f"transcribe: {exc}")
                 return
 
     def heartbeat(state: str) -> None:
-        write_json(live_path(home), {
+        """The status the band, the pane and the app read; a write they block is skipped (#304), never fatal."""
+        write_json(live_path(home), best_effort=True, data={
             "session": session, "kind": info.get("kind"), "title": info.get("title"), "pid": os.getpid(),
             "started": info.get("created"), "elapsed": round(time.time() - t0, 1), "state": state,
             "sources": sources, "levels": levels, "chunks": sum(counts.values()), "segments": printed["segments"],

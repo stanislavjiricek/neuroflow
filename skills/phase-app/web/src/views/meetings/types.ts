@@ -485,6 +485,12 @@ export interface CloseResult {
   plan: ClosePlan
   tensions: CloseTension[]
   task_info: Record<string, TaskInfo>
+  /** what this meeting's recordings on this machine still propose: nobody answered them yet (#305) */
+  waiting?: { id: string; kind: string; text?: string; owner?: string; due?: string; of?: string; final?: boolean; request?: boolean; missing?: string; session: string }[]
+  /** a final pass over a recording of this meeting still runs */
+  finalizing?: boolean
+  /** this machine recorded the meeting: the close offers the person their own voice profile */
+  recorded?: boolean
 }
 
 // ── GET /api/presence ─────────────────────────────────────────────────────────────────────────

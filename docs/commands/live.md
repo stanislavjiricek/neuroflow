@@ -21,6 +21,7 @@ mod](../concepts/mods.md), which puts the words into Claude Code.
 | `--focus` | Listens only while a Claude Code terminal has the focus, into that one; with none in front it pauses and closes the microphone |
 | `--global` | Always listens, into the Claude in front, else the one you used last |
 | `--voice off` | Answers only on screen, as any answer in the session — no voice, no tone (`--voice on` reads them aloud again); takes effect at once |
+| `--wake context` | No name needed: everything you say goes to the small reader, which takes only what is plainly meant for Claude (`--wake name` asks for the name again); the same switch as Settings → Voice in the app |
 | `--stop` | Stops listening |
 | `--status` | Whether it listens, in which mode, and into which session |
 | `--setup` | Sets this machine up in one step: asks once, then installs what live needs |
@@ -40,7 +41,7 @@ One line above the prompt. In the session your words go to:
 ◉ neuroflow live · focus · listening  ▮▮▮▯▯
 ◉ neuroflow live · focus · reading what you said  “neuroflow, run the tests”
 ● neuroflow live · focus · go on  ▮▯▯▯▯  → “run the tests”
-◉ neuroflow live · focus · speaking · say neuroflow to stop
+◉ neuroflow live · focus · speaking · speak to stop it
 ```
 
 The mark pulses while it listens, and the bar is the microphone's level; `⚠ … microphone silent — muted in the
@@ -80,7 +81,9 @@ Starting `/neuroflow:live` is your yes: while it runs, what you say to neuroflow
 a preview. Only an utterance with the name in it, or one said right after neuroflow answered, goes to a small model
 (through `claude -p`, with no tools) that reads it into a prompt — with the open sessions' folder names and your last
 three spoken prompts, so it can route and resolve "the same for subject 8". The prompt then stays in your session like
-a typed one. Everything else said in the room is dropped where it was heard.
+a typed one. Everything else said in the room is dropped where it was heard. With **no name needed** (`--wake
+context`, or Settings → Voice in the app) every utterance goes to that small model, which drops what was not meant for
+Claude: switching it on is your yes for that, and `--wake name` takes it back.
 
 `~/.neuroflow/app/live/` is machine-local and never synced: the settings, and while the listener runs its state (the
 last words heard and sent, for the band), each session's presence, the prompts on their way and the answers to read

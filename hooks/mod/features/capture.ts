@@ -15,6 +15,7 @@ import { NO_SYNC, SYNC_QUEUE, afterFlush, asQueue, enqueue, flushFlowie, isSettl
 import type { FlushResult } from '../lib/flowiesync'
 import { asList, parseYamlSubset, splitFrontmatter } from '../lib/frontmatter'
 import type { NfIo } from '../lib/io'
+import { LIVE_FILE, parseLive } from '../lib/live'
 import { appendLine, sessionLine, sessionLogPath } from '../lib/memory'
 import type { NfOptions } from '../lib/options'
 import { join, toSlash } from '../lib/paths'
@@ -46,6 +47,17 @@ export const captureTarget = (flag: string | null): { path: string; section: str
 
 /** Messages that end or bypass capture and go to the model: commands and done/finish. */
 export const isCaptureExit = (text: string): boolean => /^\s*\//.test(text) || /^\s*(done|finish(ed)?)\s*[.!]?\s*$/i.test(text)
+
+/**
+ * The shorthands of a meeting recorded by voice (phase-meeting → By voice), which go to the model, not to the notes:
+ * an answer naming its proposal (`y p-1a2b3c4d5e`, `n p-…`) always; while a recording runs, also a bare `y` / `n`,
+ * `stop`, a question (`? …`) and who a voice is (`S2 = Dana`, `S2 != Robert`).
+ */
+export const isRecordingAnswer = (text: string, recording: boolean): boolean => {
+  if (/^\s*[yn]\s+p-[0-9a-f]{10}\s*$/i.test(text)) return true
+  if (!recording) return false
+  return /^\s*[yn]\s*$/i.test(text) || /^\s*stop\s*[.!]?\s*$/i.test(text) || /^\s*\?/.test(text) || /^\s*S\d{1,3}\s*!?=/.test(text)
+}
 
 /** The document with `entry` appended at the end of `heading`'s section (before the next `## `), or at the end. */
 export const appendToSection = (doc: string, heading: string | null, entry: string): string => {
@@ -251,6 +263,14 @@ const saveIdea = async ($: EngineInterface, text: string): Promise<string> => {
   return `Idea saved — inbox: ${count} · ${synced}`
 }
 
+/** Whether a terminal recording runs now (its heartbeat, ~/.neuroflow/app/audio/live.json, is fresh). */
+const recordingRuns = async ($: EngineInterface): Promise<boolean> => {
+  const io = ioOf($)
+  const home = await io.home()
+  if (!home) return false
+  return parseLive(await io.read(join(toSlash(home), ...LIVE_FILE)), await io.now()) !== null
+}
+
 /** Appends one live-capture message to the target named by the capture flag; returns the entry count. */
 const captureMessage = async ($: EngineInterface, root: string, target: { path: string; section: string | null }, text: string): Promise<number> => {
   const io = ioOf($)
@@ -293,6 +313,7 @@ export const registerCapture = (on: On, _opts: NfOptions): void => {
       return next(e)
     }
     if (isCaptureExit(e.text)) return next(e)
+    if (isRecordingAnswer(e.text, await recordingRuns($))) return next(e)
     try {
       const count = await captureMessage($, scope.root, target, e.text)
       await update($, captureAtom, () => ({ target: target.path, count }))

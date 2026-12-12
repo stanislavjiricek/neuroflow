@@ -298,6 +298,28 @@ class TestTheListener(Base):
         self.assertEqual(reader.calls, [])
         self.assertEqual(listener.said, "")
 
+    def test_with_wake_context_no_name_is_needed_and_the_reader_decides(self) -> None:
+        self.two_sessions()
+        self.assertEqual(ll.set_wake(self.home, "context")["wake"], "context")
+        listener, clock, reader, voice = self.listener({"addressed": True, "intent": "prompt", "prompt": "Rerun the ICA."})
+        listener.tick()
+        self.assertEqual(listener.snapshot()["wake"], "context")
+        result = listener.handle(Heard("rerun the ICA for subject seven"))
+        self.assertEqual((result["intent"], reader.calls[0][1]), ("prompt", "context"))
+        listener.reader = Reader({"addressed": False, "intent": "none"})
+        self.assertEqual(listener.handle(Heard("we should get lunch"))["intent"], "none")
+        self.assertEqual([i["text"] for i in self.inbox("here-1")], ["Rerun the ICA."], "only what was meant for it")
+        voice.speaking, voice.text = True, "The ICA ran on all subjects."
+        self.assertIsNone(listener.handle(Heard("mhm")), "a backchannel over the voice is neither a prompt nor a stop")
+        self.assertEqual(voice.stops, 0)
+        voice.speaking = False
+        ll.write_config(self.home, wake="name")
+        listener.tick()
+        self.assertEqual(listener.wake, "name", "the switch takes at the next tick")
+        self.assertIsNone(listener.handle(Heard("rerun it again")))
+        with self.assertRaises(ll.UsageError):
+            ll.set_wake(self.home, "always")
+
     def test_the_name_alone_calls_it_and_the_next_words_need_no_name(self) -> None:
         self.two_sessions()
         listener, clock, reader, voice = self.listener({"intent": "prompt", "prompt": "What failed?"})

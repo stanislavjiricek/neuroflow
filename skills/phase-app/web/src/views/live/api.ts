@@ -62,6 +62,14 @@ export interface Proposal {
   answer?: 'yes' | 'no'
   /** the owner was named but is not in the roster: ask, never guess */
   ask_owner?: boolean
+  /** asked of neuroflow ("make a task for me") */
+  request?: boolean
+  /** a request whose content was not said yet: its text is asked for */
+  missing?: 'text' | null
+  /** found by the final pass over the whole transcript, after the meeting */
+  final?: boolean
+  /** how many times a later line completed or corrected it */
+  filled?: number
   confidence: number
   evidence: number[]
   status: 'pending' | 'accepted' | 'dismissed'
@@ -75,12 +83,29 @@ export interface Point {
   action: 'idea' | 'task' | 'wiki' | 'read' | 'timeline' | 'tension'
 }
 
+/** A voice heard in the recording and who it is: introduced, answered (a guess), addressed, set (a person said so),
+ *  voice-profile (their own profile matched), or null (nobody named it yet). */
+export interface Voice {
+  label: string
+  name: string | null
+  handle: string | null
+  how: 'introduced' | 'answered' | 'addressed' | 'set' | 'voice-profile' | null
+  lines: number
+  sample: string
+}
+
 export interface ExtractState {
   digest: { text: string; stop: string | null; tick: number }[]
   proposals: Proposal[]
   points: Point[]
   question: { addressed: boolean; text: string | null; lang: string | null; tick: number } | null
   participants: { label: string; name: string; handle: string | null; how: string }[]
+  voices?: Voice[]
+  /** voices heard often that nobody named: who is this? */
+  ask?: { label: string; lines: number; sample: string }[]
+  refused?: { label: string; name: string }[]
+  /** the final pass ran: when, and how many it added */
+  final?: { at: string; proposals: number } | null
   upto: number
   stop: string | null
   ticks: number
@@ -91,7 +116,19 @@ export interface LiveExtract {
   busy: boolean
   error: string | null
   meeting: { level: string | null; file: string | null }
+  /** the final pass runs now */
+  finalizing?: boolean
+  /** the extractor still follows the recording */
+  recording?: boolean
+  settings?: { speak: 'on' | 'off'; wake: 'name' | 'context'; final: 'on' | 'off'; follow: 'on' | 'off' }
 }
+
+/** Who is who, in the person's own word (POST /api/audio/people). */
+export type PeopleChange =
+  | { kind: 'voice'; label: string; name?: string | null; handle?: string | null }
+  | { kind: 'not'; label: string; name: string }
+  | { kind: 'skip'; label: string }
+  | { kind: 'line'; chunk: number; start: number; speaker: string }
 
 export interface SessionState {
   session: AudioSession
@@ -105,7 +142,7 @@ export interface SessionState {
 
 /** What a spoken command was read as (POST /api/audio/command): nothing of it is kept on the server. */
 export type Intent = 'start_meeting' | 'start_notes' | 'next' | 'end' | 'undo' | 'question' | 'work' | 'confirm' | 'none'
-export type CommandMode = 'wake' | 'command' | 'confirm'
+export type CommandMode = 'wake' | 'command' | 'confirm' | 'context'
 
 export interface CommandReading {
   said: string
@@ -125,6 +162,8 @@ export interface CommandReading {
   lang: string | null
   ms: number
   error: string | null
+  /** this machine's setting: the name needed (name) or not (context) */
+  wake?: 'name' | 'context'
 }
 
 export type PhraseKey = 'listening' | 'meeting' | 'notes' | 'ended' | 'consent' | 'who' | 'write' | 'written' | 'undone' | 'for_me' | 'again' | 'done'
@@ -139,11 +178,15 @@ export const audioApi = {
   proposal: (body: { session: string; id: string; action: 'accept' | 'dismiss'; text?: string; owner?: string | null; due?: string | null }) =>
     postJson<{ proposal: string; event?: string | null; task?: unknown; task_error?: string }>('/api/audio/proposal', body),
   chunk: (body: { session: string; source: AudioSource; start: number; wav: string }) => postJson<{ chunk: { n: number } }>('/api/audio/chunk', body),
+  /** Who is who: a voice named, a name refused, a voice not asked about again, a line given to another speaker. */
+  people: (session: string, change: PeopleChange) => postJson<{ voices: Voice[] }>('/api/audio/people', { session, ...change }),
+  /** The final pass again (or for the first time). */
+  final: (session: string, force = false) => postJson<{ started: boolean }>('/api/audio/final', { session, force }),
   stop: (session: string) => postJson<{ session: string; stopping: boolean }>('/api/audio/stop', { session }),
   consent: (body: { session: string; how: 'tap' | 'voice' | 'recording-start'; answer: 'yes' | 'no'; who?: string }) =>
     postJson<{ consent: unknown }>('/api/audio/consent', body),
   command: (body: { wav?: string; text?: string; mode: CommandMode; asked?: string }) => postJson<CommandReading>('/api/audio/command', body),
-  warm: () => postJson<{ warm: boolean }>('/api/audio/command', { warm: true }),
+  warm: (lang?: string | null) => postJson<{ warm: boolean }>('/api/audio/command', { warm: true, ...(lang ? { lang } : {}) }),
   say: (body: { key?: PhraseKey; text?: string; lang?: string | null }) => postJson<{ wav: string; voice: string; from: string }>('/api/audio/say', body),
   /** A question asked aloud: the warm answering session reads and answers (`say` is the plain spoken part). */
   answer: (body: { text: string; lang?: string | null; session?: string }) => postJson<{ answer: string; say: string; ms: number; thread: string | null }>('/api/audio/answer', body),

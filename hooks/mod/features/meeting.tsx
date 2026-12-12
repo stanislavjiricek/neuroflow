@@ -8,15 +8,21 @@
 //    changes (their mtimes, every LIVE_POLL_MS)
 //  - next and resolved are Enter on their buttons; each only puts a note in the prompt (`next`, `d: {tension} — `)
 //    for the person to send, as they would type it; r reads the file again, q closes the pane
+//  - with a meeting recorded by voice in the terminal (--live <slug> --record, #303), the pane follows the recording on
+//    its own, every VOICE_POLL_MS: REC and the time, the last words, the proposals waiting for a yes (oldest first,
+//    each until it is answered), the voices to name and the digest — read from the recorder's heartbeat
+//    (~/.neuroflow/app/audio/live.json) and the extractor's view (…/{session}/view.json). yes and no put the answer
+//    (`y p-…`, `n p-…`) in the prompt for the person to send: the capture lets it through to the model
 // Without the mod, `next` prints the current item (phase-meeting → --live).
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, On } from 'claude-code'
 
-import type { NfLiveMeeting } from '../../../types'
+import type { NfLiveMeeting, NfMeetingVoice } from '../../../types'
 import type { NfIo } from '../lib/io'
 import { NAV, isPastTypeThrough, paneRows, unfocusedHint } from '../lib/keys'
 import { MARK, fit, isCompact, measuredRows, paneColumns, rememberViewport, rule, widthClass } from '../lib/layout'
-import { currentTension, elapsed, findMeetingFile, itemState, meetingDirs, parseLiveMeeting, readLiveMeeting, resolvedNote, sectionWindow } from '../lib/meetings'
+import { LIVE_FILE, liveClock, parseLive } from '../lib/live'
+import { currentTension, elapsed, findMeetingFile, itemState, meetingDirs, parseLiveMeeting, parseMeetingVoice, proposalWords, readLiveMeeting, resolvedNote, sectionWindow, voiceFolder } from '../lib/meetings'
 import { clockTime } from '../lib/memory'
 import type { NfOptions } from '../lib/options'
 import { dirname, join, toSlash } from '../lib/paths'
@@ -30,6 +36,8 @@ const keyAtAtom = atom({ plugin: 'neuroflow', key: 'keyAt' } as const, {})
 export const MEETING_PANE = 'nf-meeting'
 /** How often the open pane looks at the meeting file's mtime. */
 export const LIVE_POLL_MS = 2_000
+/** How often it looks while a meeting is recorded by voice: the proposals come as they are made. */
+export const VOICE_POLL_MS = 1_000
 
 const ioOf = ($: EngineInterface): NfIo => ({
   read: path => $.fs.read(path).then(text => (typeof text === 'string' ? text : null), () => null),
@@ -55,6 +63,38 @@ const stampOf = async ($: EngineInterface, file: string): Promise<number> => {
   return own === 0 ? 0 : own + (await mtimeOf($, join(dirname(file), 'tensions.md')))
 }
 
+/** The recorder heartbeat last seen without a meeting in it (a recording of notes): read once, not each poll. */
+let idleStamp = ''
+
+/**
+ * The meeting recorded by voice now (or last, while the pane is open): the recorder's heartbeat, and the extractor's
+ * view read again only when it changed. Null when nothing was recorded.
+ */
+const readVoice = async ($: EngineInterface, current: NfMeetingVoice | null, home: string | null): Promise<NfMeetingVoice | null> => {
+  const io = ioOf($)
+  if (!home) return current
+  const liveFile = join(toSlash(home), ...LIVE_FILE)
+  if (current === null) {
+    // nothing recorded yet: no heartbeat, or the same one as last time (a recording of notes), is no meeting — an
+    // idle pane costs one stat a poll
+    const mtime = (await $.fs.stat(liveFile).catch(() => null))?.mtimeMs
+    if (mtime === undefined) return null
+    const stamp = `${liveFile}@${mtime}`
+    if (mtime !== 0 && stamp === idleStamp) return null
+    idleStamp = stamp
+  }
+  const recorder = parseLive(await io.read(liveFile), await io.now())
+  const session = recorder !== null && recorder.kind === 'meeting' ? recorder.session : (current?.session ?? null)
+  if (session === null) return null
+  const viewFile = join(toSlash(home), ...voiceFolder(session), 'view.json')
+  const mtime = await mtimeOf($, viewFile)
+  if (current !== null && current.session === session && mtime === current.mtime && mtime !== 0) {
+    const on = recorder !== null && recorder.session === session
+    return { ...current, recording: on, elapsed: on ? recorder.elapsed : current.elapsed, last: on ? recorder.last : current.last }
+  }
+  return parseMeetingVoice(await io.read(viewFile), session, recorder, mtime) ?? current
+}
+
 /** Reads the meeting file into the pane's state (a missing file leaves what was read last). */
 const reread = async ($: EngineInterface): Promise<void> => {
   const live = await read($, liveAtom)
@@ -65,19 +105,36 @@ const reread = async ($: EngineInterface): Promise<void> => {
   await update($, liveAtom, current => (current === null || current.file !== live.file ? current : { ...current, mtime, minute, view: view ?? current.view }))
 }
 
-/** While the pane is open on this meeting: the file read again when it changed, the elapsed time redrawn each minute. */
-const poll = ($: EngineInterface, file: string): void => {
-  $.clock.after(LIVE_POLL_MS, () => {
+/** Whether the voice part still changes: recording, or its extractor not ended yet (the final pass runs). */
+const voiceRuns = (voice: NfMeetingVoice | null | undefined): boolean => voice != null && (voice.recording || !voice.ended)
+
+/**
+ * While the pane is open on this meeting: the file read again when it changed, the elapsed time redrawn each minute,
+ * and a meeting recorded by voice followed every VOICE_POLL_MS.
+ */
+const poll = ($: EngineInterface, file: string, home: string | null, every: number = LIVE_POLL_MS, idle = 0): void => {
+  $.clock.after(every, () => {
     void (async () => {
       const live = await read($, liveAtom)
       if (live === null || live.file !== file) return
       const mtime = await stampOf($, file)
       const minute = Math.floor((await $.clock.now()) / 60_000)
       // A file system that gives no mtime (0) is read each time.
-      if (mtime === 0 || mtime !== live.mtime) await reread($)
+      const changed = mtime === 0 || mtime !== live.mtime
+      if (changed) await reread($)
       else if (minute !== live.minute) await update($, liveAtom, current => (current === null ? null : { ...current, minute }))
-      poll($, file)
-    })().catch(() => undefined)
+      // no recording seen yet: looked for when the meeting file changed (the consent line comes first) and every
+      // third poll; once one runs, every VOICE_POLL_MS
+      if (live.voice == null && !changed && idle % 3 !== 0) {
+        poll($, file, home, LIVE_POLL_MS, idle + 1)
+        return
+      }
+      const voice = await readVoice($, live.voice ?? null, home)
+      if (JSON.stringify(voice) !== JSON.stringify(live.voice ?? null)) {
+        await update($, liveAtom, current => (current === null || current.file !== file ? current : { ...current, voice }))
+      }
+      poll($, file, home, voiceRuns(voice) ? VOICE_POLL_MS : LIVE_POLL_MS, voice == null ? idle + 1 : 0)
+    })().catch(() => poll($, file, home))
   })
 }
 
@@ -116,12 +173,12 @@ const actOn =
   }
 
 /** Puts a note in the prompt for the person to send: the capture writes it, as if typed. */
-const fillNote = async ($: EngineInterface, text: string): Promise<void> => {
+const fillNote = async ($: EngineInterface, text: string, goesTo = 'writes it to the notes'): Promise<void> => {
   const filled = await $.prompt.fill({ text }).then(
     result => result.isFilled,
     () => false,
   )
-  $.ui.toast(filled ? `neuroflow: "${text.trim()}" is in the prompt — Esc, then Enter writes it to the notes` : `neuroflow: type ${text.trim()} to write it to the notes`)
+  $.ui.toast(filled ? `neuroflow: "${text.trim()}" is in the prompt — Esc, then Enter ${goesTo}` : `neuroflow: type ${text.trim()} — Enter ${goesTo}`)
 }
 
 const closePane = async ($: EngineInterface): Promise<void> => {
@@ -157,11 +214,13 @@ export const registerMeeting = (on: On, _opts: NfOptions): void => {
       mtime: await stampOf($, found.file),
       minute: Math.floor(now / 60_000),
       view,
+      voice: current !== null && current.file === found.file ? (current.voice ?? null) : null,
     }
     await update($, liveAtom, () => meeting)
     // Beside the prompt, not holding the keys: the person's notes keep going to the capture.
     await $.ui.open({ id: MEETING_PANE, title: 'meeting', rows: paneRows('meeting', measuredRows()), columns: paneColumns('meeting') }).catch(() => undefined)
-    poll($, found.file)
+    // the home folder once, for the whole meeting: an idle poll then costs one stat
+    poll($, found.file, (await io.home()) ?? null)
     return next(e)
   }).catch(($, e, next) => next(e))
 
@@ -229,6 +288,46 @@ export const registerMeeting = (on: On, _opts: NfOptions): void => {
     const runOn = (fn: () => unknown) => actOn($, fn)
     const run = (fn: () => unknown) => act($, fn)
     const through = position >= view.updates.length + view.tensions.length
+    const voice = live.voice ?? null
+    const first = voice?.pending[0] ?? null
+    const voiceRows = (): JSX.Element[] => {
+      if (voice === null) return []
+      const head = voice.recording
+        ? `● REC ${liveClock(voice.elapsed)}${voice.last ? ` · “${voice.last}”` : ' · listening'}`
+        : voice.ended
+          ? `○ recording ended · ${voice.pending.length} waiting`
+          : '◉ recording stopped · reading the whole meeting once more…'
+      const rows: JSX.Element[] = [
+        <Text color={voice.recording ? 'warning' : undefined} dimColor={!voice.recording && voice.ended} wrap="truncate-end">
+          {fit(head, width)}
+        </Text>,
+      ]
+      // the agenda follows the talk: where the conversation is now, as the extractor reads it
+      if (voice.stopText && voice.recording) rows.push(<Text wrap="truncate-end">{fit(`◉ talk now on: ${voice.stopText}`, width)}</Text>)
+      if ((voice.heard ?? []).length > 0) rows.push(<Text wrap="truncate-end">{fit(`HEARD ${(voice.heard ?? []).join(' · ')}`, width)}</Text>)
+      const room = compact ? 2 : 5
+      rows.push(<Box marginTop={gap}>{label('WAITING FOR YOUR YES', voice.pending.length)}</Box>)
+      voice.pending.slice(0, room).forEach((p, index) =>
+        rows.push(
+          index === 0 ? (
+            <Text color="suggestion" wrap="truncate-end">{fit(`▸ ${proposalWords(p)}`, width)}</Text>
+          ) : (
+            <Text wrap="truncate-end">{fit(`  ${proposalWords(p)}`, width)}</Text>
+          ),
+        ),
+      )
+      if (voice.pending.length > room) rows.push(<Text dimColor>{`  +${voice.pending.length - room} more`}</Text>)
+      if (voice.pending.length === 0) rows.push(<Text dimColor>{voice.recording ? '  none yet — they come as the talk goes' : '  none'}</Text>)
+      for (const ask of voice.ask.slice(0, 1)) {
+        rows.push(<Text wrap="truncate-end">{fit(`? who is ${ask.label} — “${ask.sample}” · type ${ask.label} = name`, width)}</Text>)
+      }
+      if (!compact && voice.digest.length > 0) {
+        rows.push(<Box marginTop={gap}>{label('DIGEST', voice.digest.length)}</Box>)
+        for (const line of voice.digest.slice(-3)) rows.push(<Text dimColor wrap="truncate-end">{fit(`· ${line}`, width)}</Text>)
+      }
+      if (term) rows.push(<Text dimColor wrap="truncate-end">{rule(width)}</Text>)
+      return rows
+    }
     return (
       <Box flexDirection="column">
         <Box flexDirection="row" columnGap={2}>
@@ -244,6 +343,7 @@ export const registerMeeting = (on: On, _opts: NfOptions): void => {
             {rule(width)}
           </Text>
         ) : null}
+        {voiceRows()}
         <Box flexDirection={side ? 'row' : 'column'} columnGap={3}>
           {agenda}
           {outcomes}
@@ -261,6 +361,8 @@ export const registerMeeting = (on: On, _opts: NfOptions): void => {
         {keysHere ? (
           <Box flexDirection={size === 'narrow' ? 'column' : 'row'} justifyContent="space-between" columnGap={2}>
             <Box flexDirection="row" flexWrap="wrap" columnGap={2} flexShrink={1}>
+              {first === null ? null : <Button key="nf-meeting-yes" label="yes" plain onPress={runOn(() => fillNote($, `y ${first.id}`, 'sends your yes to Claude'))} />}
+              {first === null ? null : <Button key="nf-meeting-no" label="no" plain onPress={runOn(() => fillNote($, `n ${first.id}`, 'sends your no to Claude'))} />}
               {through ? null : <Button key="nf-meeting-next" label="next" plain onPress={runOn(() => fillNote($, 'next'))} />}
               {tension === null ? null : <Button key="nf-meeting-resolved" label="resolved" plain onPress={runOn(() => fillNote($, resolvedNote(tension)))} />}
               <Button key="nf-meeting-reread" label="reread" hotkey={NAV.reread} plain dimColor onPress={run(() => reread($))} />
