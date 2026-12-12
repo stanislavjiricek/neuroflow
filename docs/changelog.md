@@ -6,6 +6,21 @@ title: Changelog
 
 Every neuroflow release, newest first. The README on GitHub shows only the newest one.
 
+## 0.2.43
+
+**In short:** neuroflow live hears you out — every request is judged on its own (no more "it works a few times, then nothing"), a long request said with pauses reaches Claude once and whole, the first word is no longer lost, and without the name it tells a request from a remark more reliably.
+**Try:** `/neuroflow:live --wake context`, then ask for something long, with a pause to think in the middle
+
+- **Every request judged on its own** — the small model that reads what you said kept the last dozen utterances in its context, and a request said again, or after a few others, could be taken as already done and dropped; now each utterance is read by a fresh process, booted while the one before answered, in `/live` and in the app's voice commands alike
+- **One request, however long** — the recogniser still splits speech at a pause, but while you speak on, each piece waits for the next and the whole request is read and sent once when you stop (a pause of a second or two keeps it whole; after a longer one the rest follows as a second prompt), up to 4,000 characters (was 2,000); a follow-up right after it needs no name ([`/live`](commands/live.md#what-you-can-say))
+- **Nothing lost at the start or the middle** — half a second before the speech is kept, so a soft first word (one starting with "s" or "f") is heard; a session's presence being rewritten, or a window switch, no longer resets the words in progress (the cause of "it works a few times, then hears nothing"): the target is kept for 2 seconds
+- **The name, however it is heard** — the name is also matched by rough sound, so "nojroflou", "eurofloff" or "niraflo" still count, while "never follow", "no reply" or "your follow-up" do not
+- **Called, then misheard** — "neuroflow" followed by a request the recogniser garbled is read as its likeliest short request instead of being dropped; the name followed by a statement ("in neuroflow we sorted that") stays a mention; a remark or a complaint with no request in it ("that's an interesting plot") stays in the room; a remark and a clear request in one breath send only the request; words that begin with a session's name are an instruction to it even when the verb was misheard; the prompt keeps the language you spoke, never translated
+- **Tested with 149 spoken scenarios** — requests, remarks, calls to colleagues, phone talk, commands, routing, stop, long dictation and follow-ups, in two languages, with and without the name, spoken by the local voice into the listener's own pipeline: 148 pass; the misses they found are what this release fixes
+- **Routing that holds** — words that begin with another open session's folder go to it even when the reader named no session or the one in front, and a folder name the recogniser split or misheard by a letter still counts
+- **Fixed** — a failing reader is logged in `listen.log` (never the words), so a request that did nothing is explained
+- **Not yet:** the name said alone, with the request only after a pause, is heard less surely than the name in a sentence — say it with the request
+
 ## 0.2.42
 
 **In short:** meetings by voice keep up and understand you: what is said is written and shown while the meeting runs, "neuroflow, make that a task" becomes a task to accept, the people heard are named as they introduce themselves, and every live reaction is several times faster — in the terminal and in the app.

@@ -52,7 +52,7 @@ system?` means the system gives it only silence. In every other session the line
 
 | You say | What happens |
 |---|---|
-| "neuroflow, …" and a request | The request, cleaned of fillers and with every detail kept, is submitted as your prompt |
+| "neuroflow, …" and a request | The request, cleaned of fillers and with every detail kept, is submitted as your prompt; the name is heard best in the same breath as the request |
 | a follow-up right after the answer | It needs no name for a few seconds |
 | a long request, with pauses to think | Read and sent once, as one prompt, when you stop: a pause of a second or two does not cut it in two (after a longer one, the rest follows as a second prompt) |
 | "neuroflow, stop" while it works or speaks | The turn stops, in the session answering you, and the voice stops |
