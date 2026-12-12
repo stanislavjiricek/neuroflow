@@ -480,6 +480,19 @@ class Voice:
         self.until = 0.0
         self.text = ""
         self.lock = threading.Lock()
+        self.turn = 0  # each say() and stop() starts a new turn: a sentence of an older one is never played
+
+    def preload(self, lang: str | None = None) -> None:
+        """Loads the voice now (a second or more), in the background, so the first answer is not the slow one."""
+        name = ma.voice_for(lang, self.home) or next((v["voice"] for v in ma.voices(self.home)), None)
+        if name:
+            threading.Thread(target=lambda: self._load(name), name="nf-live-voice", daemon=True).start()
+
+    def _load(self, name: str) -> None:
+        try:
+            self.speaker.engine(name)
+        except Exception:  # noqa: BLE001 — no engine or no voice: answers stay on screen
+            pass
 
     @property
     def speaking(self) -> bool:
@@ -491,16 +504,38 @@ class Voice:
         self.until = time.monotonic() + len(samples) / rate
 
     def say(self, text: str, lang: str | None) -> bool:
+        """Reads the text aloud sentence by sentence: the first one plays as soon as it is made, and each next one is
+        made while the one before plays, so the answer starts in a fraction of the time the whole text takes."""
         if not self.enabled or not text.strip():
             return False
         name = ma.voice_for(lang, self.home)
         if name is None:
             return False
         import numpy as np
+        sentences = [x for x in re.split(r"(?<=[.!?…])\s+", " ".join(text.split())) if x.strip()]
         with self.lock:
-            pcm, rate = ma.read_wav(self.speaker.say(text, name))
+            self.turn += 1
+            turn = self.turn
             self.text = text
+            pcm, rate = ma.read_wav(self.speaker.say(sentences[0], name))
             self._play(np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0, rate)
+
+        def rest() -> None:
+            for sentence in sentences[1:]:
+                try:
+                    pcm, rate = ma.read_wav(self.speaker.say(sentence, name))
+                except Exception:  # noqa: BLE001 — the rest stays on screen
+                    return
+                while time.monotonic() < self.until - 0.02:
+                    if self.turn != turn:
+                        return
+                    time.sleep(0.02)
+                with self.lock:
+                    if self.turn != turn:
+                        return
+                    self._play(np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0, rate)
+        if len(sentences) > 1:
+            threading.Thread(target=rest, name="nf-live-say", daemon=True).start()
         return True
 
     def tone(self) -> None:
@@ -519,6 +554,7 @@ class Voice:
             self._play(np.concatenate(parts).astype(np.float32), rate)
 
     def stop(self) -> None:
+        self.turn += 1  # the sentences still to come are dropped too
         if self.until and time.monotonic() < self.until:
             try:
                 import sounddevice as sd
@@ -529,8 +565,8 @@ class Voice:
 
 
 def make_reader(model: str = "haiku"):
-    session = ml.ClaudeSession(ml.claude_argv(model, system=ml.PROMPT_SYSTEM))
-    session._start()  # the process boots now, while nothing is said yet
+    session = ml.ClaudeSession(ml.claude_argv(model, system=ml.PROMPT_SYSTEM), restart_every=12)
+    session.warm()  # the process boots now, while nothing is said yet
     return ml.PromptReader(session), session
 
 
@@ -878,6 +914,8 @@ def run(home: Path | None = None, mode: str | None = None, wav: Path | None = No
         mic = None if wav else Mic(config["device"])
         listener = Listener(home, mode, SherpaRecognizer(home), reader, Voice(home, config["speak"] == "on"),
                             segmenter, device=str(config["device"]) if config["device"] is not None else None)
+    if isinstance(listener.voice, Voice) and listener.voice.enabled:
+        listener.voice.preload()  # the voice loads while nothing is said yet
     worker = threading.Thread(target=listener.worker, name="nf-live-worker", daemon=True)
     worker.start()
     t0 = time.monotonic()

@@ -184,11 +184,14 @@ class Transcriber:
                     self.engine = m.engine_for(ENGINE, self.app.home)
             result = m.transcribe(sid, home=self.app.home, engine=self.engine, limit=1)
             self.errors.pop(sid, None)
-            labelled = self.label(sid)
+            # the words first (they show at once), then who said them (a second event redraws the names)
+            self.app.hub.publish({"type": "audio", "session": sid, "segments": result["segments"],
+                                  "behind": max(0, self.behind(sid))})
             if sid in _meetings:
                 extracting(self.app).poke()
-            self.app.hub.publish({"type": "audio", "session": sid, "segments": result["segments"],
-                                  "behind": max(0, self.behind(sid)), **({"speakers": labelled} if labelled else {})})
+            labelled = self.label(sid)
+            if labelled:
+                self.app.hub.publish({"type": "audio", "session": sid, "speakers": labelled})
             return True
         except (m.Finding, m.UsageError, OSError, RuntimeError, ValueError) as exc:
             self.errors[sid] = (time.monotonic(), str(exc), (self.errors.get(sid) or (0.0, "", 0))[2] + 1)
@@ -292,11 +295,24 @@ class Extracting:
         if sid not in self.items:
             lib = ml()
             folder = ma().audio_dir(self.app.home) / sid
-            session = lib.ClaudeSession(lib.claude_argv(MEETING_MODEL, getattr(self.app, "claude", None)),
-                                        SPAWN or lib.default_spawn, cwd=self.app.home)
+            model = lib.settings(self.app.home)["model"] if MEETING_MODEL == "haiku" else MEETING_MODEL
+            session = lib.ClaudeSession(lib.claude_argv(model, getattr(self.app, "claude", None)),
+                                        SPAWN or lib.default_spawn, cwd=self.app.home,
+                                        restart_every=lib.TICK_RESTART_EVERY)
             self.items[sid] = lib.Extractor(folder, lambda: self.context(sid), session,
                                             on_tick=lambda row: self.ticked(sid, row))
         return self.items[sid]
+
+    def warm(self, sid: str) -> None:
+        """The recording just started: its model session boots now, while the first words are said, and the
+        meeting's context is read once — so the first tick is as quick as the tenth."""
+        def boot() -> None:
+            try:
+                self.extractor(sid).session.warm()
+                self.context(sid)
+            except Exception:  # noqa: BLE001 — the first tick starts it then
+                pass
+        threading.Thread(target=boot, name="nf-app-extract-warm", daemon=True).start()
 
     def context(self, sid: str) -> dict:
         """The meeting as the tick sends it: title, date, today, the roster (handle and name), the agenda stops, the
@@ -331,6 +347,10 @@ class Extracting:
         info = _meetings.get(sid)
         if info is None:
             return
+        # the panel redraws at once (proposals, the question); the digest's live lines and their commits follow
+        self.app.hub.publish({"type": "audio", "session": sid, "extract": row.get("tick"),
+                              "proposals": len(row.get("proposals") or []),
+                              **({"question": row["question"]["text"]} if (row.get("question") or {}).get("addressed") else {})})
         meetings = mt()
         try:
             lv = meetings.level_of(self.app, info["ctx"], info["level"])
@@ -346,13 +366,12 @@ class Extracting:
             if person.get("how") in ("introduced", "answered", "addressed"):  # "not" takes a voice back, adds nobody
                 heard(self.app, sid, person.get("handle") or person.get("name") or "",
                       "introduced" if person["how"] == "introduced" else "addressed")
-        self.app.hub.publish({"type": "audio", "session": sid, "extract": row.get("tick"),
-                              "proposals": len(row.get("proposals") or []),
-                              **({"question": row["question"]["text"]} if (row.get("question") or {}).get("addressed") else {})})
+        if row.get("digest"):
+            self.app.hub.publish({"type": "audio", "session": sid, "digest": len(row["digest"])})
 
     def loop(self) -> None:
         while not self.app.stopping.is_set():
-            self.wake.wait(2.0)
+            self.wake.wait(1.0 if _meetings else 2.0)
             self.wake.clear()
             for sid in list(_meetings):
                 if self.app.stopping.is_set():
@@ -370,9 +389,7 @@ class Extracting:
                     if ml().settings(self.app.home)["final"] == "on":
                         self.final_pass(sid)
                     _meetings.pop(sid, None)
-            # a tick waits a few seconds for more lines: look again soon while recordings run
-            if _meetings:
-                self.wake.wait(1.0)
+            # a tick waits a few seconds for more lines: the wait above looks again within a second
 
 
     def final_pass(self, sid: str, force: bool = False) -> bool:
@@ -465,6 +482,7 @@ def post_session(app, ctx, query, body) -> dict:
         raise DataError(400, str(exc)) from exc
     if meeting is not None:
         _meetings[info["id"]] = meeting
+        extracting(app).warm(info["id"])
     transcriber(app).warm()
     return info
 
@@ -785,7 +803,8 @@ def reader(app):
     if key not in _readers:
         lib = ml()
         argv = lib.claude_argv(MEETING_MODEL, getattr(app, "claude", None), system=lib.COMMAND_SYSTEM)
-        _readers[key] = lib.CommandReader(lib.ClaudeSession(argv, SPAWN or lib.default_spawn, cwd=app.home))
+        _readers[key] = lib.CommandReader(lib.ClaudeSession(argv, SPAWN or lib.default_spawn, cwd=app.home,
+                                                            restart_every=12))
     return _readers[key]
 
 
@@ -862,6 +881,17 @@ def post_command(app, ctx, query, body) -> dict:
             with ask.lock:
                 if not ask.alive():
                     ask._start()  # noqa: SLF001 — the answering session too, so the first question is quick
+        lang = body.get("lang") if isinstance(body.get("lang"), str) and len(body["lang"]) <= 20 else None
+
+        def voice() -> None:  # the voice loads now (a second or more), not at the first answer
+            m = ma()
+            try:
+                name = m.voice_for(lang, app.home) or next((v["voice"] for v in m.voices(app.home)), None)
+                if name:
+                    speaker(app).engine(name)
+            except Exception:  # noqa: BLE001 — no voice: the browser's own speaks
+                pass
+        threading.Thread(target=voice, name="nf-app-voice-warm", daemon=True).start()
         return {"warm": True}
     mode = body.get("mode", "command")
     if mode not in lib.MODES:

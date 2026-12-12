@@ -92,8 +92,10 @@ MAX_DIGEST = 3  # new digest bullets per tick
 MAX_PROPOSALS = 6
 MAX_POINTS = 2
 TICK_MIN_LINES = 2  # a tick waits for this many new lines ...
-TICK_MAX_WAIT_S = 6.0  # ... or this long after the first one
-RESTART_EVERY = 24  # ticks: a fresh session keeps the context small (the state is re-sent from the files)
+TICK_MAX_WAIT_S = 3.0  # ... or this long after the first one (a line with the name: at once)
+RESTART_EVERY = 24  # asks: a fresh session keeps the context small (the state is re-sent from the files) ...
+TICK_RESTART_EVERY = 8  # ... sooner for the extractor, whose history adds nothing: each tick re-sends the state
+STANDBY_BEFORE = 2  # a standby process starts this many asks before the restart, so the swap costs no wait
 BUDGET_CHARS = 9000  # the tick's input, at most
 EARLIER_LINES = 8  # the lines before the new ones, sent along as context
 HANDLE_RE = re.compile(r"^@?[A-Za-z0-9][A-Za-z0-9-]{0,38}$")
@@ -820,40 +822,59 @@ READ_TOOLS = ("Read", "Glob", "Grep")
 
 def claude_argv(model: str = "haiku", claude: str | None = None, system: str | None = None, read: bool = False,
                 dirs: tuple[str, ...] | list[str] = ()) -> list[str]:
-    """A session that only reads what it is sent: no tools, no MCP servers, no slash commands, not saved. `read`
-    gives it the reading tools alone (Read, Glob, Grep), in its folder and `dirs`, and a few turns to use them."""
+    """A session that only reads what it is sent: no tools, no MCP servers, no slash commands, not saved. Without
+    tools its system prompt is its own and nothing else (`--system-prompt`: no Claude Code prompt to read first, so
+    each answer starts sooner). `read` gives it the reading tools alone (Read, Glob, Grep), in its folder and `dirs`,
+    a few turns to use them, and Claude Code's own prompt with this one added (it explains the tools)."""
     tools = ["--tools", ",".join(READ_TOOLS), "--allowedTools", *READ_TOOLS] if read else ["--tools", ""]
     for folder in dirs if read else ():
         tools += ["--add-dir", str(folder)]
+    prompt = ["--append-system-prompt" if read else "--system-prompt", system or SYSTEM]
     return [claude or shutil.which("claude") or "claude", "-p", "--input-format", "stream-json", "--output-format",
-            "stream-json", "--verbose", "--model", model, "--append-system-prompt", system or SYSTEM, *tools,
+            "stream-json", "--verbose", "--model", model, *prompt, *tools,
             "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence",
             "--max-turns", str(ANSWER_TURNS if read else 1)]
 
 
 def default_spawn(argv: list[str], cwd: Path | None = None):
+    # NEUROFLOW_LIVE_CHILD: this session is one of live's own readers — the neuroflow mod stays out of it
+    env = {**os.environ, "NEUROFLOW_LIVE_CHILD": "1"}
     return subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
-                            encoding="utf-8", errors="replace", bufsize=1, cwd=str(cwd) if cwd else None)
+                            encoding="utf-8", errors="replace", bufsize=1, cwd=str(cwd) if cwd else None, env=env)
 
 
 class ClaudeSession:
     """One `claude -p` process fed stream-json messages; each `ask` waits for its `result`. A dead process is started
-    again on the next ask; `RESTART_EVERY` asks start a fresh one, so the context never grows without bound."""
+    again on the next ask; every `restart_every` asks a fresh one takes over, so the context never grows without
+    bound — started a few asks ahead (a standby), so the swap never waits for a process to boot. `warm()` starts the
+    process before the first ask: a process boots in seconds, an answer from a warm one comes in about one."""
 
-    def __init__(self, argv: list[str], spawn=default_spawn, cwd: Path | None = None) -> None:
+    def __init__(self, argv: list[str], spawn=default_spawn, cwd: Path | None = None,
+                 restart_every: int = RESTART_EVERY) -> None:
         self.argv, self.spawn, self.cwd = argv, spawn, cwd
+        self.restart_every = max(2, restart_every)
         self.proc = None
+        self.standby = None
         self.asked = 0
         self.results: list[dict] = []
         self.ready = threading.Event()
         self.lock = threading.Lock()
 
-    def _start(self) -> None:
-        self.close()
-        self.proc = self.spawn(self.argv, self.cwd)
-        self.results = []
+    def warm(self) -> None:
+        """Starts the process now, so the first ask finds it ready (nothing is asked)."""
+        with self.lock:
+            if not self.alive():
+                self._start()
+
+    def _start(self, proc=None) -> None:
+        old, self.proc = self.proc, None
+        if old is not None:
+            threading.Thread(target=self._end, args=(old,), daemon=True).start()  # never waited for
+        if proc is None or proc.poll() is not None:
+            proc = self.spawn(self.argv, self.cwd)
+        self.proc = proc
+        self.results = results = []
         self.asked = 0
-        proc = self.proc
 
         def read() -> None:
             for raw in proc.stdout:
@@ -862,18 +883,27 @@ class ClaudeSession:
                 except ValueError:
                     continue
                 if isinstance(event, dict) and event.get("type") == "result":
-                    self.results.append(event)
+                    results.append(event)  # this process's own list: an old one never answers for a new one
                     self.ready.set()
         threading.Thread(target=read, name="nf-live-claude", daemon=True).start()
 
     def alive(self) -> bool:
         return self.proc is not None and self.proc.poll() is None
 
+    def _prepare_standby(self) -> None:
+        if self.standby is None and self.asked >= self.restart_every - STANDBY_BEFORE:
+            try:
+                self.standby = self.spawn(self.argv, self.cwd)
+            except OSError:
+                self.standby = None
+
     def ask(self, text: str, timeout: float = 90.0) -> tuple[str | None, float, str | None]:
         """(the answer's text, seconds, an error)."""
         with self.lock:
-            if not self.alive() or self.asked >= RESTART_EVERY:
-                self._start()
+            if not self.alive() or self.asked >= self.restart_every:
+                standby, self.standby = self.standby, None
+                self._start(standby)
+            self._prepare_standby()
             self.ready.clear()
             before = len(self.results)
             message = {"type": "user", "message": {"role": "user", "content": text}}
@@ -901,8 +931,13 @@ class ClaudeSession:
 
     def close(self) -> None:
         proc, self.proc = self.proc, None
-        if proc is None:
-            return
+        standby, self.standby = self.standby, None
+        for p in (proc, standby):
+            if p is not None:
+                self._end(p)
+
+    @staticmethod
+    def _end(proc) -> None:
         try:
             proc.stdin.close()
         except (OSError, ValueError, AttributeError):
@@ -938,13 +973,17 @@ class Extractor:
         return [{"n": i + 1, "at": _clock(r.get("start", 0)), "speaker": r.get("speaker"), "source": r.get("source"),
                  "text": r.get("text", "")} for i, r in enumerate(rows)]
 
-    def due(self, total: int, upto: int) -> bool:
+    def due(self, total: int, upto: int, lines: list[dict] | None = None) -> bool:
+        """A tick is due after TICK_MIN_LINES new lines, TICK_MAX_WAIT_S after the first one, or at once when a new
+        line holds the name (a request or a question to neuroflow should not wait)."""
         new = total - upto
         if new <= 0:
             self.first_waiting = None
             return False
         if self.first_waiting is None:
             self.first_waiting = self.clock()
+        if lines and any(wake_match(ln.get("text", "")) for ln in lines[upto:total]):
+            return True
         return new >= TICK_MIN_LINES or self.clock() - self.first_waiting >= TICK_MAX_WAIT_S
 
     def maybe_tick(self, session_id: str, home: Path | None = None, force: bool = False) -> dict | None:
@@ -954,7 +993,7 @@ class Extractor:
         try:
             current = state(self.folder)
             all_lines = self.lines(session_id, home)
-            if not (force and len(all_lines) > current["upto"]) and not self.due(len(all_lines), current["upto"]):
+            if not (force and len(all_lines) > current["upto"]) and not self.due(len(all_lines), current["upto"], all_lines):
                 return None
             new = all_lines[current["upto"]:]
             ctx = self.context() or {}
@@ -1084,7 +1123,8 @@ def run(session_id: str, context: dict, home: Path | None = None, out=sys.stdout
     model = model or conf["model"]
     final = conf["final"] == "on" if final is None else final
     context = {**context, "addressing": context.get("addressing") or conf["wake"]}
-    session = ClaudeSession(claude_argv(model), spawn or default_spawn)
+    session = ClaudeSession(claude_argv(model), spawn or default_spawn, restart_every=TICK_RESTART_EVERY)
+    session.warm()  # booting while the first lines are said, not when the first tick is due
     heal: list[tuple[float, list[str]]] = []
 
     def note(row: dict) -> None:

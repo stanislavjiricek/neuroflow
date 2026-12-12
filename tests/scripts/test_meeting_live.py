@@ -255,11 +255,41 @@ class SessionTest(unittest.TestCase):
         self.assertEqual(len(spawned), 3, "a dead process is started again")
         s.close()
 
+    def test_a_restart_swaps_to_a_standby_started_ahead(self) -> None:
+        spawned: list[FakeProc] = []
+
+        def spawn(argv, cwd=None):
+            spawned.append(FakeProc(lambda text, n: "{}"))
+            return spawned[-1]
+        s = ml.ClaudeSession(["claude"], spawn, restart_every=4)
+        s.warm()
+        self.assertEqual(len(spawned), 1, "warm starts the process before any ask")
+        for _ in range(4):
+            s.ask("x", timeout=5)
+        self.assertEqual(len(spawned), 2, "the standby started two asks before the restart")
+        standby = spawned[1]
+        self.assertEqual(standby.sent, [], "a standby is asked nothing ahead")
+        s.ask("y", timeout=5)
+        self.assertIs(s.proc, standby, "the restart takes the standby: no boot to wait for")
+        self.assertEqual(standby.sent, ["y"])
+        s.close()
+        self.assertTrue(standby.dead)
+
+    def test_a_line_with_the_name_ticks_at_once(self) -> None:
+        ex = ml.Extractor(Path("."), dict, None, clock=lambda: 0.0)
+        lines = [{"n": 1, "text": "so the filter"}, {"n": 2, "text": "neuroflow, make that a task"}]
+        self.assertFalse(ex.due(1, 0, lines))
+        self.assertTrue(ex.due(2, 1, lines), "a request or a question to neuroflow never waits")
+
     def test_the_argv_reads_only_what_it_is_sent(self) -> None:
         argv = ml.claude_argv("haiku", "claude")
         for flag in ("--tools", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"):
             self.assertIn(flag, argv)
         self.assertEqual(argv[argv.index("--tools") + 1], "")
+        self.assertEqual(argv[argv.index("--system-prompt") + 1], ml.SYSTEM, "its own prompt alone: no default to read")
+        self.assertNotIn("--append-system-prompt", argv)
+        reading = ml.claude_argv("haiku", "claude", system=ml.ANSWER_SYSTEM, read=True)
+        self.assertIn("--append-system-prompt", reading, "a session with tools keeps the prompt that explains them")
 
 
 class ExtractorTest(unittest.TestCase):
