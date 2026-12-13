@@ -86,6 +86,33 @@ class SchemaTest(unittest.TestCase):
         self.assertNotEqual(a, ml.stable_id("decision", "Objednat čepice", None))
         self.assertNotEqual(a, ml.stable_id("task", "Objednat čepice", "t-1a2b3c4d"))
 
+    def test_a_tension_or_an_update_the_meeting_has_already_is_not_proposed_again(self) -> None:
+        # a test meeting (#310): the prepared update came back as a proposal, and one new tension twice, once under no
+        # stop and once under its own stop
+        agenda = [{"id": "r14", "kind": "round", "text": "Updates"},
+                  {"id": "u16", "kind": "update", "text": "neuroflow 0.2.45 released: live hears the name said apart"},
+                  {"id": "r18", "kind": "round", "text": "Tensions"},
+                  {"id": "t-1a2b3c4d", "kind": "tension", "text": "Multisport card"}]
+        taken = [{"kind": "tension", "text": "Coffee supplies", "status": "accepted"}]
+        answer = {"proposals": [
+            {"kind": "update", "text": "A new neuroflow version (0.2.45) released: live hears the name said apart.", "of": "u16"},
+            {"kind": "tension", "text": "multisport card!", "of": "t-1a2b3c4d"},
+            {"kind": "tension", "text": "Coffee supplies", "of": "r18"},
+            {"kind": "tension", "text": "Who books the EEG room?"},
+            {"kind": "update", "text": "The preprint was submitted", "of": "r14"},
+            {"kind": "next", "of": "r18"},
+            {"kind": "outcome", "text": "Info", "of": "r18", "outcome": "info"},
+        ]}
+        kept, dropped = ml.validate(answer, {s["id"] for s in agenda}, ROSTER, taken=taken, agenda=agenda)
+        self.assertEqual([(p["kind"], p["text"]) for p in kept["proposals"]],
+                         [("tension", "Who books the EEG room?"), ("update", "The preprint was submitted")])
+        self.assertIn("a update that is already on the agenda", dropped)
+        self.assertIn("a tension that is already on the agenda", dropped)
+        self.assertIn("a tension proposed already", dropped)
+        self.assertEqual(kept["proposals"][1]["of"], "r14", "an update said in a round with no item is under the round")
+        self.assertFalse(ml.same_meaning("Order caps", "Order chairs"))
+        self.assertTrue(ml.same_meaning("Multisport Karta", "multisport karta"))
+
     def test_an_answer_is_cut_to_the_schema(self) -> None:
         answer = {
             "stop": "t-1a2b3c4d",
@@ -138,7 +165,7 @@ class InputTest(unittest.TestCase):
         lines = [{"n": i, "at": "0:0%d" % i, "source": "mic", "text": f"line {i} " + "x" * 50} for i in range(1, 6)]
         text = ml.tick_input(ctx, lines, st)
         for part in ("@ana (Ana Example)", "t-1a2b3c4d: tension Which reference?", "Current stop (the app): t-1a2b3c4d",
-                     "Digest so far: ICA is done", "p-1 task", "Already answered (never again): p-2", "[5] 0:05 mic: line 5"):
+                     "Digest so far: ICA is done", "p-1 task", 'Already answered (never again, in any words, under any stop): p-2 task "Old" (dismissed)', "[5] 0:05 (voice not known, mic): line 5"):
             self.assertIn(part, text)
         short = ml.tick_input(ctx, lines, st, budget=len(text) - 100)
         self.assertNotIn("[1] ", short, "the oldest lines go first when the input is too long")
@@ -339,7 +366,7 @@ class ExtractorTest(unittest.TestCase):
             self.assertIsNotNone(row)
             self.assertEqual(row["upto"], 2)
             self.assertEqual(row["proposals"][0]["owner"], "vlasta")
-            self.assertIn("[2] 0:02 mic: Jasně, objednám.", procs[0].sent[0])
+            self.assertIn("[2] 0:02 (voice not known, mic): Jasně, objednám.", procs[0].sent[0])
             self.assertEqual(len(ticks), 1)
             self.assertIsNone(ex.maybe_tick(sid, home), "no new lines: no tick")
             st = ml.state(folder)

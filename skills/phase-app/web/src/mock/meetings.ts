@@ -816,7 +816,7 @@ export class MeetingsMock {
       if (kind === 'consent' && row.text !== 'yes' && row.text !== 'no') return err(400, 'a consent is yes or no')
       const of = data['of']
       if (of !== undefined && of !== null) {
-        if (typeof of !== 'string' || !(STOP_RE.test(of) || EVENT_RE.test(of))) return err(400, 'of must be an agenda stop or a live event id')
+        if (typeof of !== 'string' || !(STOP_RE.test(of) || /^r\d{1,5}$/.test(of) || EVENT_RE.test(of))) return err(400, 'of must be an agenda stop, a round or a live event id')
         row.of = of
       }
     } else if (kind === 'goto') {

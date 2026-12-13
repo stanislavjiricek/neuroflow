@@ -58,10 +58,11 @@ class Base(unittest.TestCase):
     def session(self) -> str:
         info = ma.new_session("meeting", "hive:example-lab-hive", "2026-12-08-lab.md", None, self.home)
         sid = info["id"]
-        pcm = ma.pcm16([0.1] * (ma.RATE * 8))
+        pcm = ma.pcm16([0.1] * (ma.RATE * 10))
         ma.add_chunk(sid, "mic", 0.0, ma.wav_bytes(pcm), self.home)
         side = ma.audio_dir(self.home) / sid / "chunks" / "mic" / "000001.txt"
-        side.write_text("0|2|en|Good morning everyone.\n2|4|en|Ana here.\n4|4.3|en|Yes.\n4.5|7|en|Back to the agenda.\n",
+        # each line long enough to tell a voice by (SHORT_SECONDS), but "Yes." too short to compare (MIN_SECONDS)
+        side.write_text("0|3|en|Good morning everyone.\n3|6|en|Ana here.\n6|6.3|en|Yes.\n6.5|9.5|en|Back to the agenda.\n",
                         encoding="utf-8")
         ma.transcribe(sid, "stub", self.home)
         return sid
@@ -76,6 +77,38 @@ class SpeakersTest(Base):
         self.assertEqual(label, "S1")
         self.assertGreater(score, mv.SAME_SPEAKER)
         self.assertEqual(s.counts, [2, 1])
+
+    def test_a_short_utterance_joins_the_nearest_voice_and_never_starts_one(self) -> None:
+        # #310: one person's short "and then another thing" became a voice of its own
+        s = mv.Speakers()
+        self.assertEqual(s.assign(A)[0], "S1")
+        before = list(s.centroids[0])
+        near = [0.5, 0.8, 0.0, 0.0]  # 0.53 alike: under SAME_SPEAKER, above SHORT_JOIN
+        self.assertEqual(s.assign(near)[0], "S2", "a long line this far apart is someone else")
+        s = mv.Speakers()
+        s.assign(A)
+        self.assertEqual(s.assign(near, short=True)[0], "S1", "too short to tell a new person")
+        self.assertEqual(s.centroids[0], before, "and it does not move the voice it joined")
+        self.assertEqual(s.assign(B, short=True)[0], "S2", "a short line nothing like any voice is someone else")
+        self.assertEqual(mv.Speakers().assign(B, short=True)[0], "S1", "the first voice may start from a short line")
+
+
+class ShortLineTest(Base):
+    def test_a_short_line_joins_the_person_their_profile_named_here(self) -> None:
+        # #310: with a profile, a person's long lines are theirs; a short one scored under the profile's bar and
+        # became "Voice 1" of its own
+        sid = self.session()
+        side = ma.audio_dir(self.home) / sid / "chunks" / "mic" / "000001.txt"
+        side.write_text("0|3|en|Good morning everyone.\n3|4.5|en|And another thing.\n6.5|9.5|en|Back to the agenda.\n", encoding="utf-8")
+        (ma.audio_dir(self.home) / sid / "state.json").unlink()
+        ma.transcribe(sid, "stub", self.home)
+        near_ana = [0.45, 0.45, 0.5, 0.0]  # cosine 0.62 to Ana's profile: just under PROFILE_MATCH, nearest to her
+        profiles = {"ana": {"centroid": mv.norm(ANA)}}
+        self.assertIsNone(mv.match_profile(near_ana, profiles)[0])
+        rows = mv.label_session(sid, self.home, embedder=FakeEmbedder([ANA, near_ana, B]), profiles=profiles)
+        self.assertEqual([(r["start"], r["label"]) for r in rows], [(0.0, "ana"), (3.0, "ana"), (6.5, "S1")])
+        self.assertTrue(rows[1]["short"])
+        self.assertNotIn("vec", rows[1], "a line named by a profile keeps no embedding")
 
 
 class ConsentTest(Base):
@@ -142,12 +175,12 @@ class LabelTest(Base):
         emb = FakeEmbedder([A, ANA, A2])
         rows = mv.label_session(sid, self.home, embedder=emb, profiles=profiles)
         self.assertEqual([(r["start"], r["label"], r["profile"]) for r in rows],
-                         [(0.0, "S1", False), (2.0, "ana", True), (4.5, "S1", False)])
+                         [(0.0, "S1", False), (3.0, "ana", True), (6.5, "S1", False)])
         self.assertEqual(emb.calls, 3, "an utterance under MIN_SECONDS is not compared")
         self.assertNotIn("vec", rows[1], "a named voice keeps no embedding beside the recording")
         again = mv.label_session(sid, self.home, embedder=FakeEmbedder([]), profiles=profiles)
         self.assertEqual(again, [])
-        self.assertEqual({k[1]: v["label"] for k, v in mv.labels(sid, self.home).items()}, {0.0: "S1", 2.0: "ana", 4.5: "S1"})
+        self.assertEqual({k[1]: v["label"] for k, v in mv.labels(sid, self.home).items()}, {0.0: "S1", 3.0: "ana", 6.5: "S1"})
 
     def test_meeting_speakers_continue_after_a_restart(self) -> None:
         sid = self.session()
@@ -155,9 +188,9 @@ class LabelTest(Base):
         folder = ma.audio_dir(self.home) / sid
         rows = ma.read_jsonl(folder / "speakers.jsonl")
         self.assertEqual([r["label"] for r in rows], ["S1", "S2", "S1"])
-        pcm = ma.pcm16([0.1] * (ma.RATE * 3))
-        ma.add_chunk(sid, "mic", 8.0, ma.wav_bytes(pcm), self.home)
-        (folder / "chunks" / "mic" / "000002.txt").write_text("0|2|en|One more thing.\n", encoding="utf-8")
+        pcm = ma.pcm16([0.1] * (ma.RATE * 4))
+        ma.add_chunk(sid, "mic", 10.0, ma.wav_bytes(pcm), self.home)
+        (folder / "chunks" / "mic" / "000002.txt").write_text("0|3|en|One more thing.\n", encoding="utf-8")
         ma.transcribe(sid, "stub", self.home)
         new = mv.label_session(sid, self.home, embedder=FakeEmbedder([B]))
         self.assertEqual([r["label"] for r in new], ["S2"], "the speakers are rebuilt from what is labelled")
@@ -175,7 +208,7 @@ class TranscriptTest(Base):
         return sid
 
     def test_one_file_per_person_guests_by_name_and_the_voices_nobody_named(self) -> None:
-        sid = self.labelled()  # 0 s: S1, 2 s: ana (profile), 4.5 s: S2
+        sid = self.labelled()  # 0 s: S1, 3 s: ana (profile), 6.5 s: S2
         got = mv.person_transcripts(sid, self.home, names={"S2": "Dana Guest"}, roster={"ana", "ben"}, title="Lab")
         self.assertEqual(sorted(got["files"]), ["_unmapped.md", "ana.md", "guest-dana-guest.md"])
         self.assertIn("# @ana — Lab", got["files"]["ana.md"])

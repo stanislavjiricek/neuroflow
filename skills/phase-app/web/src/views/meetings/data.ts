@@ -5,6 +5,7 @@
 
 import { signal } from '@preact/signals'
 import { postJson } from '../../api/client'
+import { rec, stopRecording } from '../live/recorder'
 import { boardUrl } from '../../store/data'
 import { optimistic } from '../../store/optimistic'
 import { invalidate, query, type Query } from '../../store/query'
@@ -152,6 +153,8 @@ export interface CloseChoice {
 
 /** The close: a dry run first, then the write; every level left waiting for a push opens the push dialog. */
 export async function closeMeeting(level: string, file: string, choice: CloseChoice): Promise<CloseResult> {
+  // closing a meeting this window records ends the recording first: its last words are sent, nothing after (#310)
+  if (choice.write && rec.meeting.value === `${level}|${file}` && rec.state.value === 'recording') await stopRecording()
   const result = await postJson<CloseResult>('/api/meetings/close', { level, file, ...choice })
   if (result.written) {
     meetingsApi.detail(level, file).invalidate()

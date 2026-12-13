@@ -1,6 +1,7 @@
 // A team meeting by voice (neuroflow live, plan-live-audio phase 2). The window that records shows three columns:
 // the transcript as it is heard, with who said each line by name; what is happening (a digest under each agenda stop);
-// and what to act on — every proposal from the extractor, stacked oldest first, each staying until it is answered
+// in all three the newest is on top, so what happens now is in view without scrolling (#310)
+// and what to act on — every proposal from the extractor, newest on top, each staying until it is answered
 // (a task, a decision, a tension's outcome, a new tension, the next item; a request said to neuroflow, waiting for its
 // text when only the request was said; and, after the recording, what the final pass over the whole meeting found).
 // Who is who is the person's word: a name to a voice (every line of it follows, before and after), a guess
@@ -22,7 +23,7 @@ import { median, rec, startRecording, stopRecording } from '../live/recorder'
 import { currentVoice, setVoice, voiceSettings } from '../live/settings'
 import { answerInMeeting } from '../live/voice'
 import { following, sendLive, setOwnStop, shareStop } from './data'
-import type { LiveState, MeetingDetail, Stop } from './types'
+import type { LiveState, MeetingDetail, Round, Stop } from './types'
 
 const KIND_WORD: Record<Proposal['kind'], string> = {
   task: 'Task', decision: 'Decision', outcome: 'Outcome', tension: 'New tension', update: 'Update', next: 'Next item', consent: 'Consent',
@@ -30,10 +31,12 @@ const KIND_WORD: Record<Proposal['kind'], string> = {
 const OUTCOME_WORD = { decision: 'a decision', tasks: 'settled by its tasks', info: 'information only', open: 'stays open' } as const
 
 /** A digest group's or a proposal's stop, in words: with no stop, what that means for this meeting. */
-export function stopTitle(stops: Stop[], id: string | null | undefined): string {
+export function stopTitle(stops: Stop[], id: string | null | undefined, rounds: Round[] = []): string {
   if (!id) return stops.length ? 'Outside the agenda' : 'Open discussion'
   const stop = stops.find(s => s.id === id)
-  return stop ? stop.text : id
+  if (stop) return stop.text
+  const round = rounds.find(r => r.id === id) // talk about a round with no item of its own (#310)
+  return round ? round.heading : id
 }
 
 /** Where the meeting is now, in words that explain themselves (#305: never a bare "Before the agenda"). */
@@ -187,7 +190,7 @@ function ProposalCard({ p, detail, sid, first, fresh, onGone }: {
     <li class={`ap-vprop is-${p.kind}${first ? ' is-first' : ''}${fresh ? ' is-new' : ''}${p.final ? ' is-final' : ''}`} data-proposal={p.id}>
       <p class="ap-vprop__kind">
         {KIND_WORD[p.kind]}{p.kind === 'outcome' && p.outcome ? ` · ${OUTCOME_WORD[p.outcome]}` : ''}
-        {p.of && p.kind !== 'next' ? <span class="ap-quiet"> · {stopTitle(detail.stops, p.of)}</span> : null}
+        {p.of && p.kind !== 'next' ? <span class="ap-quiet"> · {stopTitle(detail.stops, p.of, detail.rounds)}</span> : null}
         {badge ? <span class="ap-chip ap-vprop__badge">{badge}</span> : null}
       </p>
       {p.kind === 'next'
@@ -249,9 +252,9 @@ function Columns({ detail, live, sid, current }: { detail: MeetingDetail; live: 
   const byLabel = new Map(voices.map(v => [v.label, v]))
   const shown = turnsOf(segments.slice(-160)).slice(-60)
   const [picking, setPicking] = useState<number | null>(null)
-  // every proposal still waiting, oldest first: each stays until it is answered (#305)
+  // every proposal still waiting, newest first (#310): each stays until it is answered (#305); y and n take the top one
   const [gone, setGone] = useState<Set<string>>(new Set())
-  const pending = (extract?.state.proposals ?? []).filter(p => p.status === 'pending' && !gone.has(p.id))
+  const pending = (extract?.state.proposals ?? []).filter(p => p.status === 'pending' && !gone.has(p.id)).reverse()
   // when each proposal was first seen here: a new one is marked for a moment (those already there when the panel
   // opened are not)
   const firstSeen = useRef<Map<string, number> | null>(null)
@@ -295,8 +298,10 @@ function Columns({ detail, live, sid, current }: { detail: MeetingDetail; live: 
     void answerInMeeting(sid, question.text, question.lang).then(text => setAnswer({ tick, text }))
   }, [sid, !!extract, question?.tick])
   const digest = live.digest ?? []
+  // newest on top in every column (#310): the item talked about last comes first, its newest bullet first, so what
+  // happens now is in view without scrolling
   const byStop = new Map<string, typeof digest>()
-  for (const d of digest) {
+  for (const d of [...digest].reverse()) {
     const key = d.of ?? ''
     byStop.set(key, [...(byStop.get(key) ?? []), d])
   }
@@ -305,9 +310,9 @@ function Columns({ detail, live, sid, current }: { detail: MeetingDetail; live: 
     // the live ring's own question (Yes / No) takes y and n while it is open
     const typing = () => ['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName ?? '') || !!document.querySelector('.ap-liveover')
     return register([
-      { id: 'voice.y', keys: 'y', label: 'Write the oldest proposal', group: 'Meetings', when: () => !!top() && !typing(),
+      { id: 'voice.y', keys: 'y', label: 'Write the proposal at the top', group: 'Meetings', when: () => !!top() && !typing(),
         run: () => { top()?.querySelector<HTMLButtonElement>('.ap-vprop__act .ap-btn:not(.is-quiet)')?.click() } },
-      { id: 'voice.n', keys: 'n', label: 'Dismiss the oldest proposal', group: 'Meetings', when: () => !!top() && !typing(),
+      { id: 'voice.n', keys: 'n', label: 'Dismiss the proposal at the top', group: 'Meetings', when: () => !!top() && !typing(),
         run: () => { top()?.querySelector<HTMLButtonElement>('.ap-vprop__act .ap-btn.is-quiet')?.click() } },
     ])
   }, [])
@@ -318,7 +323,7 @@ function Columns({ detail, live, sid, current }: { detail: MeetingDetail; live: 
         <h3 class="ap-voice__head">Transcript</h3>
         <ol class="ap-voice__lines" aria-live="polite">
           {!segments.length && <li class="ap-quiet">The words appear here as soon as someone pauses.</li>}
-          {shown.map((s, i) => {
+          {shown.map((s, i) => [s, i] as const).reverse().map(([s, i]) => {
             const who = speakerWord(s.speaker, s.source, byLabel)
             return (
               <li key={`${s.parts[0]!.chunk}-${s.parts[0]!.start}`} class="ap-voice__line">
@@ -343,7 +348,7 @@ function Columns({ detail, live, sid, current }: { detail: MeetingDetail; live: 
         {!digest.length && <p class="ap-quiet">A few bullets under each item, as the talk goes.</p>}
         {[...byStop.entries()].map(([stop, rows]) => (
           <div key={stop} class={`ap-voice__stop${stop === (current ?? '') ? ' is-now' : ''}`}>
-            <p class="ap-voice__stoptitle">{stopTitle(detail.stops, stop || null)}</p>
+            <p class="ap-voice__stoptitle">{stopTitle(detail.stops, stop || null, detail.rounds)}</p>
             <ul>{rows.map(r => <li key={r.id}>{r.text}</li>)}</ul>
           </div>
         ))}
@@ -381,7 +386,7 @@ function Columns({ detail, live, sid, current }: { detail: MeetingDetail; live: 
         {(extract?.state.points ?? []).length > 0 && (
           <ul class="ap-voice__points">{extract!.state.points.slice(-3).map(pt => <li key={pt.id}><span class="ap-chip">{pt.action}</span> {pt.text}</li>)}</ul>
         )}
-        {done.length > 0 && <ul class="ap-voice__done">{done.map(p => <li key={p.id}><Glyph name="visited" /> {KIND_WORD[p.kind]}: {p.text || stopTitle(detail.stops, p.of)}</li>)}</ul>}
+        {done.length > 0 && <ul class="ap-voice__done">{done.map(p => <li key={p.id}><Glyph name="visited" /> {KIND_WORD[p.kind]}: {p.text || stopTitle(detail.stops, p.of, detail.rounds)}</li>)}</ul>}
       </section>
     </div>
   )
@@ -461,7 +466,7 @@ export function VoiceMeeting({ detail, live, current }: { detail: MeetingDetail;
         : (live.digest ?? []).length > 0 && (
           <div class="ap-voice__digest">
             <h3 class="ap-voice__head">What is happening</h3>
-            <ul>{(live.digest ?? []).slice(-8).map(d => <li key={d.id}>{d.text}</li>)}</ul>
+            <ul>{(live.digest ?? []).slice(-8).reverse().map(d => <li key={d.id}>{d.text}</li>)}</ul>
           </div>
         )}
     </section>

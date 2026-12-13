@@ -324,6 +324,58 @@ class VoiceMeetingTest(unittest.TestCase):
         self.assertEqual(status, 200, out)
         return out
 
+    def test_the_extractor_sees_each_round_and_then_its_items(self) -> None:
+        # #310: a check-in or a closing round with no item had no stop, so its talk was "outside the agenda"
+        detail = {"stops": [{"id": "u12", "kind": "update", "text": "U", "line": 12},
+                            {"id": "t-1a2b3c4d", "kind": "tension", "text": "T"},
+                            {"id": "a30", "kind": "action", "text": "A", "line": 30}],
+                  "rounds": [{"id": "r8", "line": 8, "heading": "Check-in", "kind": "round"},
+                             {"id": "r10", "line": 10, "heading": "Updates", "kind": "update"},
+                             {"id": "r14", "line": 14, "heading": "Tensions", "kind": "tension"},
+                             {"id": "r20", "line": 20, "heading": "Closing", "kind": "round"}]}
+        stops = self.area.agenda_stops(detail)
+        self.assertEqual([s["id"] for s in stops], ["r8", "r10", "u12", "r14", "t-1a2b3c4d", "r20", "a30"])
+        self.assertEqual(stops[0], {"id": "r8", "kind": "round", "text": "Check-in"})
+
+    def test_closing_the_meeting_while_it_records_ends_the_recording(self) -> None:
+        # #310: the recording ran on after the close, and what was said then reached the team's live file
+        sid = self.record()
+        self.until(f"/api/audio/live?id={sid}", lambda d: len(d["state"]["proposals"]) == 2)
+        status, out = self.client.post("/api/meetings/close", {"level": HIVE, "file": FILE, "write": True})
+        self.assertEqual(status, 200, out)
+        self.until(f"/api/audio/session?id={sid}", lambda d: bool(d["session"].get("closed")))
+        status, out = self.client.post("/api/audio/chunk", {"session": sid, "source": "mic", "start": 9.0, "wav": wav64()})
+        self.assertEqual(status, 409, "a chunk after the close is refused: the window stops its microphone on it")
+        live = (self.hive / "app" / "live" / "2026-12-03-lab" / "ana.jsonl").read_text(encoding="utf-8").splitlines()
+        kinds = [json.loads(line)["kind"] for line in live]
+        self.assertNotIn("digest", kinds[kinds.index("end"):], "nothing is digested after the end")
+
+    def test_an_update_said_in_the_room_joins_the_updates_and_notes_keep_their_order(self) -> None:
+        # #310: an accepted update was a note under ## Notes, a level below the prepared updates; one minute's notes
+        # came out in A-Z order
+        sid = self.record()
+        self.until(f"/api/audio/live?id={sid}", lambda d: len(d["state"]["proposals"]) == 2)
+        lib = self.area.ml()
+        folder = ma.audio_dir(self.home) / sid
+        lib._append(folder / "extract.jsonl", {"tick": 99, "at": "2026-12-03T09:06:00Z", "upto": 2, "stop": "r9",
+                                               "digest": [], "points": [], "participants": [],
+                                               "question": {"addressed": False, "text": None, "lang": None},
+                                               "proposals": [{"id": "p-update1", "kind": "update", "text": "The preprint is out",
+                                                              "owner": None, "due": None, "of": "r9", "confidence": 0.8, "evidence": [2]}]})
+        status, out = self.client.post("/api/audio/proposal", {"session": sid, "id": "p-update1", "action": "accept"})
+        self.assertEqual(status, 200, out)
+        for text in ("Zeta said last", "Alpha said first"):
+            self.assertEqual(self.client.post("/api/meetings/live", {"level": HIVE, "file": FILE, "kind": "note", "text": text})[0], 200)
+        status, out = self.client.post("/api/meetings/close", {"level": HIVE, "file": FILE, "write": True})
+        self.assertEqual(status, 200, out)
+        text = (self.hive / "meetings" / FILE).read_text(encoding="utf-8")
+        updates = text[text.index("### Updates"):text.index("### Tensions")]
+        self.assertIn("- @ana: preprocessing", updates)
+        self.assertIn("- The preprint is out — @ana", updates, "beside the prepared update, one level with it")
+        notes = text[text.index("## Notes"):text.index("## Decisions")]
+        self.assertNotIn("The preprint is out", notes)
+        self.assertLess(notes.index("Zeta said last"), notes.index("Alpha said first"), "in the order said, not A-Z")
+
     def test_the_close_writes_the_transcript_at_the_meetings_level(self) -> None:
         out = self.close_after_recording()
         self.assertEqual(out["transcripts"]["written"], ["_unmapped.md"])
