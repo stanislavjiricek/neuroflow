@@ -187,11 +187,11 @@ class Transcriber:
             # the words first (they show at once), then who said them (a second event redraws the names)
             self.app.hub.publish({"type": "audio", "session": sid, "segments": result["segments"],
                                   "behind": max(0, self.behind(sid))})
-            if sid in _meetings:
-                extracting(self.app).poke()
             labelled = self.label(sid)
             if labelled:
                 self.app.hub.publish({"type": "audio", "session": sid, "speakers": labelled})
+            if sid in _meetings:  # after the voices: a line the extractor reads already says who said it (#310)
+                extracting(self.app).poke()
             return True
         except (m.Finding, m.UsageError, OSError, RuntimeError, ValueError) as exc:
             self.errors[sid] = (time.monotonic(), str(exc), (self.errors.get(sid) or (0.0, "", 0))[2] + 1)
@@ -334,7 +334,7 @@ class Extracting:
         position = live.get("position") or {}
         ctx = {"title": detail.get("title"), "date": detail.get("date"), "today": meetings.now_local(self.app).date().isoformat(),
                "roster": [{"handle": p["handle"], "name": p.get("name")} for p in detail.get("people") or [] if p.get("handle")],
-               "stops": [{"id": s["id"], "kind": s.get("kind"), "text": s.get("text", "")} for s in detail.get("stops") or []],
+               "stops": agenda_stops(detail),
                "current": position.get("item")}
         me = self.app.data.handle()
         if me:
@@ -345,8 +345,8 @@ class Extracting:
 
     def ticked(self, sid: str, row: dict) -> None:
         info = _meetings.get(sid)
-        if info is None:
-            return
+        if info is None or info.get("closed"):
+            return  # a closed meeting takes nothing more from its recording (#310)
         # the panel redraws at once (proposals, the question); the digest's live lines and their commits follow
         self.app.hub.publish({"type": "audio", "session": sid, "extract": row.get("tick"),
                               "proposals": len(row.get("proposals") or []),
@@ -357,7 +357,7 @@ class Extracting:
             path = meetings.meeting_path(lv, info["file"])
             for text in row.get("digest") or []:
                 event = {"v": 1, "at": meetings.utc_iso(self.app), "kind": "digest", "text": meetings.one_line(text, "digest")}
-                if row.get("stop") and meetings.STOP_RE.match(row["stop"]):
+                if row.get("stop") and (meetings.STOP_RE.match(row["stop"]) or meetings.ROUND_RE.match(row["stop"])):
                     event["of"] = row["stop"]
                 meetings.append_live(self.app, lv, path, event)
         except DataError:
@@ -377,6 +377,14 @@ class Extracting:
                 if self.app.stopping.is_set():
                     return
                 force = sid in self.finals
+                if (_meetings.get(sid) or {}).get("closed"):  # the meeting closed while it recorded: no tick, no final pass
+                    if force:
+                        self.finals.discard(sid)
+                        ex = self.items.pop(sid, None)
+                        if ex is not None:
+                            ex.session.close()
+                        _meetings.pop(sid, None)
+                    continue
                 try:
                     self.extractor(sid).maybe_tick(sid, self.app.home, force=force)
                 except Exception as exc:  # noqa: BLE001 — a tick never stops the app; the error is shown
@@ -537,6 +545,43 @@ def get_session(app, ctx, query, body) -> dict:
             "segments": m.segments(sid, app.home)[-500:]}
 
 
+def agenda_stops(detail: dict) -> list[dict]:
+    """The stops a tick sends, in agenda order: each round (Check-in, Updates, Tensions, Closing…) and then its
+    items, so talk about a round with no item of its own still has a place (#310); the open action items last."""
+    items = [{"id": s["id"], "kind": s.get("kind"), "text": s.get("text", ""), "line": s.get("line")}
+             for s in detail.get("stops") or []]
+    rounds = sorted((r for r in detail.get("rounds") or [] if r.get("line")), key=lambda r: r["line"])
+    out: list[dict] = []
+    placed: set[str] = set()
+    for i, r in enumerate(rounds):
+        out.append({"id": r["id"], "kind": "round", "text": r.get("heading") or ""})
+        end = rounds[i + 1]["line"] if i + 1 < len(rounds) else None
+        for s in items:
+            line = s.get("line")
+            inside = isinstance(line, int) and line > r["line"] and (end is None or line < end)
+            entry = r.get("kind") == "tension" and not isinstance(line, int) and s.get("kind") == "tension"
+            if s["id"] not in placed and s.get("kind") != "action" and (inside or entry):
+                out.append(s)
+                placed.add(s["id"])
+    out += [s for s in items if s["id"] not in placed]
+    return [{k: s[k] for k in ("id", "kind", "text")} for s in out]
+
+
+def end_meeting(app, level: str, file: str) -> list[str]:
+    """The meeting is being closed: each recording of it on this machine stops at once (its last chunks are still
+    transcribed), and its extractor takes nothing more — no tick, no digest, no final pass — so what is said after the
+    close never reaches the meeting or the team (#310). The ids of the sessions it stopped."""
+    out = []
+    for sid, info in list(_meetings.items()):
+        if info.get("level") == level and info.get("file") == file:
+            info["closed"] = True
+            transcriber(app).stops.add(sid)
+            out.append(sid)
+    if out:
+        transcriber(app).poke()
+    return out
+
+
 def post_stop(app, ctx, query, body) -> dict:
     private(ctx)
     m = ma()
@@ -649,7 +694,8 @@ def post_proposal(app, ctx, query, body) -> dict:
     elif kind == "consent":
         req = {**base, "kind": "consent", "text": p.get("answer") or "yes", "who": p.get("who") or "someone"}
     else:
-        req = {**base, "kind": PROPOSAL_LIVE[kind], "text": text, **({"of": p["of"]} if p.get("of") and kind != "tension" else {})}
+        req = {**base, "kind": PROPOSAL_LIVE[kind], "text": text, **({"of": p["of"]} if p.get("of") and kind != "tension" else {}),
+               **({"update": True} if kind == "update" else {})}
     answer = meetings.live_append(app, ctx, {}, req)
     event = (answer.get("event") or {}).get("id") or (answer.get("tension") or {}).get("id")
     lib.answer(path, pid, "accept", me, event)

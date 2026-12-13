@@ -154,7 +154,11 @@ Rules:
 - question.addressed is true only for a real question said to neuroflow, one that asks for information ("when is the
   deadline?"); a line that merely mentions neuroflow, or people asking each other, is not addressed.
 - stop follows the conversation: the stop whose topic the new lines talk about, even when nobody said "next"; null
-  when the talk belongs to no stop. kind "next" only when the group explicitly decides to move on and the stop they
+  when the talk belongs to no stop. The stops are the agenda's rounds (kind round: a check-in, the updates, the
+  tensions, a closing) and the items in them; give the item when the talk is about one, else its round. An update
+  or a tension listed as a stop is already on the agenda: talk about it goes to the digest under its stop, and is
+  never proposed again as an update or a new tension. kind update only for an update said in the room that no stop
+  holds yet; kind tension only for a new one. kind "next" only when the group explicitly decides to move on and the stop they
   move to is clear (of = that stop). kind "outcome" settles a tension stop (of = its id) when the group agrees on how
   it ends. kind "consent" when a person says yes (or no) to the recording.
 - Never repeat a proposal already open (their ids are listed); never re-propose something dismissed.
@@ -171,7 +175,9 @@ Rules:
   The person recording is given (Recording:); when they name themselves, use their handle. A name that matches a
   roster member gets their @handle (a short or familiar form of the name counts). Never repeat a participant already
   listed under "Participants so far" unless a correction changes it; never a pairing listed as refused.
-- Keep every text in the language it was said in. Never describe anyone's tone, mood or emotion.
+- Keep every text in the language it was said in. Never describe anyone's tone, mood or emotion. A line marked
+  "(voice not known, …)" is most likely a voice already heard: never write it as an unknown, new or other person —
+  name who said it only when the lines make that clear, else leave the speaker out.
 - digest: at most 3 new bullets, only what is new; name who said it when that matters. Empty lists are fine: most
   ticks propose nothing."""
 
@@ -321,13 +327,30 @@ def _evidence(value) -> list[int]:
     return [int(n) for n in value if isinstance(n, (int, float)) and not isinstance(n, bool)][:8]
 
 
+def same_meaning(a: str | None, b: str | None) -> bool:
+    """Whether two short texts say the same: nearly every word of the shorter one is in the other (diacritics, case
+    and punctuation aside), so "Multisport card" is "multisport card" and a prepared update said again in other words
+    is that update."""
+    wa, wb = set(re.findall(r"[a-z0-9]+", fold(a or ""))), set(re.findall(r"[a-z0-9]+", fold(b or "")))
+    if not wa or not wb:
+        return False
+    return len(wa & wb) / min(len(wa), len(wb)) >= 0.8
+
+
 def validate(answer: dict, stops: set[str], roster: set[str], known: set[str] | None = None,
-             open_ids: set[str] | None = None, salt: str | int | None = None) -> tuple[dict, list[str]]:
+             open_ids: set[str] | None = None, salt: str | int | None = None,
+             taken: list[dict] | None = None, agenda: list[dict] | None = None) -> tuple[dict, list[str]]:
     """The answer cut to the schema: what is kept, and why anything was dropped. Never raises. `known` are the ids
     already proposed (never again), `open_ids` the ones still waiting (a proposal may fill one), `salt` tells apart
-    two requests said before their content (the tick's place in the transcript)."""
+    two requests said before their content (the tick's place in the transcript). `taken` are the proposals made so
+    far ({kind, text}) and `agenda` the meeting's stops ({id, kind, text}): a tension or an update that repeats one of
+    them in meaning is dropped, whatever stop it was put under (#310), and so are a next and an outcome for a round,
+    which is no item to move to or settle."""
     known = known or set()
     open_ids = open_ids or set()
+    taken = taken or []
+    agenda = agenda or []
+    rounds = {s.get("id") for s in agenda if s.get("kind") == "round"}
     dropped: list[str] = []
     stop = answer.get("stop")
     stop = stop if isinstance(stop, str) and stop in stops else None
@@ -348,9 +371,16 @@ def validate(answer: dict, stops: set[str], roster: set[str], known: set[str] | 
             dropped.append(f"a {kind} without text")
             continue
         of = item.get("of") if isinstance(item.get("of"), str) and item.get("of") in stops else None
-        if kind in ("outcome", "next") and of is None:
+        if kind in ("outcome", "next") and (of is None or of in rounds):
             dropped.append(f"a {kind} without a known stop")
             continue
+        if kind in ("tension", "update") and text is not None and not item.get("fills"):
+            if any(s.get("kind") == kind and same_meaning(text, s.get("text")) for s in agenda):
+                dropped.append(f"a {kind} that is already on the agenda")
+                continue
+            if any(t.get("kind") == kind and same_meaning(text, t.get("text")) for t in taken + proposals):
+                dropped.append(f"a {kind} proposed already")
+                continue
         outcome = item.get("outcome") if kind == "outcome" else None
         if kind == "outcome" and outcome not in OUTCOMES:
             dropped.append("an outcome without decision|tasks|info|open")
@@ -495,14 +525,17 @@ def tick_input(context: dict, lines: list[dict], state: dict, budget: int = BUDG
     open_ids = [proposal_brief(p) for p in state.get("proposals", []) if p.get("status") == "pending"][:20]
     if open_ids:
         head.append("Open proposals (do not repeat; fill or correct with their id): " + "; ".join(open_ids))
-    gone = [p["id"] for p in state.get("proposals", []) if p.get("status") in ("accepted", "dismissed")][-30:]
+    gone = [f'{p["id"]} {p.get("kind")} "{(p.get("text") or "")[:80]}" ({p.get("status")})'
+            for p in state.get("proposals", []) if p.get("status") in ("accepted", "dismissed")][-30:]
     if gone:
-        head.append("Already answered (never again): " + ", ".join(gone))
+        head.append("Already answered (never again, in any words, under any stop): " + "; ".join(gone))
     names = speaker_names(state)
 
     def show(ln: dict) -> str:
-        who = ln.get("speaker") or ln.get("source") or "?"
-        return f"[{ln['n']}] {ln.get('at', '')} {names.get(who, who)}: {ln['text']}"
+        who = ln.get("speaker")
+        # a line whose voice is not labelled yet: no one is named, so the model never makes up an unknown speaker (#310)
+        unknown = f"(voice not known, {ln['source']})" if ln.get("source") else "(voice not known)"
+        return f"[{ln['n']}] {ln.get('at', '')} {names.get(who, who) if who else unknown}: {ln['text']}"
     if earlier:
         head.append("Earlier lines (context only, already handled; a new line may continue one):")
         head += [show(ln)[:300] for ln in earlier[-EARLIER_LINES:]]
@@ -1013,7 +1046,8 @@ class Extractor:
             if parsed is None:
                 self.error = error or "the model's answer was not JSON"
                 return None
-            kept, dropped = validate(parsed, stops, roster, known, open_ids, salt=len(all_lines))
+            kept, dropped = validate(parsed, stops, roster, known, open_ids, salt=len(all_lines),
+                                     taken=current["proposals"], agenda=ctx.get("stops") or [])
             kept["participants"] = check_people(kept["participants"], {ln["n"]: ln for ln in all_lines},
                                                 fallback=[ln["n"] for ln in earlier + new])
             row = {"tick": current["ticks"] + 1, "at": now_iso(), "upto": len(all_lines), **kept,
@@ -1083,7 +1117,8 @@ def final_pass(folder: Path, lines: list[dict], context: dict, session: "ClaudeS
             continue
         raw = [p for p in parsed.get("proposals") or [] if isinstance(p, dict) and p.get("kind") in FINAL_KINDS]
         got, _ = validate({"proposals": [{k: v for k, v in p.items() if k not in ("request", "fills")} for p in raw]},
-                          stops, roster, known | {p["id"] for p in kept})
+                          stops, roster, known | {p["id"] for p in kept}, taken=current["proposals"] + kept,
+                          agenda=context.get("stops") or [])
         kept += got["proposals"]
     if errors and not kept and len(errors) == len(parts):
         raise RuntimeError(f"the final pass got no answer: {errors[0]}")

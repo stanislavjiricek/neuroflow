@@ -77,6 +77,7 @@ HANDLE_RE = re.compile(r"^[A-Za-z0-9-]{1,39}$")
 HEARD_HOW = ("voice-profile", "introduced", "addressed")
 NAME_HEARD_RE = re.compile(r"^@?[\w .'-]{1,80}$", re.UNICODE)  # a handle or a person's name, one line
 STOP_RE = re.compile(r"^(?:[uta]\d{1,5}|t-[0-9a-f]{8})$")  # an agenda line, or a tension of tensions.md
+ROUND_RE = re.compile(r"^r\d{1,5}$")  # an agenda round (Check-in, Updates…): what a digest or a note is about (#310)
 TENSION_RE = re.compile(r"^t-[0-9a-f]{8}$")
 OUTCOMES = ("decision", "tasks", "info", "open")
 # a projector slide (Projector.tsx slides.ts): a round r{line}, its later parts, a person or tension in it, the actions
@@ -722,7 +723,10 @@ def tension_write(app, ctx, query, body) -> dict:
                 series = body.get("series")
                 if series is not None and not isinstance(series, str):
                     raise DataError(400, "series must be a series slug")
-                card = app.data.card_of(ctx.root)[0] if ctx.root is not None and lv.kind != "project" else None
+                # a tension for a meeting belongs to that meeting, not to the project this window happens to be in
+                # (#310: a team meeting's tension got the open project's card)
+                card = (app.data.card_of(ctx.root)[0]
+                        if ctx.root is not None and lv.kind != "project" and stem is None else None)
                 result = mt.add(lv.root, one_line(body.get("text"), "text", mt.TEXT_MAX), app.data.handle(),
                                 app.data.today().isoformat(), card, None if body.get("draft") else stem,
                                 None if body.get("draft") or stem else series, body.get("draft") is True)
@@ -770,6 +774,8 @@ def read_live(lv: app_data.Level, path: Path) -> list[dict]:
                     event[name] = row[name]
             if isinstance(row.get("on"), bool):
                 event["on"] = row["on"]
+            if row.get("update") is True:  # a note that is an update said in the room (#310)
+                event["update"] = True
             events.append(event)
     events.sort(key=lambda e: (e["at"], e["by"], int(e["id"].rsplit(":", 1)[1])))
     return events
@@ -836,7 +842,7 @@ def merge_live(events: list[dict]) -> dict:
             tasks[e["of"]] = e["ref"]  # the newest; a tension can have several, all in made[]
             made.setdefault(e["of"], []).append(e["ref"])
         elif kind in lists and e.get("text"):
-            lists[kind].append({k: e[k] for k in ("id", "by", "at", "text", "of") if k in e})
+            lists[kind].append({k: e[k] for k in ("id", "by", "at", "text", "of", "update") if k in e})
     on = [h for h, v in presenting.items() if v]
     presenter = None
     if on:  # the one who started presenting last
@@ -961,10 +967,12 @@ def live_append(app, ctx, query, body) -> dict:
                     raise DataError(400, "who is the name or handle heard")
                 row.update({"who": who.strip().lstrip("@"), "how": "voice"})
         of = body.get("of")
-        if of is not None:  # the tension (or agenda item) it was said about: listed under it (#288)
-            if not isinstance(of, str) or not (STOP_RE.match(of) or EVENT_ID_RE.match(of)):
-                raise DataError(400, "of must be an agenda stop or a live event id")
+        if of is not None:  # the tension (or agenda item, or round) it was said about: listed under it (#288)
+            if not isinstance(of, str) or not (STOP_RE.match(of) or ROUND_RE.match(of) or EVENT_ID_RE.match(of)):
+                raise DataError(400, "of must be an agenda stop, a round or a live event id")
             row["of"] = of
+        if kind == "note" and body.get("update") is True:  # an update said in the room: it joins the Updates (#310)
+            row["update"] = True
     elif kind == "goto":
         item = body.get("item")
         if not isinstance(item, str) or not (STOP_RE.match(item) or SLIDE_RE.match(item)):
@@ -1174,14 +1182,20 @@ def merged_lines(lines: list[str], live: dict, records: list[str] | None = None,
     and the tensions with what they came to (`records`, and an older app's live tensions with their `legacy`
     outcome)."""
     legacy = legacy or {}
-    notes = sorted([f"[{hhmm(n['at'])}] {n['text']} — @{n['by']}" for n in live["notes"]]
-                   + [f"[{hhmm(d['at'])}] {d['text']} — live" for d in live.get("digest", [])])
+    # in the order they were said, to the second (#310: a sort by the line's text put one minute's lines in A-Z order)
+    updates = [f"- {n['text']} — @{n['by']}" for n in sorted(live["notes"], key=lambda n: n["at"]) if n.get("update")]
+    notes = [line for _, line in sorted([(n["at"], f"[{hhmm(n['at'])}] {n['text']} — @{n['by']}")
+                                         for n in live["notes"] if not n.get("update")]
+                                        + [(d["at"], f"[{hhmm(d['at'])}] {d['text']} — live") for d in live.get("digest", [])],
+                                        key=lambda pair: pair[0])]
     decisions = [f"- {d['text']}" for d in live["decisions"]] + [f"- {d}" for d in more_decisions or []]
     actions = [f"- [x] {a['text']} ({a['task']})" if a.get("task") else f"- [ ] {a['text']}" for a in live["actions"]]
     tensions = [f"- {t['text']} — @{t['by']}" + (f" ({', '.join(t['tasks'])})" if t.get("tasks") else "")
                 + (f" → {legacy[t['id']]}" if t["id"] in legacy else "") for t in live["tensions"]]
     tensions += records or []
     out = lines
+    if updates:  # beside the prepared ones, one level with them (#310)
+        out = insert_lines(out, "Updates", updates, 3, "Agenda")
     if tensions:
         out = insert_lines(out, "Tensions", tensions, 3, "Agenda")
     if notes:
@@ -1190,7 +1204,7 @@ def merged_lines(lines: list[str], live: dict, records: list[str] | None = None,
         out = insert_lines(out, "Decisions", decisions)
     if actions:
         out = insert_lines(out, "Action Items", actions)
-    return out, {"notes": len(notes), "decisions": len(live["decisions"]), "actions": len(actions),
+    return out, {"notes": len(notes), "updates": len(updates), "decisions": len(live["decisions"]), "actions": len(actions),
                  "tensions": len(live["tensions"])}
 
 
@@ -1344,6 +1358,9 @@ def close(app, ctx, query, body) -> dict:
     lv = level_of(app, ctx, body.get("level"))
     path = meeting_path(lv, body.get("file"))
     write = body.get("write") is True
+    if write:  # a meeting closed while it records: the recording ends here, before the file is read (#310)
+        import app_area_audio  # noqa: PLC0415 — loaded by app_areas.Areas before any route runs
+        app_area_audio.end_meeting(app, lv.key, path.name)
     mc = script("meeting_close")
     lines, newline = lines_of(path)
     live = merge_live(read_live(lv, path)) if lv.kind == "hive" else merge_live([])

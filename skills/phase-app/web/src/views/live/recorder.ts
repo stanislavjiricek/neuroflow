@@ -133,6 +133,12 @@ async function pump(): Promise<void> {
           rec.sent.value += 1
           break
         } catch (error) {
+          if (error instanceof HttpError && error.status === 409) {
+            // the recording was closed on the machine (its meeting was closed): the microphone stops here too, so
+            // nothing said afterwards is sent (#310)
+            endClosed()
+            return
+          }
           if (error instanceof HttpError && error.status >= 400 && error.status < 500) {
             rec.error.value = `A chunk was refused: ${describeError(error)}`
             break
@@ -151,6 +157,16 @@ async function pump(): Promise<void> {
   } finally {
     pumping = false
   }
+}
+
+/** The session was closed on the machine: every source closes, nothing waiting is sent, and the state is done. */
+function endClosed(): void {
+  window.clearInterval(meterTimer)
+  for (const source of [...captures.keys()]) dropSource(source)
+  queue.length = 0
+  rec.waiting.value = 0
+  rec.state.value = 'done'
+  rec.error.value = 'The recording ended: its meeting was closed.'
 }
 
 function startMeters(): void {

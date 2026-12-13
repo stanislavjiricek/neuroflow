@@ -238,7 +238,8 @@ class MeetingsAreaTest(unittest.TestCase):
         tid = said["tension"]["id"]
         tensions = (self.world["hive"] / "meetings" / "tensions.md").read_text(encoding="utf-8")
         today = self.app.data.today().isoformat()
-        self.assertIn(f"- [ ] Nobody owns the cap inventory — @ana {today} [project:oddball-eeg]", tensions)
+        # for this meeting, so not tagged with the project the window happens to be in (#310)
+        self.assertIn(f"- [ ] Nobody owns the cap inventory — @ana {today} [meeting:2026-11-28-lab]", tensions)
         self.assertIn("[meeting:2026-11-28-lab]", tensions, "a live tension is for this meeting (#287)")
         state = self.get(f"/api/meetings/live?level={HIVE}&file={LAB}")[1]
         self.assertEqual(state["tensions"], [], "no live tension list beside tensions.md (#286)")
@@ -281,7 +282,7 @@ class MeetingsAreaTest(unittest.TestCase):
         self.assertIn(f"- Nobody owns the cap inventory — @ana → tasks: {refs[0]}, {refs[1]}", text)
         self.assertIn(refs[1], text.split("---")[1], "the tasks made live are linked to the meeting")
         tensions = (self.world["hive"] / "meetings" / "tensions.md").read_text(encoding="utf-8")
-        self.assertIn(f"- [x] Nobody owns the cap inventory — @ana {today} [project:oddball-eeg] [meeting:2026-11-28-lab]"
+        self.assertIn(f"- [x] Nobody owns the cap inventory — @ana {today} [meeting:2026-11-28-lab]"
                       f" → tasks: {refs[0]}, {refs[1]} (2026-11-28)", tensions)
         self.assertIn("- [ ] Average or mastoid reference? — @ana 2026-11-27", tensions,
                       "left open: it goes on to the next meeting")
@@ -303,7 +304,7 @@ class MeetingsAreaTest(unittest.TestCase):
         status, dry = self.post("/api/meetings/close", {"level": HIVE, "file": LAB})
         self.assertEqual(status, 200, dry)
         self.assertFalse(dry["written"])
-        self.assertEqual(dry["merge"], {"notes": 1, "decisions": 1, "actions": 2, "tensions": 0})
+        self.assertEqual(dry["merge"], {"notes": 1, "updates": 0, "decisions": 1, "actions": 2, "tensions": 0})
         self.assertEqual(sorted((i["title"], i["level"], i["column"]) for i in dry["plan"]["items"]),
                          [("Book the EEG room", "hive", "inbox"), ("Somebody tidies the lab", "hive", "inbox")],
                          "the action that is a task already is not planned twice")

@@ -29,14 +29,16 @@ test('record a meeting: the transcript, the digest and proposals arrive; a yes w
   await settled(app)
   const result = await new AxeBuilder({ page: app }).include('.ap-voice').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze()
   expect(result.violations.map(v => `${v.id}: ${v.nodes.slice(0, 3).map(n => n.target.join(' ')).join(', ')}`)).toEqual([])
-  // yes to the first proposal (the oldest: they stack and stay until answered): written as a live line, listed as done
+  // yes to the proposal at the top (the newest: they stay until answered): written as a live line, listed as done
   const words = await voice.locator('.ap-vprop.is-first .ap-vprop__text').inputValue()
   await app.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
   await keys(app, 'y')
   await expect(voice.locator('.ap-voice__done')).toContainText(words, { timeout: 10_000 })
   await expect(app.locator('.ap-livestream')).toContainText(words.slice(0, 20))
   // the line's speaker by name: Ana introduced herself; the other voice is asked about once it spoke three times
-  await expect(voice.locator('.ap-voice__who').first()).toHaveText('Ana Example')
+  await expect(voice.locator('.ap-voice__who').last()).toHaveText('Ana Example') // the oldest line is at the bottom
+  const [newest, oldest] = await Promise.all([voice.locator('.ap-voice__at').first().textContent(), voice.locator('.ap-voice__at').last().textContent()])
+  expect((newest ?? '') >= (oldest ?? ''), 'the transcript has its newest line on top').toBe(true)
   const ask = voice.locator('.ap-vask')
   await expect(ask).toContainText('Who is Voice 2?', { timeout: 30_000 })
   await ask.getByRole('button', { name: 'Name them' }).click()

@@ -52,6 +52,10 @@ PROFILE_MATCH = 0.62  # cosine to a profile: that person
 PROFILE_MARGIN = 0.08  # ... and this far above the next profile
 MAX_VECTORS = 40  # a profile keeps at most this many utterance embeddings (the newest)
 MIN_SECONDS = 0.8  # shorter utterances carry too little voice to compare
+SHORT_SECONDS = 2.5  # shorter ones are compared, but never start a voice of their own (#310: one person's "and then
+#                     another thing" and "uh yeah" became three more voices)
+SHORT_JOIN = 0.45  # ... it joins the nearest voice from this close (that test meeting's short lines: 0.51-0.59 to their
+#                   speaker; another voice in the room: at most 0.41)
 
 
 class UsageError(Exception):
@@ -103,13 +107,17 @@ class Speakers:
         self.centroids: list[list[float]] = []
         self.counts: list[int] = []
 
-    def assign(self, vec: list[float]) -> tuple[str, float]:
+    def assign(self, vec: list[float], short: bool = False) -> tuple[str, float]:
+        """The voice an utterance is. A short one (`short`) joins the nearest voice known when it is at least
+        SHORT_JOIN alike, without moving it: its embedding is too noisy to tell a new person from a known one."""
         vec = norm(vec)
         best, score = -1, -1.0
         for i, c in enumerate(self.centroids):
             s = cosine(vec, c)
             if s > score:
                 best, score = i, s
+        if short and best >= 0 and score >= SHORT_JOIN:
+            return f"S{best + 1}", round(score, 3)
         if best < 0 or score < self.threshold:
             self.centroids.append(vec)
             self.counts.append(1)
@@ -237,6 +245,20 @@ def match_profile(vec: list[float], profiles: dict[str, dict]) -> tuple[str | No
     return scored[0][1], round(scored[0][0], 3)
 
 
+def nearest_present(vec: list[float], profiles: dict[str, dict], present: set[str], speakers: Speakers) -> tuple[str | None, float]:
+    """A short line: the handle of the person named by their profile in this meeting whose voice is nearest, when no
+    voice of the meeting's own is nearer; (None, score) otherwise, and the line is left to the meeting's voices."""
+    v = norm(vec)
+    best, score = None, -1.0
+    for handle in present:
+        s = cosine(v, profiles[handle]["centroid"])
+        if s > score:
+            best, score = handle, s
+    if best is None or score < SHORT_JOIN or any(cosine(v, c) > score for c in speakers.centroids):
+        return None, score
+    return best, round(score, 3)
+
+
 # ── labelling a recording ───────────────────────────────────────────────────────────────────────
 
 class Embedder:
@@ -284,10 +306,12 @@ def label_session(session: str, home: Path | None = None, embedder=None, profile
         assigned = set()
     for row in rows:  # rebuild the meeting's speakers from what is labelled
         key = (row.get("chunk"), row.get("start"))
-        if key not in assigned and isinstance(row.get("vec"), list) and str(row.get("label", "")).startswith("S"):
+        if key not in assigned and isinstance(row.get("vec"), list) and str(row.get("label", "")).startswith("S") \
+                and not row.get("short"):  # a short utterance never shaped a voice
             speakers.assign(row["vec"])
             assigned.add(key)
     profiles = profiles or {}
+    present = {r["label"] for r in rows if r.get("profile") and r.get("label") in profiles}  # named by their profile here
     emb = embedder or Embedder(home)
     chunks = {c["n"]: c for c in ma.read_jsonl(folder / "chunks.jsonl")}
     new = []
@@ -309,12 +333,19 @@ def label_session(session: str, home: Path | None = None, embedder=None, profile
             samples = [v / 32768.0 for (v,) in struct.iter_unpack("<h", pcm[a * 2:b * 2])]
         vec = emb.embed(samples, rate)
         handle, score = match_profile(vec, profiles)
+        short = seg["end"] - seg["start"] < SHORT_SECONDS
+        if handle is None and short:
+            # a short line too noisy for its profile still joins the nearest voice of this meeting, a person named by
+            # their profile here included, rather than becoming a voice of its own (#310)
+            handle, score = nearest_present(vec, profiles, present, speakers)
         if handle:
-            row = {"chunk": seg["chunk"], "start": seg["start"], "label": handle, "score": score, "profile": True}
+            row = {"chunk": seg["chunk"], "start": seg["start"], "label": handle, "score": score, "profile": True,
+                   **({"short": True} if short else {})}
+            present.add(handle)
         else:
-            label, score = speakers.assign(vec)
+            label, score = speakers.assign(vec, short=short)
             row = {"chunk": seg["chunk"], "start": seg["start"], "label": label, "score": score, "profile": False,
-                   "vec": [round(x, 5) for x in vec]}
+                   "vec": [round(x, 5) for x in vec], **({"short": True} if short else {})}
         ma.append_jsonl(folder / "speakers.jsonl", row)
         done.add(key)
         if not row["profile"]:

@@ -392,8 +392,9 @@ happening, Actionable) and `y` / `n` on the first proposal.
 3. **The recording and what the extractor sees.** `meeting_audio.py new --kind meeting --level {level key}
    --meeting {file name} --json` gives the session `id`. Write `~/.neuroflow/app/audio/{id}/context.json` with the
    Write tool: `title`, `date`, `today`, `roster` (`[{handle, name}]`, from Attendee resolution rules), `stops` — the
-   agenda walked as in `--live`, each `{id, kind, text}` with `id` the kind's letter and the line number (`u12` an
-   update, `t14` a tension, `a20` another item) — and, at hive level, `hive` (the hive's folder name) and `hive_root` (the hive clone's full path), so a person's
+   agenda walked as in `--live`, each round first and then its items, each `{id, kind, text}` with `id` the kind's
+   letter and the line number (`r9` a round, kind `round`, its heading as text — a check-in or a closing with no item
+   still has its place; `u12` an update, `t14` a tension, `a20` another item) — and, at hive level, `hive` (the hive's folder name) and `hive_root` (the hive clone's full path), so a person's
    own voice profile names their voice; without a readable clone no profile is used. Nothing else goes in: no other level, no file outside the meeting.
 4. **Start,** both **in the background** (Bash with `run_in_background`):
    - `meeting_audio.py record --session {id} --source mic|device|both --transcribe` — the room (`mic`), a call's sound
@@ -439,7 +440,11 @@ happening, Actionable) and `y` / `n` on the first proposal.
 7. **Who spoke** (when `check` lists the `speaker` model): the extractor labels the voices as it goes — a person's
    handle where their own voice profile in the context's `hive` matches, else `S1`, `S2` — and the model names a voice
    from what is said: a person who introduces themselves, a name answered to. What the person says (`S2 = Dana`, a line
-   given to someone else) overrides both, and every line follows, earlier ones too. `meeting_voices.py label --session
+   given to someone else) overrides both, and every line follows, earlier ones too. A line shorter than 2.5 s carries
+   too little voice to tell a new person: it joins the nearest voice heard in this meeting — a person named by their
+   own profile included — when it is at least somewhat alike, and starts a voice of its own only when nothing heard
+   is. The extractor reads a line only once its voice is labelled; a line whose voice is still unknown is never
+   written as an unknown person. `meeting_voices.py label --session
    {id} --hive {hive folder} --hive-root <hive root>` labels a recording made without the extractor. `--close` writes
    the transcript per person from these names.
 
@@ -646,7 +651,11 @@ A meeting by voice adds two scripts beside it:
   what, checked against the lines the model cites: a person who says their own name gets that voice (`introduced`),
   one who answers to a name only a guess (`answered`, shown with `?`), one named by someone else is heard without a
   voice; the person's own word (`name`, `line`, in `people.jsonl` and `speakers.jsonl`) beats the model, and a
-  refused name ("S3 is not Robert") is never suggested again. The only thing it writes into a meeting is the digest,
+  refused name ("S3 is not Robert") is never suggested again. A tension or an update the agenda already holds, or
+  one proposed before in other words, is never proposed again: talk about it is digest under it, and an update said
+  in the room that a yes writes joins the agenda's Updates at the close (`- {text} — @{handle}`), one level with the
+  prepared ones. In the app, closing a meeting that records on that machine ends the recording first: nothing said
+  after the close is transcribed, digested or synced. The only thing it writes into a meeting is the digest,
   in the terminal with `run --meeting` (into `## Notes`, never racing a typed line); a proposal becomes a line only on
   a person's yes, through the same path as a typed line, so `undo` works for it. When the recording ends, `final`
   reads the whole transcript once more with a stronger model (this machine's `final` and `final_model` settings).

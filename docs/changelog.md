@@ -6,6 +6,21 @@ title: Changelog
 
 Every neuroflow release, newest first. The README on GitHub shows only the newest one.
 
+## 0.2.46
+
+**In short:** a meeting recorded by voice keeps a cleaner record — nothing it already has is proposed twice, the check-in and the closing have a place of their own, one person stays one voice, the newest is on top, and closing the meeting ends the recording.
+**Try:** `/neuroflow:app`, open a team meeting with a prepared update and record it in the Voice panel.
+
+- **Nothing proposed twice** — a tension or an update that is already on the agenda, or was proposed before in other words, is no longer proposed again; a test meeting got its one new tension twice and its prepared update back as a new one ([meetings by voice](commands/meeting.md))
+- **Every round has its place** — the extractor sees the agenda's rounds (a check-in, the updates, the tensions, a closing) as well as their items, so talk in a round without an item is no longer "outside the agenda", and the rest of the updates round no longer lands under its first prepared update
+- **An update said in the room joins the Updates** — written beside the prepared ones in the agenda, one level with them, instead of as a line of the notes
+- **Closing ends the recording** — a meeting closed while it records stops its recording on that machine first; before, the microphone ran on and what was said after the close reached the team's live file
+- **Notes in the order said** — one minute's notes were sorted A–Z at the close; now they keep the order they were said in
+- **One voice stays one** — a line shorter than 2.5 s joins the nearest voice heard in the meeting (a person named by their own voice profile included) instead of starting a new one, so one person's "and another thing" is no longer three more voices
+- **Who said it, before it is read** — the extractor reads a line only after its voice is labelled, and never writes a line it cannot place as "an unknown voice"
+- **Newest on top** — in the Voice panel's three columns (Transcript, What is happening, Actionable) the newest is on top, so what happens now is in view without scrolling; `y` and `n` answer the proposal at the top
+- **A meeting's tension is the meeting's** — a tension added during a team meeting is no longer tagged with the project the window happened to be open in
+
 ## 0.2.45
 
 **In short:** neuroflow live hears its name said on its own — "neuroflow", a pause, then the question — even when the recogniser turns the name into other words, and it takes an instruction the recogniser heard as "I rename…" as the instruction.
