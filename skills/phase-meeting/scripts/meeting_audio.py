@@ -520,9 +520,20 @@ def new_session(kind: str, level: str | None = None, meeting: str | None = None,
     return info
 
 
+READ_TRIES = 10  # 10 × 20 ms: how long a read waits out another thread's replace of the same file
+
+
 def load_session(session: str, home: Path | None = None) -> tuple[Path, dict]:
+    """The session's folder and its session.json. Windows refuses to open a file for the moment another thread or
+    process replaces it (PermissionError): the read is tried again for a little while before the session counts as
+    unreadable, so a window asking about a recording never gets an error while it is being written."""
     path = session_dir(session, home)
-    info = read_json(path / "session.json", None)
+    info = None
+    for _ in range(READ_TRIES):
+        info = read_json(path / "session.json", None)
+        if isinstance(info, dict) or not path.is_dir():  # no such session: nothing to wait for
+            break
+        time.sleep(0.02)
     if not isinstance(info, dict):
         raise Finding(f"session {session} has no readable session.json")
     return path, info

@@ -22,6 +22,7 @@ Every neuroflow release, newest first. The README on GitHub shows only the newes
 - **One close for a live meeting** — `/neuroflow:meeting --close` on a hive meeting the app ran live says to close it in the app, which merges the live notes, updates and outcomes; `--ignore-live` closes it without them
 - **Attendees filled in** — a team meeting closed with an empty attendee list gets the people the recording heard and those who were in the meeting in the app
 - **By person** — the meeting view groups updates and tensions under each person, with a filter: everyone, me, or one person; the close names a project card in place when a task needs one
+- **No error while a recording is written** — on Windows, a window asking about a recording the moment its `session.json` was being replaced got an error; the read now waits that moment out
 
 ## 0.2.46
 

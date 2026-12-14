@@ -276,6 +276,23 @@ class RecordTest(Base):
         self.assertEqual(result["errors"], [])
         self.assertEqual([p.name for p in ma.live_path(self.home).parent.glob(".*.tmp")], [])
 
+    def test_a_session_read_waits_out_a_replace(self) -> None:
+        # Windows CI: a window asked about a recording the moment session.json was being replaced, and got a 500
+        from unittest import mock
+        sid = self.session(title="Lab meeting")
+        real, calls = ma.read_json, {"n": 0}
+
+        def held(path, default):
+            if Path(path).name == "session.json" and calls["n"] < 2:
+                calls["n"] += 1
+                return default  # PermissionError while another thread replaces it
+            return real(path, default)
+        with mock.patch.object(ma, "read_json", held), mock.patch.object(ma.time, "sleep", lambda s: None):
+            path, info = ma.load_session(sid, self.home)
+        self.assertEqual(info["title"], "Lab meeting")
+        with self.assertRaises(ma.Finding):
+            ma.load_session("20261214-000000-nothing-here", self.home)
+
     def test_a_status_write_waits_for_a_reader_and_an_important_one_says_so(self) -> None:
         from unittest import mock
         path = self.home / "x" / "state.json"
