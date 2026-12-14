@@ -84,7 +84,12 @@
 
 /* the agenda by rounds (#297): each round a clear section, its items under it; room view in large type */
 .ap-rounds { gap: var(--ap-5); }
-.ap-rounds__switch { display: flex; justify-content: flex-end; margin: 0; }
+.ap-rounds__switch { display: flex; justify-content: flex-end; align-items: center; gap: var(--ap-3); margin: 0; }
+.ap-rounds__filter { font-size: var(--ap-t-data); color: var(--ap-quiet); }
+.ap-rounds__filter select { color: var(--ap-ink); }
+/* updates and tensions by person (#311): the person's name over their lines */
+.ap-round__person + .ap-round__person { margin-top: var(--ap-3); }
+.ap-round__who { margin: var(--ap-2) 0 var(--ap-1); font-size: var(--ap-t-data); font-weight: 600; color: var(--ap-ink); }
 .ap-round { display: flex; flex-direction: column; gap: var(--ap-1); padding-left: var(--ap-3); border-left: 3px solid var(--ap-rule); }
 .ap-round.is-now { border-left-color: var(--ap-ink); }
 .ap-round.is-tension { border-left-color: color-mix(in srgb, var(--ap-warn) 45%, var(--ap-rule)); }

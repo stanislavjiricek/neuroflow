@@ -299,15 +299,17 @@ class MeetingsAreaTest(unittest.TestCase):
         self.live(kind="decision", text="Use the average reference")
         status, action = self.live(kind="action", text="Write the methods -> @ana")
         self.assertEqual(action["task"]["ref"], "hive:write-the-methods", "an action with an owner is a task at once (#285)")
-        self.live(kind="action", text="Somebody tidies the lab")
+        status, ownerless = self.live(kind="action", text="Somebody tidies the lab")
+        self.assertEqual(ownerless["task"]["ref"], "hive:somebody-tidies-the-lab",
+                         "an action without an owner is a task at once too, in the hive inbox (#312)")
         self.app.engine.flush(HIVE, force=True)
         status, dry = self.post("/api/meetings/close", {"level": HIVE, "file": LAB})
         self.assertEqual(status, 200, dry)
         self.assertFalse(dry["written"])
-        self.assertEqual(dry["merge"], {"notes": 1, "updates": 0, "decisions": 1, "actions": 2, "tensions": 0})
+        self.assertEqual(dry["merge"], {"notes": 1, "updates": 0, "minutes": 0, "decisions": 1, "actions": 2, "tensions": 0})
         self.assertEqual(sorted((i["title"], i["level"], i["column"]) for i in dry["plan"]["items"]),
-                         [("Book the EEG room", "hive", "inbox"), ("Somebody tidies the lab", "hive", "inbox")],
-                         "the action that is a task already is not planned twice")
+                         [("Book the EEG room", "hive", "inbox")],
+                         "the actions that are tasks already are not planned twice")
         self.assertEqual({r["slug"] for r in dry["plan"]["reported"]}, {"rerun-ica", "write-intro", "shared-pipeline"})
         self.assertNotIn("Use the average", (self.world["hive"] / "meetings" / LAB).read_text(encoding="utf-8"),
                          "a dry run writes nothing")
@@ -560,3 +562,39 @@ class MeetingsAreaTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CloseTextTest(unittest.TestCase):
+    """#313: what the close writes into the meeting file from a recorded meeting."""
+
+    AGENDA = ["### Updates", "", "**@ana**", "- Preprint out", "", "**Ben Example**", "- Poster done", "",
+              "### Tensions", "", "- Room booking"]
+
+    def test_an_update_goes_under_its_persons_block_or_a_new_one(self) -> None:
+        said = [{"text": "Fish videos labelled", "owner": "ana"}, {"text": "Grant sent", "owner": "ben"},
+                {"text": "Dataset arrived", "who": "Marcelo"}, {"text": "Preprint out", "owner": "ana"},
+                {"text": "Somebody's news"}]
+        out = area.update_blocks(list(self.AGENDA), [{**u, "by": "stan", "at": f"2026-12-03T09:0{i}:00Z"} for i, u in enumerate(said)],
+                                 names={"ben": "Ben Example"})
+        text = "\n".join(out)
+        self.assertIn("**@ana**\n- Preprint out\n- Fish videos labelled", text)
+        self.assertIn("**Ben Example**\n- Poster done\n- Grant sent", text, "a block named by the roster's name is theirs")
+        self.assertIn("**Marcelo**\n- Dataset arrived", text)
+        self.assertEqual(text.count("Preprint out"), 1, "a line already there is not added again")
+        self.assertIn("### Updates\n\n- Somebody's news — @stan\n\n**@ana**", text, "nobody's update before the blocks, in none")
+        self.assertLess(text.index("**Marcelo**"), text.index("### Tensions"), "inside the Updates round")
+
+    def test_the_minutes_name_each_stop_and_keep_its_lines(self) -> None:
+        out = area.minutes_lines([{"stop": "r3", "summary": ["Booked to the end of the year", "Book again in January"]},
+                                  {"stop": "t-00000001", "summary": ["Information only"]}],
+                                 {"r3": "Tensions", "t-00000001": "Room booking"})
+        self.assertEqual(out, ["**Tensions**", "- Booked to the end of the year", "- Book again in January", "",
+                               "**Room booking**", "- Information only"])
+
+    def test_the_people_heard_fill_an_empty_attendee_list(self) -> None:
+        lines = ["---", "title: Lab", "attendees: []", "level: hive", "---", "", "## Agenda"]
+        heard = [{"who": "ana"}, {"who": "Marcelo"}, {"who": "@ANA"}]
+        out = area.with_attendees(lines, heard, {"ana": "Ana Example"})
+        self.assertEqual(out[2:7], ["attendees:", '  - name: "Ana Example"', "    handle: ana", '  - name: "Marcelo"', "level: hive"])
+        written = ["---", "attendees:", "  - name: Ben", "---"]
+        self.assertEqual(area.with_attendees(written, heard, {}), written, "a list someone wrote stays")

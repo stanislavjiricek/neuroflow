@@ -455,6 +455,42 @@ class MeetingLevelTest(MeetingCase):
         self.assertIn("owner: vlasta", (hive / "tasks" / "inbox" / "check-the-coffee-supply.md").read_text(encoding="utf-8"))
         self.assertFalse((self.nf / "tasks").exists(), "nothing from a hive meeting on a project board")
 
+    def test_a_hive_meeting_closes_without_a_project_card(self) -> None:
+        # #312: "Book the EEG room" from a tension is the team's task, with no project: never a blocked close
+        hive, path = self.hive_meeting("- [ ] Book the EEG room — from the tension: Room booking\n")
+        code, plan = run(str(path), "--home", str(self.home), "--write")
+        self.assertEqual(code, 0, plan)
+        self.assertEqual(plan["project_source"], "none")
+        self.assertTrue(any("the team's, with no project" in w for w in plan["warnings"]))
+        task = (hive / "tasks" / "inbox" / "book-the-eeg-room.md").read_text(encoding="utf-8")
+        self.assertNotIn("project:", task)
+        self.assertIn('title: "Book the EEG room"', task, "the tension it came from is its note, not its title")
+        self.assertIn('meeting_note: "from the tension: Room booking"', task)
+
+    def test_the_tension_a_task_came_from_before_its_owner_and_due_date(self) -> None:
+        _, path = self.hive_meeting("- [ ] Ask the facility — from the tension: Room booking → @vlasta due:2026-12-20\n")
+        code, plan = run(str(path), "--home", str(self.home))
+        item = plan["items"][0]
+        self.assertEqual((item["title"], item["owner"], item["due"]), ("Ask the facility", "vlasta", "2026-12-20"))
+
+    def test_a_hive_meeting_with_live_lines_closes_in_the_app(self) -> None:
+        # #312: the CLI close would drop the live file's notes, updates and outcomes: it says so and writes nothing
+        hive, path = self.hive_meeting("- [ ] Nobody yet\n")
+        live = hive / "app" / "live" / path.stem
+        live.mkdir(parents=True)
+        (live / "ana.jsonl").write_text(
+            '{"kind": "join", "by": "ana"}\n{"kind": "decision", "by": "ana", "text": "Keep the filter"}\n'
+            '{"kind": "note", "by": "ana", "text": "x"}\n', encoding="utf-8")
+        code, out = run(str(path), "--home", str(self.home), "--write")
+        self.assertEqual((code, out["live_events"]), (1, 2))
+        self.assertIn("close it in the app", out["finding"])
+        self.assertFalse((hive / "tasks").exists(), "nothing written")
+        code, plan = run(str(path), "--home", str(self.home), "--write", "--ignore-live")
+        self.assertEqual(code, 0, plan)
+        self.assertTrue((hive / "tasks" / "inbox" / "nobody-yet.md").is_file())
+        code, plan = run(str(path), "--home", str(self.home), "--item", "16", "--write")
+        self.assertNotIn("finding", plan, "one item written live is never held back")
+
     def test_another_level_or_column_in_a_hive_meeting_is_a_finding(self) -> None:
         _, path = self.hive_meeting("- [ ] Mine only [project]\n- [ ] Straight on [hive/ready]\n- [ ] Fine [hive]\n")
         code, plan = run(str(path), "--home", str(self.home), "--project", "oddball")

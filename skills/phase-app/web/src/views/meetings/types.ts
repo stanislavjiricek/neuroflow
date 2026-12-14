@@ -475,7 +475,7 @@ export interface CloseResult {
   level: string
   file: string
   /** updates: those said in the room, which join the agenda's Updates (#310) */
-  merge: { notes: number; updates?: number; decisions: number; actions: number; tensions: number }
+  merge: { notes: number; updates?: number; minutes?: number; decisions: number; actions: number; tensions: number }
   decisions: string[]
   written: boolean
   can_log_decisions: boolean

@@ -108,17 +108,20 @@ DRAFT_KINDS = ("task", "decision", "tension", "update")  # a request may come be
 ASK_AFTER_LINES = 3  # a voice heard this often that nobody named is asked about ...
 ASK_MAX = 2  # ... at most this many at a time
 HEAL_AFTER_S = 2.0  # a digest line written into the meeting is checked once more this much later
-FINAL_WINDOW_CHARS = 24000  # the final pass reads the transcript in parts this long
+FINAL_WINDOW_CHARS = 90000  # the final pass reads the transcript in parts this long (an hour's talk is one part)
 FINAL_KINDS = ("task", "decision", "tension", "outcome", "update")
 
 # This machine's voice settings, in neuroflow live's config file (live_listen.py keeps its own keys there too).
 # reader: the model that reads what is said to neuroflow (/live, the app's voice commands) — it judges, alone, whether
 # words were meant for Claude, so it is the stronger one; model: the meeting extractor's, read many times a minute
 SETTINGS_DEFAULTS = {"speak": "on", "wake": "name", "final": "on", "follow": "on", "model": "haiku",
-                     "final_model": "sonnet", "reader": "sonnet"}
+                     "final_model": "sonnet", "reader": "sonnet", "lang": "agenda", "capture": "machine"}
 SETTINGS_CHOICES = {"speak": ("on", "off"), "wake": ("name", "context"), "final": ("on", "off"),
-                    "follow": ("on", "off")}
+                    "follow": ("on", "off"), "capture": ("machine", "browser")}
 MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.:_\-\[\]]{1,80}$")  # an alias (haiku) or a model id
+# lang: the one language a meeting's notes and proposals are written in — the agenda's (`agenda`), the one each thing
+# was said in (`said`), or a language tag (`en`, `cs`) — so a meeting never switches languages (#313)
+NOTES_LANG_RE = re.compile(r"^(agenda|said|[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*)$")
 
 SYSTEM = """You are neuroflow live, listening to a team meeting and keeping its notes. Each message gives you the
 meeting's context and the newest transcript lines (any language, often mixed; a line may be misheard). Answer with ONE
@@ -129,9 +132,12 @@ JSON object, nothing else:
  "proposals": [{"kind": "task|decision|outcome|tension|update|next|consent",
                 "text": "<a task's title, a decision, a tension, an update; for consent: what the person agreed to;
                          null for a request whose content was not said yet>",
-                "owner": "<@handle from the roster, or null>", "due": "<YYYY-MM-DD or null>",
+                "owner": "<task: who does it; update: whose update it is — an @handle from the roster, or null>",
+                "who": "<update: a guest's name when the update is theirs; consent: the speaker label or @handle>",
+                "due": "<YYYY-MM-DD or null>",
                 "of": "<the stop id it belongs to, or null>", "outcome": "<decision|tasks|info|open, kind outcome only>",
-                "who": "<the speaker label or @handle, for consent>", "request": false,
+                "series": "<decision only: skip-next when the group decides to skip or cancel the next meeting of this
+                           series, else null>", "request": false,
                 "fills": "<the id of an open proposal this completes or corrects, or null>",
                 "confidence": 0.0, "evidence": [<line numbers>]}],
  "points": [{"text": "<something worth acting on that connects to what you were given>", "action": "idea|task|wiki|read|timeline|tension"}],
@@ -140,9 +146,15 @@ JSON object, nothing else:
                    "handle": "<@handle or null>", "how": "introduced|answered|addressed|not", "evidence": [<line numbers>]}]}
 
 Rules:
+- The transcript comes from speech recognition in a room: names and terms are often misheard ("Ura Motor" for
+  Kuramoto, "Sakani Alu" for a tension named "Setkání s …"). Read them against the roster and the agenda stops.
 - Propose only what the lines say. A task needs something someone will do; an owner only when the lines name or clearly
-  imply them (a roster handle), else null — never guess; "we", "the team", "someone" are no owner. A due date only when
-  said; resolve "Friday" from the date given.
+  imply them (a roster handle), else null — never guess; "we", "the team", "someone" are no owner. A person who takes a
+  task on ("I will do it", "I'll book it") is its owner: the speaker's @handle when the line shows who spoke, else null.
+  A due date only when said; resolve "Friday" from the date given.
+- Updates: in the updates round each person reports in turn. kind update for each thing a person reports that no
+  update stop already holds, owner = whose update it is (the speaker's @handle) — or, for a guest, owner null and who
+  = their name. A task a person says they will do this week is a task too, not only an update.
 - Requests. Whether a line is said TO neuroflow follows the "Addressing" line of the message. A line said to neuroflow
   that asks it to DO something — make or note a task, write down a decision, add a tension, record an update, move on
   — is a request: propose it at once, in the kind it asks for, with request true. Its text is what should be done, as
@@ -155,12 +167,18 @@ Rules:
   deadline?"); a line that merely mentions neuroflow, or people asking each other, is not addressed.
 - stop follows the conversation: the stop whose topic the new lines talk about, even when nobody said "next"; null
   when the talk belongs to no stop. The stops are the agenda's rounds (kind round: a check-in, the updates, the
-  tensions, a closing) and the items in them; give the item when the talk is about one, else its round. An update
-  or a tension listed as a stop is already on the agenda: talk about it goes to the digest under its stop, and is
-  never proposed again as an update or a new tension. kind update only for an update said in the room that no stop
-  holds yet; kind tension only for a new one. kind "next" only when the group explicitly decides to move on and the stop they
-  move to is clear (of = that stop). kind "outcome" settles a tension stop (of = its id) when the group agrees on how
-  it ends. kind "consent" when a person says yes (or no) to the recording.
+  tensions, a closing) and the items in them; give the item when the talk is about one, else its round. The agenda is
+  walked in order: when someone moves on to "the next one" and its name is misheard, it is most likely the next stop
+  not yet talked about ("Next in agenda order"). An update or a tension listed as a stop is already on the agenda:
+  talk about it goes to the digest under its stop, and is never proposed again as an update or a new tension. kind
+  tension only for a new one. kind "next" only when the group explicitly decides to move on and the stop they move to
+  is clear (of = that stop). kind "consent" when a person says yes (or no) to the recording.
+- Tension outcomes: kind "outcome" settles a tension stop (of = its id). Propose it when the talk about that tension
+  ends — the group moves on, or the tension is listed under "Settle now": outcome "info" when it was only shared or
+  discussed (text: what was said, in a few words), "decision" with the decision's words, "tasks" when someone took
+  something on (propose the task too, of = the tension), "open" when it stays open. One outcome per tension.
+- A decision about the meeting itself counts: skipping the next meeting or ending the series for the year is kind
+  decision with series "skip-next".
 - Never repeat a proposal already open (their ids are listed); never re-propose something dismissed.
 - participants: the people heard to be here, each with the line numbers that show it (evidence). label is the voice
   (S1, S2 …) that IS the person:
@@ -175,27 +193,47 @@ Rules:
   The person recording is given (Recording:); when they name themselves, use their handle. A name that matches a
   roster member gets their @handle (a short or familiar form of the name counts). Never repeat a participant already
   listed under "Participants so far" unless a correction changes it; never a pairing listed as refused.
-- Keep every text in the language it was said in. Never describe anyone's tone, mood or emotion. A line marked
-  "(voice not known, …)" is most likely a voice already heard: never write it as an unknown, new or other person —
-  name who said it only when the lines make that clear, else leave the speaker out.
-- digest: at most 3 new bullets, only what is new; name who said it when that matters. Empty lists are fine: most
-  ticks propose nothing."""
+- Write every text in the language the "Language" line names, whatever language was spoken. Never describe anyone's
+  tone, mood or emotion. A line marked "(voice not known, …)" is most likely a voice already heard: never write it as
+  an unknown, new or other person — name who said it only when the lines make that clear, else leave the speaker out.
+- digest: at most 3 new bullets, only what is new and has substance — what was reported, asked, decided or agreed;
+  name who said it when that matters. Never a bullet for filler, a greeting, a fragment or words you cannot make
+  sense of, and never "unclear" or "cut off": leave them out. Empty lists are fine: most ticks propose nothing."""
 
-FINAL_SYSTEM = """You are neuroflow live. A team meeting has ended; you read its whole transcript once more, in parts,
-for what the live notes missed. Each message gives the meeting's context, every proposal already made (accepted,
-waiting or dismissed, by its text) and one part of the transcript as numbered lines. Answer with ONE JSON object,
-nothing else:
+FINAL_SYSTEM = """You are neuroflow live. A team meeting has ended. You read its whole transcript once more and write
+its minutes: what each agenda stop came to, an outcome for every tension, each person's updates, and the decisions and
+tasks the live notes missed. Each message gives the meeting's context (roster, agenda stops in order, the tensions
+still without an outcome), every proposal already made (accepted, waiting or dismissed) and the transcript, or one
+part of it, as numbered lines with who spoke when that is known. Answer with ONE JSON object, nothing else:
 
-{"proposals": [{"kind": "task|decision|tension|outcome|update", "text": "...", "owner": "<@handle from the roster, or null>",
-                "due": "<YYYY-MM-DD or null>", "of": "<a stop id, or null>", "outcome": "<decision|tasks|info|open, kind outcome only>",
+{"minutes": [{"stop": "<a stop id>", "summary": ["<a short line: what was reported, discussed, decided or agreed>"]}],
+ "proposals": [{"kind": "task|decision|tension|outcome|update", "text": "...",
+                "owner": "<task: who does it; update: whose update it is — an @handle from the roster, or null>",
+                "who": "<update: a guest's name when the update is theirs, else null>",
+                "due": "<YYYY-MM-DD or null>", "of": "<a stop id, or null>",
+                "outcome": "<decision|tasks|info|open, kind outcome only>",
+                "series": "<decision only: skip-next to skip or cancel the next meeting of this series, else null>",
                 "confidence": 0.0, "evidence": [<line numbers>]}]}
 
 Rules:
-- Only what the lines clearly say was agreed, decided or taken on, and only when it is not already among the listed
-  proposals in meaning (wording does not matter); never one listed as dismissed.
-- A request said to neuroflow that never became a proposal (a task asked for, a decision to write down) counts.
-- An owner only when the lines name or clearly imply them (a roster handle), else null; a due date only when said.
-- Few and sure: when unsure, leave it out. Keep every text in the language it was said in. An empty list is fine."""
+- The transcript comes from speech recognition in a room, often with speakers who are not native: it is noisy, names
+  and terms are misheard. Read it against the roster and the agenda stops, and make sense of it the way a person who
+  was in the room would; do not give up on a stop because its words are garbled.
+- minutes: for each stop that was talked about, 1 to 3 short lines of substance, in agenda order; nothing for a stop
+  nobody talked about; never a transcript paraphrase, never filler, never "unclear". Updates: one line per person
+  ("Ana: …").
+- Every tension under "Tensions without an outcome" gets exactly one kind outcome proposal (of = its id): "info" when
+  it was only shared or discussed (text: what was said, in a few words), "decision" with the decision's words,
+  "tasks" when someone took something on (propose each task too, of = the tension), "open" when it was not reached or
+  stays open.
+- Updates: each thing a person reported in the updates round that no update stop already holds is a kind update,
+  owner = whose update it is (from who spoke, or the name said) — a guest: owner null, who = their name.
+- Decisions said aloud, including ones about the meeting itself (skipping the next meeting, the last meeting of the
+  year): kind decision; series "skip-next" when the next meeting is skipped or cancelled.
+- Tasks someone took on: kind task, owner = that person (the speaker who said "I will …"), a due date only when said.
+- Never one already among the listed proposals in meaning (wording does not matter), never one listed as dismissed.
+- An owner is a roster handle only when the lines name or clearly imply them; else null.
+- Write every text in the language the "Language" line names."""
 
 
 class UsageError(Exception):
@@ -240,6 +278,8 @@ def settings(home: Path | None = None) -> dict:
     for key in ("model", "final_model", "reader"):
         if isinstance(raw.get(key), str) and MODEL_RE.match(raw[key].strip()):
             out[key] = raw[key].strip()
+    if isinstance(raw.get("lang"), str) and NOTES_LANG_RE.match(raw["lang"].strip()):
+        out["lang"] = raw["lang"].strip()
     return out
 
 
@@ -253,8 +293,10 @@ def set_settings(home: Path | None = None, **changes) -> dict:
             continue
         if key in SETTINGS_CHOICES and value not in SETTINGS_CHOICES[key]:
             raise UsageError(f"{key} is one of {', '.join(SETTINGS_CHOICES[key])}")
-        if key in ("model", "final_model") and not (isinstance(value, str) and MODEL_RE.match(value.strip())):
+        if key in ("model", "final_model", "reader") and not (isinstance(value, str) and MODEL_RE.match(value.strip())):
             raise UsageError(f"{key} is a model name, such as haiku or sonnet")
+        if key == "lang" and not (isinstance(value, str) and NOTES_LANG_RE.match(value.strip())):
+            raise UsageError("lang is agenda, said or a language tag such as en or cs")
     ma = _meeting_audio()
     path = settings_path(home)
     raw = ma.read_json(path, {})
@@ -339,7 +381,8 @@ def same_meaning(a: str | None, b: str | None) -> bool:
 
 def validate(answer: dict, stops: set[str], roster: set[str], known: set[str] | None = None,
              open_ids: set[str] | None = None, salt: str | int | None = None,
-             taken: list[dict] | None = None, agenda: list[dict] | None = None) -> tuple[dict, list[str]]:
+             taken: list[dict] | None = None, agenda: list[dict] | None = None,
+             limit: int = MAX_PROPOSALS) -> tuple[dict, list[str]]:
     """The answer cut to the schema: what is kept, and why anything was dropped. Never raises. `known` are the ids
     already proposed (never again), `open_ids` the ones still waiting (a proposal may fill one), `salt` tells apart
     two requests said before their content (the tick's place in the transcript). `taken` are the proposals made so
@@ -385,7 +428,18 @@ def validate(answer: dict, stops: set[str], roster: set[str], known: set[str] | 
         if kind == "outcome" and outcome not in OUTCOMES:
             dropped.append("an outcome without decision|tasks|info|open")
             continue
-        owner, ask_owner = _handle(item.get("owner"), roster) if kind == "task" else (None, False)
+        if kind == "outcome" and not item.get("fills") and any(
+                t.get("kind") == "outcome" and t.get("of") == of and t.get("status", "pending") in ("pending", "accepted")
+                for t in taken + proposals):
+            dropped.append("a second outcome for one tension")  # one outcome per tension (#313)
+            continue
+        owner, ask_owner = _handle(item.get("owner"), roster) if kind in ("task", "update") else (None, False)
+        guest = None
+        if kind == "update" and owner is None:
+            # an update is someone's: a guest's by their name (`who`), else asked in the app, never the recorder's (#313)
+            guest = _clean_text(item.get("who")) or (_clean_text(item.get("owner")) if ask_owner else None)
+            guest = guest.lstrip("@")[:60] if guest and not VOICE_RE.match(guest.lstrip("@")) else None
+            ask_owner = False
         due = _date(item.get("due")) if kind == "task" else None
         evidence = _evidence(item.get("evidence"))
         fills = item.get("fills") if isinstance(item.get("fills"), str) and item.get("fills") in open_ids else None
@@ -407,6 +461,10 @@ def validate(answer: dict, stops: set[str], roster: set[str], known: set[str] | 
             row["outcome"] = outcome
         if kind == "task" and ask_owner:
             row["ask_owner"] = True
+        if kind == "update" and guest:
+            row["who"] = guest
+        if kind == "decision" and item.get("series") == "skip-next":
+            row["series"] = "skip-next"
         if request:
             row["request"] = True
         if text is None and kind != "next":
@@ -418,7 +476,7 @@ def validate(answer: dict, stops: set[str], roster: set[str], known: set[str] | 
             row["who"] = who.strip()[:80] if isinstance(who, str) and who.strip() else None
             row["answer"] = "no" if re.search(r"\b(no|ne|nein|non)\b", fold(text or "")) else "yes"
         proposals.append(row)
-        if len(proposals) == MAX_PROPOSALS:
+        if len(proposals) == limit:
             break
     points = []
     for item in answer.get("points") or [] if isinstance(answer.get("points"), list) else []:
@@ -489,6 +547,33 @@ def proposal_brief(p: dict) -> str:
     return f"{p['id']} {p['kind']} {text}{who}{due}"
 
 
+def language_line(context: dict) -> str:
+    """The one language of a meeting's notes (#313): the agenda's, as said, or a tag chosen on this machine."""
+    lang = context.get("lang") or "agenda"
+    if lang == "said":
+        return "Language: write each text in the language it was said in."
+    if lang == "agenda":
+        return ("Language: the agenda's — the language its stops are written in (the meeting's title when the stops do "
+                "not tell). Every digest bullet, proposal and summary is in it, whatever language was spoken.")
+    return f"Language: {lang} — every digest bullet, proposal and summary is in it, whatever language was spoken."
+
+
+def agenda_walk(context: dict, state: dict) -> tuple[list[dict], list[dict]]:
+    """Where the meeting is on its agenda: the next stops in order not talked about yet (after the current one), and
+    the tensions talked about and left without an outcome — the tick asks the model to settle those now (#313)."""
+    stops = [s for s in context.get("stops") or [] if isinstance(s.get("id"), str)]
+    current = state.get("stop") or context.get("current")
+    talked = {d.get("stop") for d in state.get("digest", []) if d.get("stop")}
+    settled = {p.get("of") for p in state.get("proposals", []) if p.get("kind") == "outcome"
+               and p.get("status", "pending") in ("pending", "accepted")}
+    ids = [s["id"] for s in stops]
+    at = ids.index(current) if current in ids else -1
+    upcoming = [s for s in stops[at + 1:] if s["id"] not in talked][:3] if at >= 0 else []
+    settle = [s for s in stops if s.get("kind") == "tension" and s["id"] in talked and s["id"] != current
+              and s["id"] not in settled][:4]
+    return upcoming, settle
+
+
 def tick_input(context: dict, lines: list[dict], state: dict, budget: int = BUDGET_CHARS,
                earlier: list[dict] | None = None) -> str:
     """What one tick sends: the meeting (title, date, roster, agenda stops, the current stop), how neuroflow is
@@ -504,6 +589,13 @@ def tick_input(context: dict, lines: list[dict], state: dict, budget: int = BUDG
     head += [f"  {s['id']}: {s.get('kind', '')} {s.get('text', '')}"[:200] for s in stops[:40]]
     if context.get("current"):
         head.append(f"Current stop (the app): {context['current']}")
+    upcoming, settle = agenda_walk(context, state)
+    if upcoming:
+        head.append("Next in agenda order: " + "; ".join(f"{s['id']} {s.get('text', '')[:60]}" for s in upcoming))
+    if settle:
+        head.append("Settle now (talked about, then left, no outcome yet — propose its outcome): "
+                    + "; ".join(f"{s['id']} \"{s.get('text', '')[:60]}\"" for s in settle))
+    head.append(language_line(context))
     head.append(ADDRESSING.get(context.get("addressing") or "name", ADDRESSING["name"]))
     if context.get("recorded_by"):
         head.append(f"Recording: {context['recorded_by']} (the person at the recording window)")
@@ -637,7 +729,8 @@ def state(folder: Path) -> dict:
         upto = max(upto, int(t.get("upto") or 0))
         last_stop = t.get("stop") or last_stop
         if t.get("final"):
-            final = {"at": t.get("at"), "proposals": len(t.get("proposals") or [])}
+            final = {"at": t.get("at"), "proposals": len(t.get("proposals") or []), "minutes": t.get("minutes") or [],
+                     "lines": t.get("lines"), **({"errors": t["errors"]} if t.get("errors") else {})}
         for text in t.get("digest") or []:
             digest.append({"text": text, "stop": t.get("stop"), "tick": t.get("tick"), "at": t.get("at")})
         for p in t.get("proposals") or []:
@@ -649,7 +742,8 @@ def state(folder: Path) -> dict:
             given = answers.get(p.get("fills") or "")
             if target is not None and (given is None or str(t.get("at") or "") <= str(given.get("at") or "")):
                 # it completes or corrects a proposal still waiting: that one takes the new content, keeps its id
-                merged = {k: p[k] for k in ("text", "owner", "due", "of", "outcome", "ask_owner", "evidence") if k in p}
+                merged = {k: p[k] for k in ("text", "owner", "who", "due", "of", "outcome", "series", "ask_owner", "evidence")
+                          if k in p}
                 proposals[p["fills"]] = {**target, **merged, "missing": None if p.get("text") else target.get("missing"),
                                          "filled": target.get("filled", 0) + 1}
                 if p.get("text") and not p.get("ask_owner"):
@@ -702,6 +796,11 @@ def state(folder: Path) -> dict:
                 key = (row.get("handle") or row.get("name")).lower()
                 participants[key] = {"label": label, "name": row.get("name") or row.get("handle"),
                                      "handle": row.get("handle"), "how": "set"}
+    merges = _meeting_audio().read_json(folder / "voices.json", {}) if (folder / "voices.json").exists() else {}
+    merges = merges.get("merges") if isinstance(merges, dict) and isinstance(merges.get("merges"), dict) else {}
+    for key, p in list(participants.items()):  # a voice consolidated into another: its person is that one's (#313)
+        if p.get("label") in merges and isinstance(merges[p["label"]], str):
+            participants[key] = {**p, "label": merges[p["label"]]}
     out = []
     for p in proposals.values():
         answer = answers.get(p["id"])
@@ -772,7 +871,8 @@ def view(folder: Path, ended: bool = False) -> dict:
     """What a pane draws: where the talk is (the stop and, from the session's context.json, its words), the last
     digest bullets, every proposal still waiting (oldest first), the voices and the ones to ask about."""
     st = state(folder)
-    keep = ("id", "kind", "text", "owner", "due", "of", "request", "missing", "final", "ask_owner", "outcome", "who")
+    keep = ("id", "kind", "text", "owner", "due", "of", "request", "missing", "final", "ask_owner", "outcome", "who",
+            "series")
     context = _meeting_audio().read_json(folder / "context.json", {})
     stops = {s.get("id"): s.get("text") for s in context.get("stops") or [] if isinstance(s, dict)} if isinstance(context, dict) else {}
     return {"session": folder.name, "updated": now_iso(), "ended": ended, "stop": st["stop"],
@@ -1068,15 +1168,28 @@ def final_input(context: dict, st: dict, lines: list[dict], part: int, parts: in
     stops = context.get("stops") or []
     head = [f"Meeting: {context.get('title') or '?'} · {context.get('date') or ''} · today is {context.get('today') or date.today().isoformat()}",
             "Roster: " + (", ".join(f"@{p['handle']} ({p.get('name') or p['handle']})" for p in roster) or "(none)"),
-            "Agenda stops:" + ("" if stops else " (none)")]
-    head += [f"  {s['id']}: {s.get('kind', '')} {s.get('text', '')}"[:200] for s in stops[:40]]
+            language_line(context),
+            "Agenda stops, in order:" + ("" if stops else " (none)")]
+    head += [f"  {s['id']}: {s.get('kind', '')} {s.get('text', '')}"[:220] for s in stops[:60]]
+    settled = {p.get("of") for p in st.get("proposals", []) if p.get("kind") == "outcome" and p.get("status") in ("pending", "accepted")}
+    open_tensions = [s for s in stops if s.get("kind") == "tension" and s["id"] not in settled]
+    head.append("Tensions without an outcome: " + ("; ".join(f"{s['id']} \"{s.get('text', '')[:80]}\"" for s in open_tensions) or "(none)"))
+    if context.get("recorded_by"):
+        head.append(f"Recording: {context['recorded_by']}")
+    known = [f"{p.get('label')} = {('@' + p['handle']) if p.get('handle') else p.get('name')}"
+             for p in st.get("participants", []) if p.get("label")][:30]
+    if known:
+        head.append("Voices named: " + "; ".join(known))
     for status in ("accepted", "pending", "dismissed"):
-        rows = [f"{p['kind']} \"{(p.get('text') or '')[:80]}\"" for p in st.get("proposals", []) if p.get("status") == status]
-        head.append(f"Proposals {'waiting' if status == 'pending' else status}: " + ("; ".join(rows[:60]) or "(none)"))
+        rows = [f"{p['kind']}{(' ' + p['of']) if p.get('of') else ''} \"{(p.get('text') or '')[:80]}\""
+                + (f" @{p['owner']}" if p.get("owner") else "")
+                for p in st.get("proposals", []) if p.get("status") == status]
+        head.append(f"Proposals {'waiting' if status == 'pending' else status}: " + ("; ".join(rows[:80]) or "(none)"))
     names = speaker_names(st)
-    body = [f"[{ln['n']}] {ln.get('at', '')} {names.get(ln.get('speaker') or '', ln.get('speaker') or ln.get('source') or '?')}: {ln['text']}"
+    body = [f"[{ln['n']}] {ln.get('at', '')} {names.get(ln.get('speaker') or '', ln.get('speaker') or '?')}: {ln['text']}"
             for ln in lines]
-    return "\n".join(head) + f"\nTranscript, part {part} of {parts}:\n" + "\n".join(body)
+    which = "the whole transcript" if parts == 1 else f"part {part} of {parts} of the transcript"
+    return "\n".join(head) + f"\nThe transcript ({which}; ? = a voice not known):\n" + "\n".join(body)
 
 
 def windows(lines: list[dict], budget: int = FINAL_WINDOW_CHARS) -> list[list[dict]]:
@@ -1095,36 +1208,57 @@ def windows(lines: list[dict], budget: int = FINAL_WINDOW_CHARS) -> list[list[di
     return parts
 
 
+def _minutes(raw, stops: set[str]) -> list[dict]:
+    """The minutes of one answer cut to the schema: each known stop with at most 3 short lines."""
+    out = []
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, dict) or item.get("stop") not in stops:
+            continue
+        lines = [t for t in (_clean_text(x) for x in item.get("summary") or [] if isinstance(item.get("summary"), list)) if t]
+        if lines:
+            out.append({"stop": item["stop"], "summary": lines[:3]})
+    return out
+
+
 def final_pass(folder: Path, lines: list[dict], context: dict, session: "ClaudeSession", force: bool = False) -> dict | None:
-    """Reads the whole transcript once more and appends what the ticks missed as one `final` row of extract.jsonl;
-    its proposals wait for a yes like any other. Runs once per recording (`force`: again). Returns the row, or None
-    when it had run already or there is nothing to read."""
+    """Reads the whole transcript once more and writes the meeting's minutes: a short summary per agenda stop, an
+    outcome for every tension still without one, each person's updates, and the decisions and tasks the ticks missed
+    (#313). One `final` row of extract.jsonl holds the minutes and the proposals, which wait for a yes like any other.
+    Runs once per recording (`force`: again). Returns the row, or None when it had run already or there is nothing
+    to read; an answer that is no JSON is kept in the row's `errors`, and every part failing raises."""
     current = state(folder)
     if (current["final"] and not force) or not lines:
         return None
-    stops = {s["id"] for s in context.get("stops") or [] if isinstance(s.get("id"), str)}
+    order = [s["id"] for s in context.get("stops") or [] if isinstance(s.get("id"), str)]
+    stops = set(order)
     roster = {p["handle"].lower() for p in context.get("roster") or [] if isinstance(p.get("handle"), str)}
     known = set(current.get("seen") or [])
     kept: list[dict] = []
+    minutes: dict[str, list[str]] = {}
     errors: list[str] = []
     t0 = time.perf_counter()
     parts = windows(lines)
     for i, part in enumerate(parts, 1):
-        text, _, error = session.ask(final_input(context, current, part, i, len(parts)), timeout=180.0)
+        text, _, error = session.ask(final_input(context, current, part, i, len(parts)), timeout=300.0)
         parsed = parse_answer(text) if text is not None else None
         if parsed is None:
-            errors.append(error or "the model's answer was not JSON")
+            errors.append(f"part {i}: {error or 'the answer was not JSON'}")
             continue
+        for m in _minutes(parsed.get("minutes"), stops):
+            got = minutes.setdefault(m["stop"], [])
+            got += [t for t in m["summary"] if t not in got]
         raw = [p for p in parsed.get("proposals") or [] if isinstance(p, dict) and p.get("kind") in FINAL_KINDS]
         got, _ = validate({"proposals": [{k: v for k, v in p.items() if k not in ("request", "fills")} for p in raw]},
                           stops, roster, known | {p["id"] for p in kept}, taken=current["proposals"] + kept,
-                          agenda=context.get("stops") or [])
+                          agenda=context.get("stops") or [], limit=60)
         kept += got["proposals"]
-    if errors and not kept and len(errors) == len(parts):
+    if errors and len(errors) == len(parts):
         raise RuntimeError(f"the final pass got no answer: {errors[0]}")
     row = {"tick": current["ticks"] + 1, "at": now_iso(), "upto": max(current["upto"], len(lines)), "final": True,
            "stop": None, "digest": [], "proposals": [{**p, "final": True} for p in kept], "points": [],
            "question": {"addressed": False, "text": None, "lang": None}, "participants": [],
+           "minutes": [{"stop": sid, "summary": minutes[sid][:4]} for sid in order if sid in minutes],
+           "lines": len(lines), "parts": len(parts),
            "ms": int((time.perf_counter() - t0) * 1000), **({"errors": errors} if errors else {})}
     _append(folder / "extract.jsonl", row)
     write_view(folder)
@@ -1150,6 +1284,10 @@ def proposal_line(p: dict) -> str:
         extra = f" ({p.get('outcome')}, {p.get('of')})"
     elif p["kind"] == "consent":
         extra = f" ({p.get('who') or '?'}: {p.get('answer')})"
+    elif p["kind"] == "update":  # whose it is: a member, a guest by name, or a question (#313)
+        extra = f" — @{p['owner']}" if p.get("owner") else f" — {p['who']}" if p.get("who") else " — whose?"
+    elif p["kind"] == "decision" and p.get("series") == "skip-next":
+        extra = " (skips the next meeting)"
     fills = f" (now: {p['fills']})" if p.get("fills") else ""
     return f"[{p['id']}] {words}: {text}{extra}{fills}"
 
@@ -1791,6 +1929,7 @@ def main(argv: list[str] | None = None) -> int:
             elif args.cmd == "final":
                 context = _context_file(args.context)
                 conf = settings(home)
+                context.setdefault("lang", conf["lang"])  # this machine's notes language, unless the context names one
                 session = ClaudeSession(claude_argv(args.model or conf["final_model"], system=FINAL_SYSTEM))
                 try:
                     lines = Extractor(folder, lambda: context, session).lines(args.session, home)
@@ -1802,6 +1941,7 @@ def main(argv: list[str] | None = None) -> int:
                 result = row or {"final": "it ran already: --force runs it again", **(state(folder)["final"] or {})}
             else:
                 context = _context_file(args.context)
+                context.setdefault("lang", settings(home)["lang"])  # this machine's notes language (#313)
                 meeting = Path(args.meeting) if args.meeting else None
                 if meeting is not None and not meeting.is_file():
                     raise UsageError(f"no meeting file {meeting}")

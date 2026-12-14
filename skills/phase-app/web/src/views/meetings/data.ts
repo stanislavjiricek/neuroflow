@@ -149,6 +149,8 @@ export interface CloseChoice {
   /** each tension's outcome (#286): its decision's words, or the tasks made from it, or information only; `open`
    * carries it on to the next meeting */
   tensions?: { id: string; outcome: TensionOutcomeKind; text?: string }[]
+  /** the project card the tasks name when this folder has none (#312) */
+  project?: string
 }
 
 /** The close: a dry run first, then the write; every level left waiting for a push opens the push dialog. */

@@ -132,7 +132,7 @@ class VoiceMeetingTest(unittest.TestCase):
         self.app.close()
         self._tmp.cleanup()
 
-    def until(self, path: str, test, timeout: float = 15.0):
+    def until(self, path: str, test, timeout: float = 30.0):  # generous: CI machines and a loaded laptop are slow
         end = time.monotonic() + timeout
         while True:
             status, data = self.client.get(path)
@@ -218,8 +218,9 @@ class VoiceMeetingTest(unittest.TestCase):
         self.answer["participants"] = [{"label": "S1", "name": "Ana Example", "handle": "@ana", "how": "addressed"},
                                        {"label": "S2", "name": "Dana Guest", "handle": None, "how": "introduced"}]
         sid = self.record()
-        data = self.until(f"/api/audio/session?id={sid}", lambda d: len(d["segments"]) == 2 and all(s.get("speaker") for s in d["segments"]))
-        self.assertEqual([s["speaker"] for s in data["segments"]], ["ben", "S1"])
+        data = self.until(f"/api/audio/session?id={sid}", lambda d: len(d["segments"]) == 2 and d["segments"][0].get("speaker"))
+        # the second line is short and like no voice yet: it starts none (#313: 131 voices for 9 people), it is not known
+        self.assertEqual([s.get("speaker") for s in data["segments"]], ["ben", None])
         state = self.until(f"/api/meetings/live?level={HIVE}&file={FILE}", lambda d: len(d.get("heard") or []) == 3)
         self.assertEqual({(h["who"], h["how"]) for h in state["heard"]},
                          {("ben", "voice-profile"), ("ana", "addressed"), ("Dana Guest", "addressed")},
@@ -270,7 +271,7 @@ class VoiceMeetingTest(unittest.TestCase):
                           and not d["finalizing"])
         final = [p for p in live["state"]["proposals"] if p.get("final")]
         self.assertEqual([p["text"] for p in final], ["Keep the old filter"])
-        self.assertTrue(any("Transcript, part 1 of 1" in sent for proc in self.procs for sent in proc.sent))
+        self.assertTrue(any("(the whole transcript" in sent for proc in self.procs for sent in proc.sent))
         status, out = self.client.post("/api/meetings/close", {"level": HIVE, "file": FILE})
         self.assertEqual(status, 200, out)
         self.assertEqual(sorted(w["text"] for w in out["waiting"]),
@@ -280,10 +281,10 @@ class VoiceMeetingTest(unittest.TestCase):
         before = len(self.procs)
         self.assertEqual(self.client.post("/api/audio/final", {"session": sid, "force": True})[1]["started"], True, "again, on request")
         # after the recording, read again with the meeting: its roster, not "(none)" (owners would be dropped)
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline and not any("Transcript, part 1 of 1" in sent for proc in self.procs[before:] for sent in proc.sent):
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and not any("(the whole transcript" in sent for proc in self.procs[before:] for sent in proc.sent):
             time.sleep(0.05)
-        again = [sent for proc in self.procs[before:] for sent in proc.sent if "Transcript, part 1 of 1" in sent]
+        again = [sent for proc in self.procs[before:] for sent in proc.sent if "(the whole transcript" in sent]
         self.assertTrue(again and "Roster: (none)" not in again[0], again[:1])
 
     def test_this_machines_voice_settings_and_the_ring_without_the_name(self) -> None:
@@ -363,6 +364,16 @@ class VoiceMeetingTest(unittest.TestCase):
                                                "proposals": [{"id": "p-update1", "kind": "update", "text": "The preprint is out",
                                                               "owner": None, "due": None, "of": "r9", "confidence": 0.8, "evidence": [2]}]})
         status, out = self.client.post("/api/audio/proposal", {"session": sid, "id": "p-update1", "action": "accept"})
+        self.assertEqual((status, out.get("finding")), (400, "missing-owner"), "an update is someone's: never the recorder's by default (#313)")
+        status, out = self.client.post("/api/audio/proposal", {"session": sid, "id": "p-update1", "action": "accept", "owner": "ben"})
+        self.assertEqual(status, 200, out)
+        lib._append(folder / "extract.jsonl", {"tick": 100, "at": "2026-12-03T09:07:00Z", "upto": 2, "stop": "r9",
+                                               "digest": [], "points": [], "participants": [],
+                                               "question": {"addressed": False, "text": None, "lang": None},
+                                               "proposals": [{"id": "p-update2", "kind": "update", "text": "Fish videos labelled",
+                                                              "owner": None, "who": "Dana Guest", "due": None, "of": "r9",
+                                                              "confidence": 0.8, "evidence": [2]}]})
+        status, out = self.client.post("/api/audio/proposal", {"session": sid, "id": "p-update2", "action": "accept"})
         self.assertEqual(status, 200, out)
         for text in ("Zeta said last", "Alpha said first"):
             self.assertEqual(self.client.post("/api/meetings/live", {"level": HIVE, "file": FILE, "kind": "note", "text": text})[0], 200)
@@ -371,10 +382,102 @@ class VoiceMeetingTest(unittest.TestCase):
         text = (self.hive / "meetings" / FILE).read_text(encoding="utf-8")
         updates = text[text.index("### Updates"):text.index("### Tensions")]
         self.assertIn("- @ana: preprocessing", updates)
-        self.assertIn("- The preprint is out — @ana", updates, "beside the prepared update, one level with it")
+        self.assertIn("**@ben**\n- The preprint is out", updates, "under the block of the person whose update it is")
+        self.assertIn("**Dana Guest**\n- Fish videos labelled", updates, "a guest's update in a block of their own")
+        self.assertNotIn("— @ana", updates, "never under the person who recorded it")
         notes = text[text.index("## Notes"):text.index("## Decisions")]
         self.assertNotIn("The preprint is out", notes)
         self.assertLess(notes.index("Zeta said last"), notes.index("Alpha said first"), "in the order said, not A-Z")
+
+    def test_the_final_pass_writes_the_minutes_and_the_close_takes_them(self) -> None:
+        # #313: the notes were the transcript paraphrased, tick by tick; the final pass now writes minutes per stop
+        sid = self.record()
+        self.until(f"/api/audio/live?id={sid}", lambda d: len(d["state"]["proposals"]) == 2)
+        self.answer = {"minutes": [{"stop": "r9", "summary": ["Ana: the preprocessing is done for all subjects"]},
+                                   {"stop": "t15", "summary": ["Average reference, as the analysis plan says"]}],
+                       "proposals": []}
+        self.assertEqual(self.client.post("/api/audio/stop", {"session": sid})[0], 200)
+        live = self.until(f"/api/audio/live?id={sid}", lambda d: bool((d["state"].get("final") or {}).get("minutes"))
+                          and not d["finalizing"])
+        self.assertEqual(len(live["state"]["final"]["minutes"]), 2)
+        events = (self.hive / "app" / "live" / "2026-12-03-lab" / "ana.jsonl").read_text(encoding="utf-8")
+        self.assertIn('"kind":"minutes"', events, "the minutes reach the team like any live line")
+        status, out = self.client.post("/api/meetings/close", {"level": HIVE, "file": FILE, "write": True})
+        self.assertEqual(status, 200, out)
+        text = (self.hive / "meetings" / FILE).read_text(encoding="utf-8")
+        notes = text[text.index("## Notes"):text.index("## Decisions")]
+        self.assertIn("**Updates**\n- Ana: the preprocessing is done for all subjects", notes)
+        self.assertIn("**Which reference for the ERP? — @ben**\n- Average reference, as the analysis plan says", notes)
+        self.assertNotIn("Ana finished the preprocessing.", notes, "the minutes replace the tick-by-tick digest")
+
+    def test_a_task_said_in_the_room_needs_no_owner_to_become_a_task(self) -> None:
+        # #312: "Book the EEG room" waited for an owner and then blocked the close; it is the team's task at once
+        status, out = self.client.post("/api/meetings/live", {"level": HIVE, "file": FILE, "kind": "action",
+                                                              "text": "Book the EEG room", "of": "t15"})
+        self.assertEqual(status, 200, out)
+        self.assertEqual(out["task"]["ref"], "hive:book-the-eeg-room")
+        task = (self.hive / "tasks" / "inbox" / "book-the-eeg-room.md").read_text(encoding="utf-8")
+        self.assertIn("from the tension: Which reference for the ERP?", task)
+        status, out = self.client.post("/api/meetings/live", {"level": HIVE, "file": FILE, "kind": "action",
+                                                              "text": "Send the poster", "of": "u11"})
+        task = (self.hive / "tasks" / "inbox" / "send-the-poster.md").read_text(encoding="utf-8")
+        self.assertIn("from the update: @ana: preprocessing", task, "a task from an update never reads from the tension")
+
+    def test_this_machine_records_its_own_microphone_and_the_stop_ends_it(self) -> None:
+        # #313: a browser that stopped handing over sound lost 3.5 minutes; the app's server records it natively
+        status, data = self.client.post("/api/audio/session", {"kind": "meeting", "level": HIVE, "meeting": FILE})
+        sid = data["id"]
+        frame = [0.3 if i % 20 < 10 else -0.3 for i in range(ma.RATE // 10)]
+
+        def record(session, sources, seconds, home, out=None, on_chunk=None, **_kw):
+            def endless():
+                while True:
+                    time.sleep(0.01)
+                    yield frame
+            return ma.record(session, sources, seconds, home, out=out, frames={"mic": endless()},
+                             engine=ma.StubEngine(), on_chunk=on_chunk)
+        self.area.RECORD = record
+        try:
+            status, out = self.client.post("/api/audio/capture", {"session": sid, "source": "mic", "on": True})
+            self.assertEqual((status, out.get("capture"), out.get("running")), (200, "machine", True), out)
+            self.until(f"/api/audio/session?id={sid}", lambda d: (d.get("capture") or {}).get("running") is True)
+            self.assertEqual(self.client.post("/api/audio/capture", {"session": sid, "source": "device", "on": True})[0], 400)
+            time.sleep(0.6)
+            self.assertEqual(self.client.post("/api/audio/stop", {"session": sid})[0], 200)
+            self.until(f"/api/audio/session?id={sid}", lambda d: bool(d["session"].get("closed")))
+            chunks = ma.read_jsonl(ma.audio_dir(self.home) / sid / "chunks.jsonl")
+            self.assertTrue(chunks and all(c["source"] == "mic" for c in chunks), "its chunks are the session's")
+
+            def broken(*_a, **_kw):
+                raise RuntimeError("no input device")
+            self.area.RECORD = broken
+            _, data = self.client.post("/api/audio/session", {"kind": "meeting", "level": HIVE, "meeting": FILE})
+            status, out = self.client.post("/api/audio/capture", {"session": data["id"], "source": "mic", "on": True})
+            self.assertEqual((status, out.get("finding")), (409, "no-capture"), "the window records in the browser instead")
+            self.assertIn("no input device", out["error"])
+        finally:
+            self.area.RECORD = None
+
+    def test_a_decision_to_skip_the_next_meeting_cancels_that_date(self) -> None:
+        fx.write(self.hive / "meetings" / "config.json", json.dumps({"recurring": [{
+            "name": "Lab meeting", "slug": "lab", "duration": 60,
+            "schedule": {"every": "week", "interval": 1, "weekday": "thu", "time": "10:00", "starts": "2026-11-26"}}]}))
+        fx.write(self.hive / "meetings" / FILE, MEETING.replace("level: hive\n", "level: hive\ntemplate: lab\n"))
+        fx.git(self.hive, "add", "-A")
+        fx.git(self.hive, "commit", "-q", "-m", "series")
+        sid = self.record()
+        self.until(f"/api/audio/live?id={sid}", lambda d: len(d["state"]["proposals"]) == 2)
+        self.area.ml()._append(ma.audio_dir(self.home) / sid / "extract.jsonl", {
+            "tick": 99, "at": "2026-12-03T09:06:00Z", "upto": 2, "stop": None, "digest": [], "points": [],
+            "participants": [], "question": {"addressed": False, "text": None, "lang": None},
+            "proposals": [{"id": "p-skip1", "kind": "decision", "text": "No meeting next week: the retreat",
+                           "series": "skip-next", "owner": None, "due": None, "of": None, "confidence": 0.9, "evidence": [2]}]})
+        status, out = self.client.post("/api/audio/proposal", {"session": sid, "id": "p-skip1", "action": "accept"})
+        self.assertEqual(status, 200, out)
+        self.assertEqual(out["skipped"]["date"], "2026-12-10")
+        cancelled = json.loads((self.hive / "meetings" / "series" / "lab" / "2026-12-10.json").read_text(encoding="utf-8"))
+        self.assertEqual(cancelled["cancelled"], True)
+        self.assertIn("retreat", cancelled["reason"])
 
     def test_the_close_writes_the_transcript_at_the_meetings_level(self) -> None:
         out = self.close_after_recording()

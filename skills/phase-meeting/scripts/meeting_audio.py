@@ -823,10 +823,26 @@ def segments_in(path: Path) -> list[dict]:
         newest[row.get("chunk")] = max(newest.get(row.get("chunk"), 0), row.get("run", 0))
     out = [r for r in rows if r.get("run", 0) == newest.get(r.get("chunk"))]
     labels = {(r.get("chunk"), r.get("start")): r.get("label") for r in read_jsonl(path / "speakers.jsonl")}
+    voices = read_json(path / "voices.json", {}) if (path / "voices.json").exists() else {}
+    merges = voices.get("merges") if isinstance(voices, dict) else None
+    merges = merges if isinstance(merges, dict) else {}
     for r in out:  # who spoke, when meeting_voices.py labelled it: a handle (their own voice profile) or S1, S2
-        if not r.get("speaker") and labels.get((r.get("chunk"), r.get("start"))):
-            r["speaker"] = labels[(r.get("chunk"), r.get("start"))]
-    return sorted(out, key=lambda r: (r.get("start", 0), r.get("source", "")))
+        label = labels.get((r.get("chunk"), r.get("start")))
+        if label in merges:  # the meeting's voices consolidated: S7 was S3 all along, S12 is @ana (voices.json)
+            label = merges[label]
+        if not r.get("speaker") and isinstance(label, str) and label:
+            r["speaker"] = label
+    out.sort(key=lambda r: (r.get("start", 0), r.get("source", "")))
+    for i in range(1, len(out) - 1):  # a short line nobody could tell, between two of one voice's: that voice's
+        prev, cur, nxt = out[i - 1], out[i], out[i + 1]
+        if not cur.get("speaker") and prev.get("speaker") and prev["speaker"] == nxt.get("speaker") \
+                and prev.get("source") == cur.get("source") == nxt.get("source") \
+                and cur.get("start", 0) - prev.get("end", 0) <= SMOOTH_GAP_S and nxt.get("start", 0) - cur.get("end", 0) <= SMOOTH_GAP_S:
+            cur["speaker"] = prev["speaker"]
+    return out
+
+
+SMOOTH_GAP_S = 2.5  # a line without a voice between two lines of one voice, this close on both sides, is that voice's
 
 
 TURN_GAP_S = 2.0  # one voice's utterances this close together read as one turn
@@ -973,13 +989,20 @@ def stop_session(session: str, home: Path | None = None) -> dict:
     return {"session": session, "stop": True}
 
 
+GAP_S = 1.0  # sound that arrives this much later than the clock says was lost (a device that stalled): the times
+#             after it follow the clock again, so a recording never drifts behind the room (#313)
+
+
 def record(session: str, sources: list[str], seconds: float | None, home: Path | None = None, out=sys.stdout,
-           transcribe_live: bool = False, frames=None, engine=None) -> dict:
+           transcribe_live: bool = False, frames=None, engine=None, on_chunk=None, clock=None) -> dict:
     """Record from this machine's microphone and/or the device's sound into the session until `seconds`, a `stop`
     (stop_session), or Ctrl+C. With `transcribe_live`, each chunk is transcribed as it is written and its lines are
     printed at once (`[m:ss] source  text`), so the session that started this can show them; whatever is left is
-    transcribed before it returns. `frames` (source → iterator of frame lists) and `engine` replace the sound card and
-    the speech engine in tests."""
+    transcribed before it returns. `on_chunk(source, row)` is told of each chunk written (the app wakes its
+    transcriber). The clock (`clock`, seconds) keeps the chunks' times true: when the sound falls behind it by more
+    than GAP_S, the chunk so far ends, the time jumps to the clock and the gap is counted (`lost`, seconds) — never a
+    shifted transcript. `frames` (source → iterator of frame lists) and `engine` replace the sound card and the speech
+    engine in tests."""
     path, info = load_session(session, home)
     if frames is None:
         cap = capture_backends(machine())
@@ -991,6 +1014,8 @@ def record(session: str, sources: list[str], seconds: float | None, home: Path |
     stop = threading.Event()
     counts = {s: 0 for s in sources}
     levels = {s: -120.0 for s in sources}
+    lost = {s: 0.0 for s in sources}
+    now = clock or time.monotonic
     errors: list[str] = []
     wrote = threading.Event()
     printed = {"segments": 0, "last": ""}
@@ -1002,14 +1027,25 @@ def record(session: str, sources: list[str], seconds: float | None, home: Path |
 
     def run(source: str) -> None:
         def emit(start, chunk_frames):
-            add_chunk(session, source, start, wav_bytes(pcm16(chunk_frames)), home)
+            row = add_chunk(session, source, start, wav_bytes(pcm16(chunk_frames)), home)
             counts[source] += 1
             wrote.set()
+            if on_chunk is not None:
+                try:
+                    on_chunk(source, row)
+                except Exception:  # noqa: BLE001 — a listener never stops the recording
+                    pass
         chunker = Chunker(emit)
+        began = now()
         try:
             for block in (frames[source] if frames is not None else frames_of(source, stop)):
                 if stop.is_set():
                     break
+                behind = (now() - began) - (chunker.t + len(block) / RATE)
+                if behind > GAP_S:  # the sound stalled: what is said next is stamped with the clock's time
+                    chunker.flush()
+                    chunker.t += behind
+                    lost[source] = round(lost[source] + behind, 1)
                 chunker.feed(block)
                 levels[source] = round(20 * math.log10(math.sqrt(sum(x * x for x in block) / max(1, len(block))) + 1e-9), 1)
         except Exception as exc:  # noqa: BLE001 — a recorder error ends that source, reported below
@@ -1051,7 +1087,7 @@ def record(session: str, sources: list[str], seconds: float | None, home: Path |
         write_json(live_path(home), best_effort=True, data={
             "session": session, "kind": info.get("kind"), "title": info.get("title"), "pid": os.getpid(),
             "started": info.get("created"), "elapsed": round(time.time() - t0, 1), "state": state,
-            "sources": sources, "levels": levels, "chunks": sum(counts.values()), "segments": printed["segments"],
+            "sources": sources, "levels": levels, "lost": lost, "chunks": sum(counts.values()), "segments": printed["segments"],
             "last": printed["last"][-160:], "updated": iso(now_utc())})
 
     threads = [threading.Thread(target=run, args=(s,), daemon=True) for s in sources]
@@ -1082,7 +1118,7 @@ def record(session: str, sources: list[str], seconds: float | None, home: Path |
     live_path(home).unlink(missing_ok=True)
     (path / "stop").unlink(missing_ok=True)
     return {"session": session, "seconds": round(time.time() - t0, 1), "chunks": counts, "segments": printed["segments"],
-            "errors": errors}
+            "lost": lost, "errors": errors}
 
 
 def frames_of(source: str, stop):

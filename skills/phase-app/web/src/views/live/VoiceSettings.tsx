@@ -92,6 +92,13 @@ export function VoiceSettingsSection() {
       <Pick name="follow" label="The agenda during a recorded meeting" value={v.follow} onPick={follow => save({ follow })}
         options={[{ id: 'on', label: 'Follows the talk (default)' }, { id: 'off', label: 'Moved by hand (j, k)' }]}
         note="Following the talk, the current item moves when the conversation does, not only on a spoken “next”." />
+      <Pick name="capture" label="Record a meeting's microphone with" value={v.capture} onPick={capture => save({ capture })}
+        options={[{ id: 'machine', label: 'This machine (default)' }, { id: 'browser', label: 'The browser' }]}
+        note="This machine records it natively, so nothing is lost when the app's window is hidden or the browser is busy; the browser is for an app reached from another computer (over an SSH tunnel), where this machine's microphone is not yours. When this machine cannot, the browser records instead and says so." />
+      <Pick name="lang" label="The language of a meeting's notes" value={['agenda', 'said'].includes(v.lang) ? v.lang : 'tag'}
+        onPick={lang => { if (lang !== 'tag') save({ lang }) }}
+        options={[{ id: 'agenda', label: 'The agenda’s (default)' }, { id: 'said', label: 'As it was said' }, { id: 'tag', label: `Another: ${['agenda', 'said'].includes(v.lang) ? '…' : v.lang}` }]}
+        note="One language for the digest, the proposals and the minutes, whatever was spoken: the agenda’s, so a Czech agenda talked through in English still gets Czech notes. Another language: meeting_live.py settings --set lang=en (a language tag)." />
       <dl class="ap-prefs">
         <div class="ap-prefs__row">
           <dt>Models<span class="ap-mono ap-quiet"> reader, model, final_model</span></dt>

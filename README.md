@@ -20,11 +20,11 @@
 </div>
 
 <a id="whats-new"></a>
-## What's new in 0.2.46
+## What's new in 0.2.47
 
-- **Meetings by voice keep a clean record** — nothing already on the agenda is proposed twice, the check-in and the closing have their place, and closing the meeting ends the recording ([`/meeting`](commands/meeting.md))
-- **The name said on its own (0.2.45)** — "neuroflow", a pause, then the question: heard even when the recogniser turns the name into other words ([`/live`](commands/live.md))
-- **Requests go where you meant (0.2.44)** — neuroflow live sends a spoken request to another open session only when you name it, and never drops one because its session blinked ([`/live`](commands/live.md))
+- **Recorded meetings come out whole** — this machine records the microphone itself, so nothing is lost when the window is hidden; the final pass writes minutes with an outcome for every tension and each update under its person ([`/meeting`](commands/meeting.md))
+- **One person, one voice** — voices are merged as the meeting goes: a test meeting went from 132 voices to 8 ([`/meeting`](commands/meeting.md))
+- **Meetings by voice keep a clean record (0.2.46)** — nothing already on the agenda is proposed twice, and closing the meeting ends the recording ([`/meeting`](commands/meeting.md))
 
 Every earlier release is in the [changelog](https://stanislavjiricek.github.io/neuroflow/changelog/).
 

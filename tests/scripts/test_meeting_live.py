@@ -155,6 +155,40 @@ class SchemaTest(unittest.TestCase):
         self.assertIsNone(ml.parse_answer("[1, 2]"))
 
 
+class TensionRoundTest(unittest.TestCase):
+    """#313: the whole tension round gave no proposal; updates were the recorder's; one update proposed four times."""
+
+    STOPS = [{"id": "r10", "kind": "round", "text": "Updates"}, {"id": "u11", "kind": "update", "text": "Preprint out"},
+             {"id": "r14", "kind": "round", "text": "Tensions"}, {"id": "t-00000001", "kind": "tension", "text": "Room booking"},
+             {"id": "t-00000002", "kind": "tension", "text": "Setkání s Edo"}, {"id": "t-00000003", "kind": "tension", "text": "Minuta ticha"}]
+
+    def test_the_tick_says_what_comes_next_and_which_tension_to_settle(self) -> None:
+        state = {"stop": "t-00000002", "digest": [{"text": "x", "stop": "t-00000001"}, {"text": "y", "stop": "t-00000002"}],
+                 "proposals": []}
+        text = ml.tick_input({"stops": self.STOPS}, [], state)
+        self.assertIn("Next in agenda order: t-00000003 Minuta ticha", text)
+        self.assertIn('Settle now (talked about, then left, no outcome yet — propose its outcome): t-00000001 "Room booking"', text)
+        settled = {**state, "proposals": [{"id": "p-1", "kind": "outcome", "text": "x", "of": "t-00000001", "status": "pending"}]}
+        self.assertNotIn("Settle now", ml.tick_input({"stops": self.STOPS}, [], settled), "one with an outcome waiting is settled")
+
+    def test_one_outcome_per_tension_an_update_is_someones_and_a_skipped_meeting_is_said(self) -> None:
+        stops = {s["id"] for s in self.STOPS}
+        answer = {"proposals": [
+            {"kind": "outcome", "of": "t-00000001", "outcome": "info", "text": "Booked until the end of the year"},
+            {"kind": "update", "text": "Fish videos labelled", "owner": "@ana", "of": "r10"},
+            {"kind": "update", "text": "Dataset received", "owner": None, "who": "Marcelo", "of": "r10"},
+            {"kind": "update", "text": "Detector at 99 %", "owner": "S12", "of": "r10"},
+            {"kind": "decision", "text": "No meeting next week", "series": "skip-next"}]}
+        taken = [{"kind": "outcome", "of": "t-00000001", "status": "accepted", "text": "Book the room"}]
+        kept, dropped = ml.validate(answer, stops, {"ana"}, taken=taken, agenda=self.STOPS)
+        self.assertIn("a second outcome for one tension", dropped)
+        updates = {p["text"]: (p["owner"], p.get("who")) for p in kept["proposals"] if p["kind"] == "update"}
+        self.assertEqual(updates, {"Fish videos labelled": ("ana", None), "Dataset received": (None, "Marcelo"),
+                                   "Detector at 99 %": (None, None)}, "a voice label is nobody's name: asked in the app")
+        decision = next(p for p in kept["proposals"] if p["kind"] == "decision")
+        self.assertEqual(decision["series"], "skip-next")
+
+
 class InputTest(unittest.TestCase):
     def test_the_tick_sends_the_meeting_the_state_and_the_newest_lines(self) -> None:
         ctx = {"title": "Lab meeting", "date": "2026-12-08", "today": "2026-12-08",
@@ -741,6 +775,20 @@ class SettingsTest(unittest.TestCase):
             self.assertEqual(ml.settings(home)["follow"], "off")
             self.assertEqual(ml.main(["--home", str(home), "settings", "--set", "follow"]), 2)
 
+    def test_one_language_for_a_meeting_and_who_records_the_microphone(self) -> None:
+        # #313: proposals and digest switched languages within one meeting; the browser lost minutes of sound
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            self.assertEqual((ml.settings(home)["lang"], ml.settings(home)["capture"]), ("agenda", "machine"))
+            self.assertEqual(ml.set_settings(home, lang="cs", capture="browser")["lang"], "cs")
+            self.assertEqual(ml.settings(home)["capture"], "browser")
+            for bad in ({"lang": "Czech please"}, {"capture": "phone"}):
+                with self.assertRaises(ml.UsageError):
+                    ml.set_settings(home, **bad)
+            self.assertIn("Language: cs", ml.tick_input({"lang": "cs"}, [], {}))
+            self.assertIn("the agenda's", ml.tick_input({}, [], {}))
+            self.assertIn("the language it was said in", ml.tick_input({"lang": "said"}, [], {}))
+
 
 class FinalPassTest(unittest.TestCase):
     """#305: before the close, the whole transcript once more for what the live ticks missed."""
@@ -775,7 +823,7 @@ class FinalPassTest(unittest.TestCase):
             self.assertEqual([(p["kind"], p["text"], p["final"]) for p in row["proposals"]],
                              [("decision", "Keep the old filter", True)], "never a dismissed one, never a consent")
             self.assertIn("Proposals dismissed: task \"Ethics form\"", sent[0])
-            self.assertIn("Transcript, part 1 of 1", sent[0])
+            self.assertIn("The transcript (the whole transcript", sent[0])
             self.assertIsNone(ml.final_pass(folder, lines, {}, Session()), "once per recording")
             st = ml.state(folder)
             self.assertEqual(st["final"]["proposals"], 1)
@@ -787,6 +835,36 @@ class FinalPassTest(unittest.TestCase):
                     return None, 1.0, "no answer in 180 s"
             with self.assertRaises(RuntimeError):
                 ml.final_pass(folder, lines, {}, Silent(), force=True)
+
+    def test_the_final_pass_writes_the_minutes_and_settles_every_tension(self) -> None:
+        # #313: the final pass of a 43-minute meeting returned nothing; 7 tensions were left without an outcome
+        stops = [{"id": "r3", "kind": "round", "text": "Updates"}, {"id": "t-00000001", "kind": "tension", "text": "Room"},
+                 {"id": "t-00000002", "kind": "tension", "text": "Minuta ticha"}]
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            sid, folder = recording(home, [("The room is booked till December.", "S1"), ("Let us skip next week.", "S2")])
+            answer = {"minutes": [{"stop": "t-00000001", "summary": ["Booked to the end of the year", "Book it again"]},
+                                  {"stop": "nowhere", "summary": ["dropped"]}],
+                      "proposals": [{"kind": "outcome", "of": f"t-0000000{i % 2 + 1}", "outcome": "info", "text": f"said {i}"}
+                                    for i in range(2)]
+                      + [{"kind": "update", "text": f"Update {i}", "owner": None, "who": "Marcelo"} for i in range(7)]
+                      + [{"kind": "decision", "text": "Skip next week", "series": "skip-next"}]}
+            sent = []
+
+            class Session:
+                def ask(self, text, timeout):
+                    sent.append(text)
+                    return json.dumps(answer), 2.0, None
+            lines = ml.Extractor(folder, dict, Session()).lines(sid, home)
+            row = ml.final_pass(folder, lines, {"stops": stops, "roster": [], "lang": "cs"}, Session())
+            self.assertIn('Tensions without an outcome: t-00000001 "Room"; t-00000002 "Minuta ticha"', sent[0])
+            self.assertIn("Language: cs", sent[0])
+            self.assertEqual(row["minutes"], [{"stop": "t-00000001", "summary": ["Booked to the end of the year", "Book it again"]}])
+            kinds = [p["kind"] for p in row["proposals"]]
+            self.assertEqual(kinds.count("outcome"), 2)
+            self.assertEqual(kinds.count("update"), 7, "more than a tick's six: the minutes of a whole meeting")
+            self.assertEqual(row["lines"], 2)
+            self.assertEqual(ml.state(folder)["final"]["minutes"], row["minutes"])
 
 
 class TerminalRunTest(unittest.TestCase):

@@ -79,9 +79,19 @@ consent and starts recording ([`/app`](app.md#talk-to-neuroflow)).
 - **The agenda follows the talk.** In the app, when the conversation moves on to another item, the meeting's current
   item moves with it, not only on a spoken "next" (switch it off in Settings → Voice to move it by hand); in the
   terminal, the meeting pane shows the item the talk is on. With no agenda the panel says *Open discussion*.
-- **Read once more at the end.** When the recording stops, a stronger model reads the whole transcript again for what
-  the quick reads missed; what it finds waits as *after the meeting* proposals, and the close shows every proposal
-  still waiting, to write or drop.
+- **Read once more at the end.** When the recording stops, a stronger model reads the whole transcript again and
+  writes the minutes: a few lines per agenda item, which take the place of the quick bullets in the meeting's notes
+  at the close. What the quick reads missed — an outcome for every tension that has none, each person's updates, a
+  decision such as "no meeting next week" — waits as *after the meeting* proposals, and the close shows every
+  proposal still waiting, to write or drop.
+- **Nothing lost.** In the app, this machine records the meeting's microphone itself (Settings → Voice → Record with),
+  so a hidden window or a busy browser loses nothing. Recording in the browser instead (an app reached from another
+  computer), what the browser did not hand over is kept as silence, so the times stay true, and the panel says how
+  many seconds were lost.
+- **Updates are someone's.** An update proposal names whose it is — a member, or a guest by name — never the person
+  recording; when it is not clear, the app asks. At the close it goes under that person's block in the Updates.
+- **One language.** The quick bullets, the proposals and the minutes are in the agenda's language, whatever language
+  is spoken (Settings → Voice: the agenda's, as it was said, or another).
 - **Three columns in the app:** the transcript as it is heard, *what is happening* (a few bullets under each agenda
   item), and *actionable* (the proposals). The bullets and every accepted line sync through the hive like a typed
   line, so the others see the tasks and decisions in their own app a little later. In the terminal, the digest goes
@@ -91,7 +101,9 @@ consent and starts recording ([`/app`](app.md#talk-to-neuroflow)).
   a person who introduces themselves, someone answering to their name (shown with a `?` until it is sure). A voice
   heard often that nobody named is asked about — *Who is Voice 2?* — and you answer with a tap, by typing `S2 = Dana`
   in the terminal, or by saying "that was Dana". Press a name in the transcript to change it: for that voice (every
-  line, earlier ones too) or for one line only. The people heard join the meeting's participants.
+  line, earlier ones too) or for one line only. The people heard join the meeting's participants, and a team
+  meeting closed with no attendees gets them as its attendees. As the meeting goes, voices that sound like one person
+  are merged into one, so one person is not split across several voices.
 - **Voice profiles, only if you ask.** Your voice is recognised across meetings only with your own consent file in the
   hive (`consents/voice-profile/{you}.md`), which you switch on per team in the app's Settings → Voice (after reading
   what it allows), or give with your own spoken yes. The profile — voice embeddings, never audio — is learned at the
@@ -186,7 +198,9 @@ Owner (`→ @handle`), `due:` and `[level/column]` are optional. Without an anno
 - **a team (hive) meeting:** its hive inbox, always: the owner sees it there and moves it on. An annotation naming another board is an error;
 - **a project or flowie meeting:** `ready` when it has an owner (the meeting decided who does it), else `inbox`.
 
-During `--live` (and in the app's live meeting) an action with an owner becomes its task at once; without one, the app asks who. The conversion is done by a small script (`meeting_close.py`) so it is the same every time: it first shows a dry-run plan, writes only after you confirm, records the new tasks in the meeting's `linked_tasks`, stamps `closed:`, and never creates a task twice. It never sends invites or emails and never pushes.
+A task that came out of a tension can say so after a dash — `- [ ] Book the EEG room — from the tension: Room booking` — and that part becomes the task's note for the next meeting, not part of its title. A team meeting's task with no project card is the team's own (booking a room): it is written without a project, and the plan says so.
+
+During `--live` (and in the app's live meeting) an action becomes its task at once; in the app, a team meeting's task needs no owner first (the owner takes it from the hive inbox). A team meeting run live in the app is closed in the app, which merges its live notes, updates, tension outcomes and minutes: `--close` in Claude Code says so and writes nothing, unless you pass `--ignore-live` to close it without them. The conversion is done by a small script (`meeting_close.py`) so it is the same every time: it first shows a dry-run plan, writes only after you confirm, records the new tasks in the meeting's `linked_tasks`, stamps `closed:`, and never creates a task twice. It never sends invites or emails and never pushes.
 
 ---
 

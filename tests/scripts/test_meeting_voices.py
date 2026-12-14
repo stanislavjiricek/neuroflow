@@ -89,8 +89,10 @@ class SpeakersTest(Base):
         s.assign(A)
         self.assertEqual(s.assign(near, short=True)[0], "S1", "too short to tell a new person")
         self.assertEqual(s.centroids[0], before, "and it does not move the voice it joined")
-        self.assertEqual(s.assign(B, short=True)[0], "S2", "a short line nothing like any voice is someone else")
-        self.assertEqual(mv.Speakers().assign(B, short=True)[0], "S1", "the first voice may start from a short line")
+        # #313: a short line never starts a voice (131 voices for 9 people): nothing near enough, it is not known
+        self.assertIsNone(s.assign(B, short=True)[0], "a short line nothing like any voice is not known")
+        self.assertEqual(s.labels, ["S1"], "and no voice was made for it")
+        self.assertIsNone(mv.Speakers().assign(B, short=True)[0], "nor is the first voice made from a short line")
 
 
 class ShortLineTest(Base):
@@ -108,7 +110,7 @@ class ShortLineTest(Base):
         rows = mv.label_session(sid, self.home, embedder=FakeEmbedder([ANA, near_ana, B]), profiles=profiles)
         self.assertEqual([(r["start"], r["label"]) for r in rows], [(0.0, "ana"), (3.0, "ana"), (6.5, "S1")])
         self.assertTrue(rows[1]["short"])
-        self.assertNotIn("vec", rows[1], "a line named by a profile keeps no embedding")
+        self.assertIn("vec", rows[1], "a line named by a profile keeps its embedding, to compare the meeting's voices")
 
 
 class ConsentTest(Base):
@@ -177,7 +179,7 @@ class LabelTest(Base):
         self.assertEqual([(r["start"], r["label"], r["profile"]) for r in rows],
                          [(0.0, "S1", False), (3.0, "ana", True), (6.5, "S1", False)])
         self.assertEqual(emb.calls, 3, "an utterance under MIN_SECONDS is not compared")
-        self.assertNotIn("vec", rows[1], "a named voice keeps no embedding beside the recording")
+        self.assertIn("vec", rows[1], "a named voice keeps its embedding beside the recording, like every voice")
         again = mv.label_session(sid, self.home, embedder=FakeEmbedder([]), profiles=profiles)
         self.assertEqual(again, [])
         self.assertEqual({k[1]: v["label"] for k, v in mv.labels(sid, self.home).items()}, {0.0: "S1", 3.0: "ana", 6.5: "S1"})
@@ -194,6 +196,74 @@ class LabelTest(Base):
         ma.transcribe(sid, "stub", self.home)
         new = mv.label_session(sid, self.home, embedder=FakeEmbedder([B]))
         self.assertEqual([r["label"] for r in new], ["S2"], "the speakers are rebuilt from what is labelled")
+
+
+def rot(v: list[float], eps: float, axis: int = 3) -> list[float]:
+    """A vector a little off `v`, towards another axis: the same voice heard again, or a near one."""
+    out = list(v)
+    out[axis] += eps
+    return out
+
+
+class ConsolidateTest(Base):
+    """#313: 131 voices for 9 people, the recorder's own voice under five labels at 0.67-0.82 to each other."""
+
+    def row(self, label, vec, short=False, n=[0]):
+        n[0] += 1
+        return {"chunk": n[0], "start": 0.0, "label": label, "vec": vec, "profile": False, **({"short": True} if short else {})}
+
+    def test_one_voice_split_under_several_labels_is_one_again(self) -> None:
+        rows = [self.row("S1", A)] * 4 + [self.row("S2", rot(A, 0.4))] * 3 + [self.row("S3", B)] * 3
+        merges = mv.consolidate(rows)
+        self.assertEqual(merges, {"S2": "S1"}, "S2 is S1 (0.93 alike); B is someone else")
+
+    def test_a_voice_whose_lines_together_match_a_profile_is_that_person(self) -> None:
+        near = rot(ANA, 0.9, 0)  # 0.74 alike Ana: each line alone under PROFILE_MATCH, the voice clearly hers
+        rows = [self.row("S4", near)] * 3 + [self.row("S5", B)] * 3
+        self.assertEqual(mv.consolidate(rows, {"ana": {"centroid": mv.norm(ANA)}}), {"S4": "ana"})
+
+    def test_two_voices_named_apart_never_merge_and_the_named_label_is_kept(self) -> None:
+        rows = [self.row("S1", A)] * 3 + [self.row("S2", rot(A, 0.4))] * 3
+        self.assertEqual(mv.consolidate(rows, pins={"S1": "ana", "S2": "ben"}), {}, "a person's word keeps them apart")
+        self.assertEqual(mv.consolidate(rows, pins={"S2": "ben"}), {"S1": "S2"}, "the voice someone named stays the label")
+        apart = [self.row("S1", A)] * 3 + [self.row("S2", B)]
+        self.assertEqual(mv.consolidate(apart, pins={"S1": "dana", "S2": "dana"}), {"S2": "S1"},
+                         "two labels someone named as one person are one voice, however unalike")
+
+    def test_a_voice_with_too_few_lines_joins_the_nearest_or_is_not_known(self) -> None:
+        rows = [self.row("S1", A)] * 4 + [self.row("S2", rot(A, 0.8))] + [self.row("S3", B)]
+        merges = mv.consolidate(rows)
+        self.assertEqual(merges["S2"], "S1", "one line 0.78 alike S1: S1's")
+        self.assertNotIn("S3", merges, "early in a meeting a voice may just not have spoken much yet: it stays")
+        merges = mv.consolidate(rows + [self.row("S1", A)] * mv.CLUSTER_SETTLED)
+        self.assertIsNone(merges["S3"], "in a long meeting, one line like nothing heard: not known, not a voice of its own")
+
+    def test_short_lines_never_shape_a_voice_and_the_segments_read_the_merges(self) -> None:
+        sid = self.session()  # 0-3 s, 3-6 s, 6-6.3 s (too short to compare), 6.5-9.5 s
+        mv.label_session(sid, self.home, embedder=FakeEmbedder([A, B, rot(A, 0.4)]))
+        folder = ma.audio_dir(self.home) / sid
+        self.assertEqual([r["label"] for r in ma.read_jsonl(folder / "speakers.jsonl")], ["S1", "S2", "S1"])
+        ma.write_json(folder / "voices.json", {"merges": {"S2": "S1"}})
+        speakers = [r.get("speaker") for r in ma.segments(sid, self.home)]
+        self.assertEqual(speakers, ["S1", "S1", "S1", "S1"],
+                         "S2 reads as S1, and the short line between two of S1's is S1's too")
+
+    def test_labelling_consolidates_at_the_end_and_a_short_meeting_keeps_its_voices(self) -> None:
+        sid = self.session()
+        mv.label_session(sid, self.home, embedder=FakeEmbedder([A, B, A2]), final=True)
+        folder = ma.audio_dir(self.home) / sid
+        self.assertTrue((folder / "voices.json").is_file())
+        self.assertEqual(mv.merges_of(folder), {}, "two voices a few lines each: nothing to merge, nothing dropped")
+        self.assertEqual([r.get("speaker") for r in ma.segments(sid, self.home)], ["S1", "S2", None, "S1"])
+
+    def test_a_transcript_set_mostly_unmapped_says_it_is_unreliable(self) -> None:
+        sid = self.session()
+        mv.label_session(sid, self.home, embedder=FakeEmbedder([A, B, A2]))
+        got = mv.person_transcripts(sid, self.home, names={})
+        self.assertTrue(got["unreliable"])
+        self.assertIn("Unreliable:", got["files"]["_unmapped.md"])
+        named = mv.person_transcripts(sid, self.home, names={"S1": "ana", "S2": "ben"})
+        self.assertFalse(named["unreliable"])
 
 
 class FakeScanner:

@@ -407,7 +407,7 @@ export function setRoomView(on: boolean): void {
 
 /** Each round of the agenda with the stops under it, in order; the open action items last. A tension of tensions.md
  * (no line) belongs to the first Tensions round. Without rounds: Updates, Tensions and Action items. */
-export function roundsOf(rounds: Round[], stops: Stop[]): { id: string; title: string; minutes: number | null; kind: Round['kind'] | 'action'; stops: Stop[]; blocks: Round['blocks'] }[] {
+export function roundsOf(rounds: Round[], stops: Stop[]): { id: string; title: string; minutes: number | null; kind: Round['kind'] | 'action'; stops: Stop[]; blocks: Round['blocks']; people?: Round['people'] }[] {
   const items = stops.filter(s => s.kind !== 'action')
   const actions = stops.filter(s => s.kind === 'action')
   const out: ReturnType<typeof roundsOf> = []
@@ -422,7 +422,7 @@ export function roundsOf(rounds: Round[], stops: Stop[]): { id: string; title: s
     sorted.forEach((r, i) => {
       const end = sorted[i + 1]?.line ?? Infinity
       const mine = items.filter(s => (s.line === 0 ? r === tensionRound : r.line > 0 && s.line > r.line && s.line < end))
-      out.push({ id: r.id, title: `${i + 1}. ${r.heading}`, minutes: r.minutes, kind: r.kind, stops: mine, blocks: r.kind === 'round' && !mine.length ? r.blocks : [] })
+      out.push({ id: r.id, title: `${i + 1}. ${r.heading}`, minutes: r.minutes, kind: r.kind, stops: mine, blocks: r.kind === 'round' && !mine.length ? r.blocks : [], people: r.people })
     })
     const placed = new Set(out.flatMap(r => r.stops.map(s => s.id)))
     const left = items.filter(s => !placed.has(s.id))
@@ -430,6 +430,50 @@ export function roundsOf(rounds: Round[], stops: Stop[]): { id: string; title: s
   }
   if (actions.length) out.push({ id: 'actions', title: 'Action items', minutes: null, kind: 'action', stops: actions, blocks: [] })
   return out
+}
+
+/** Whose an update or a tension is (#311): an update's person block (`**@ana**`) or its `— @ana`; a tension's author. */
+export function personOf(stop: Stop, people: Round['people'] = []): { key: string; name: string } | null {
+  if (stop.kind === 'update') {
+    const block = people.find(p => p.blocks.some(b => b.line === stop.line))
+    if (block) return { key: (block.handle ?? block.name).toLowerCase(), name: block.name }
+  }
+  const handle = stop.kind === 'tension' ? stop.by ?? stop.owner : stop.owner
+  return handle ? { key: handle.toLowerCase(), name: handle } : null
+}
+
+/** A round's updates or tensions grouped by person, in the order they first come; one with no person last. */
+export function byPerson(stops: Stop[], people: Round['people'] = [], names: Map<string, string> = new Map()): { key: string; name: string; stops: Stop[] }[] {
+  const out: { key: string; name: string; stops: Stop[] }[] = []
+  for (const s of stops) {
+    const who = personOf(s, people)
+    const key = who?.key ?? ''
+    let group = out.find(g => g.key === key)
+    if (!group) {
+      group = { key, name: who ? names.get(key) ?? who.name : 'Nobody named', stops: [] }
+      out.push(group)
+    }
+    group.stops.push(s)
+  }
+  return [...out.filter(g => g.key), ...out.filter(g => !g.key)]
+}
+
+/** Whose updates and tensions are shown (#311): everyone's, only mine, or one person's. */
+export const personFilter = signal<string>('all')
+
+function PersonFilter({ detail, me }: { detail: MeetingDetail; me: string | null }) {
+  const people = detail.people ?? []
+  if (!people.length) return null
+  return (
+    <label class="ap-rounds__filter">Show{' '}
+      <select value={personFilter.value} onChange={e => (personFilter.value = (e.target as HTMLSelectElement).value)}
+        aria-label="Whose updates and tensions are shown">
+        <option value="all">everyone</option>
+        {me && <option value="me">me (@{me})</option>}
+        {people.map(p => <option key={p.handle} value={p.handle.toLowerCase()}>{p.name}</option>)}
+      </select>
+    </label>
+  )
 }
 
 // ── the task form ─────────────────────────────────────────────────────────────────────────────
@@ -659,6 +703,9 @@ function CloseBody({ detail }: { detail: MeetingDetail }) {
   const [log, setLog] = useState(detail.level_kind === 'project')
   // each tension's outcome (#286): picked before the close, never guessed
   const [outcome, setOutcome] = useState<Record<string, { kind: TensionOutcomeKind | ''; text: string }>>({})
+  // the project the tasks name when this folder has no card (#312): picked here, the plan read again with it
+  const [project, setProject] = useState('')
+  const withProject = project.trim() ? { project: project.trim() } : {}
   useEffect(() => {
     closeMeeting(detail.level, detail.file, { write: false }).then(result => {
       setPlan(result)
@@ -675,7 +722,7 @@ function CloseBody({ detail }: { detail: MeetingDetail }) {
     setBusy(true)
     const refs = (want: string) => Object.entries(choice).filter(([, v]) => v === want).map(([k]) => k)
     const body: CloseChoice = {
-      write: true, done: refs('done'), back: refs('back'), decisions: log && plan.can_log_decisions,
+      write: true, ...withProject, done: refs('done'), back: refs('back'), decisions: log && plan.can_log_decisions,
       tensions: tensions.map(t => {
         const o = outcome[t.id]!
         return { id: t.id, outcome: o.kind as TensionOutcomeKind, ...(o.kind === 'decision' ? { text: o.text.trim() } : {}) }
@@ -702,7 +749,7 @@ function CloseBody({ detail }: { detail: MeetingDetail }) {
     setBusy(true)
     try {
       await audioApi.proposal({ session, id, action })
-      setPlan(await closeMeeting(detail.level, detail.file, { write: false }))
+      setPlan(await closeMeeting(detail.level, detail.file, { write: false, ...withProject }))
     } catch (e) {
       setError(describeError(e))
     } finally {
@@ -710,6 +757,19 @@ function CloseBody({ detail }: { detail: MeetingDetail }) {
     }
   }
   const items = plan?.plan.items ?? []
+  const needsProject = items.some(i => i.action === 'error' && /project/i.test(i.message ?? ''))
+  const cards = (api.home().data.value?.projects ?? []).map(p => p.card).filter(Boolean)
+  const reread = async () => {
+    setBusy(true)
+    try {
+      setPlan(await closeMeeting(detail.level, detail.file, { write: false, ...withProject }))
+      setError(null)
+    } catch (e) {
+      setError(describeError(e))
+    } finally {
+      setBusy(false)
+    }
+  }
   const reported = (plan?.plan.reported ?? []).filter(r => r.column)
   const merge = plan?.merge
   return (
@@ -801,7 +861,17 @@ function CloseBody({ detail }: { detail: MeetingDetail }) {
             </>
           )}
           {plan.plan.warnings.map(w => <p key={w} class="ap-quiet"><Glyph name="warn" /> {w}</p>)}
-          {plan.plan.errors > 0 && <p class="ap-error" role="alert">{plan.plan.errors} {plan.plan.errors === 1 ? 'item needs' : 'items need'} you: fix the meeting note (or /neuroflow:meeting --close in Claude Code) and close again.</p>}
+          {needsProject && (
+            <form class="ap-mclose__project" onSubmit={e => { e.preventDefault(); void reread() }}>
+              <label>The project these tasks are for{' '}
+                <input type="text" list="ap-mclose-cards" value={project} maxLength={80} placeholder="a project card id"
+                  onInput={e => setProject((e.target as HTMLInputElement).value)} />
+              </label>
+              <datalist id="ap-mclose-cards">{cards.map(c => <option key={c} value={c} />)}</datalist>{' '}
+              <button type="submit" class="ap-btn is-small" disabled={busy || !project.trim()}>Use it</button>
+            </form>
+          )}
+          {plan.plan.errors > 0 && <p class="ap-error" role="alert">{plan.plan.errors} {plan.plan.errors === 1 ? 'item needs' : 'items need'} you{needsProject ? ': name its project above, or' : ':'} fix the meeting note and close again.</p>}
           {unanswered.length > 0 && <p class="ap-quiet"><Glyph name="warn" /> {unanswered.length === 1 ? 'One tension needs' : `${unanswered.length} tensions need`} an outcome before the close{unanswered.some(t => outcome[t.id]?.kind === 'decision') ? ' (a decision needs its words)' : ''}.</p>}
         </>
       )}
@@ -946,27 +1016,41 @@ export function Meeting({ peek = false }: { peek?: boolean }) {
               </div>
               <div class={`ap-meeting__agenda ap-rounds${roomView.value ? ' is-room' : ''}`}>
                 <p class="ap-rounds__switch">
+                  <PersonFilter detail={d} me={live?.me ?? null} />
                   <button type="button" class="ap-btn is-quiet is-small" aria-pressed={roomView.value} onClick={() => setRoomView(!roomView.value)}>
                     {roomView.value ? 'Normal type' : 'Room view: large type'} <Kbd keys="b" />
                   </button>
                 </p>
-                {roundsOf(d.rounds ?? [], stops).map(r => (
-                  <section key={r.id} class={`ap-round is-${r.kind}${r.stops.some(s => s.id === current) ? ' is-now' : ''}`} aria-label={r.title}>
-                    <h3 class="ap-round__title">{r.title}{r.minutes ? <span class="ap-round__min"> · {r.minutes} min</span> : null}</h3>
-                    {r.stops.length > 0 && (
-                      <ol class="ap-stops">
-                        {r.stops.map(s => (
-                          <StopRow key={s.id} stop={s} level={d.level} current={s.id === current} canTask={!d.closed && (s.kind !== 'update')}
-                            live={live} hiveName={d.level_name} detail={d}
-                            onPark={s.entry && !d.closed && !d.screen ? () => void tensionWrite({ level: d.level, action: 'park', id: s.id }) : undefined}
-                            onPick={() => pick(s.id)} onTask={() => (taskDraft.value = draftFrom(d, { id: s.id, kind: s.kind, text: s.text }))} />
-                        ))}
-                      </ol>
-                    )}
-                    {r.blocks.length > 0 && <ul class="ap-round__lines">{r.blocks.slice(0, 12).map((b, i) => <li key={i}>{b.text}</li>)}</ul>}
-                    {!r.stops.length && !r.blocks.length && <p class="ap-quiet">Nothing under it yet.</p>}
-                  </section>
-                ))}
+                {roundsOf(d.rounds ?? [], stops).map(r => {
+                  const row = (s: Stop) => (
+                    <StopRow key={s.id} stop={s} level={d.level} current={s.id === current} canTask={!d.closed && (s.kind !== 'update')}
+                      live={live} hiveName={d.level_name} detail={d}
+                      onPark={s.entry && !d.closed && !d.screen ? () => void tensionWrite({ level: d.level, action: 'park', id: s.id }) : undefined}
+                      onPick={() => pick(s.id)} onTask={() => (taskDraft.value = draftFrom(d, { id: s.id, kind: s.kind, text: s.text }))} />
+                  )
+                  // updates and tensions grouped by person, filtered to everyone, me or one person (#311)
+                  const want = personFilter.value === 'me' ? (live?.me ?? '').toLowerCase() : personFilter.value
+                  const groups = r.kind === 'update' || r.kind === 'tension'
+                    ? byPerson(r.stops, r.people ?? [], new Map((d.people ?? []).map(p => [p.handle.toLowerCase(), p.name])))
+                        .filter(g => want === 'all' || g.key === want)
+                    : null
+                  return (
+                    <section key={r.id} class={`ap-round is-${r.kind}${r.stops.some(s => s.id === current) ? ' is-now' : ''}`} aria-label={r.title}>
+                      <h3 class="ap-round__title">{r.title}{r.minutes ? <span class="ap-round__min"> · {r.minutes} min</span> : null}</h3>
+                      {groups
+                        ? groups.map(g => (
+                          <div key={g.key || 'nobody'} class="ap-round__person" data-person={g.key || undefined}>
+                            <h4 class="ap-round__who">{g.key && (d.people ?? []).some(p => p.handle.toLowerCase() === g.key) ? `${g.name} · @${g.key}` : g.name}</h4>
+                            <ol class="ap-stops">{g.stops.map(row)}</ol>
+                          </div>
+                        ))
+                        : r.stops.length > 0 && <ol class="ap-stops">{r.stops.map(row)}</ol>}
+                      {groups && !groups.length && r.stops.length > 0 && <p class="ap-quiet">Nothing of {personFilter.value === 'me' ? 'yours' : 'theirs'} here.</p>}
+                      {r.blocks.length > 0 && <ul class="ap-round__lines">{r.blocks.slice(0, 12).map((b, i) => <li key={i}>{b.text}</li>)}</ul>}
+                      {!r.stops.length && !r.blocks.length && <p class="ap-quiet">Nothing under it yet.</p>}
+                    </section>
+                  )
+                })}
                 {!stops.length && !(d.rounds ?? []).length && <p class="ap-quiet">The agenda has no updates, tensions or open action items.</p>}
               </div>
             </div>

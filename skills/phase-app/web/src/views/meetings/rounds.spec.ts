@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { firstOutcome, roundsOf } from './Meeting'
+import { byPerson, firstOutcome, roundsOf } from './Meeting'
 import type { Round, Stop } from './types'
 
 const round = (id: string, line: number, heading: string, kind: Round['kind'], minutes: number | null = null): Round =>
@@ -36,5 +36,25 @@ describe('the close confirms what was settled live (#297)', () => {
   it('falls back when nothing was settled, or tasks were settled but none exist', () => {
     expect(firstOutcome({ tasks: [], decisions: ['We buy in bulk'], settled: null })).toEqual({ kind: 'decision', text: 'We buy in bulk' })
     expect(firstOutcome({ tasks: [], decisions: [], settled: settled('tasks') })).toEqual({ kind: '', text: '' })
+  })
+})
+
+describe('updates and tensions by person (#311)', () => {
+  const block = (line: number) => ({ type: 'bullet', text: `line ${line}`, line } as Round['blocks'][number])
+  it('groups updates under the person block they sit in, named from the roster', () => {
+    const people: Round['people'] = [{ handle: 'ana', name: 'Ana', blocks: [block(12), block(13)] }, { handle: 'ben', name: 'Ben', blocks: [block(16)] }]
+    const stops = [stop('u12', 'update', 12), stop('u16', 'update', 16), stop('u13', 'update', 13), stop('u20', 'update', 20)]
+    const out = byPerson(stops, people, new Map([['ana', 'Ana Example']]))
+    expect(out.map(g => [g.key, g.name, g.stops.map(s => s.id)])).toEqual([
+      ['ana', 'Ana Example', ['u12', 'u13']], ['ben', 'Ben', ['u16']], ['', 'Nobody named', ['u20']],
+    ])
+  })
+
+  it('groups tensions by who raised them, an agenda line by its owner', () => {
+    const t1 = { ...stop('t-0123abcd', 'tension', 0), by: 'vlasta', entry: true }
+    const t2 = { ...stop('t21', 'tension', 21), owner: 'ana' }
+    const t3 = { ...stop('t-89abcdef', 'tension', 0), by: 'Vlasta', entry: true }
+    const out = byPerson([t1, t2, t3])
+    expect(out.map(g => [g.key, g.stops.map(s => s.id)])).toEqual([['vlasta', ['t-0123abcd', 't-89abcdef']], ['ana', ['t21']]])
   })
 })

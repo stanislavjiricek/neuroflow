@@ -11,7 +11,11 @@ is withdrawn. Without a profile, labels are the meeting's own (S1, S2) and mean 
 
 Files beside a recording (`~/.neuroflow/app/audio/{session}/`):
 
-    speakers.jsonl    one line per utterance: chunk, start, label (S1 | a handle), score, profile (true when matched)
+    speakers.jsonl    one line per utterance: chunk, start, label (S1 | a handle | null: not known), score, profile
+                      (true when matched), vec (its embedding, kept on this machine to compare the meeting's voices)
+    voices.json       the meeting's voices consolidated (`merges`: a label → the voice or person it is, or null): one
+                      voice split under several labels is one again, a voice whose lines match a profile is that
+                      person (#313); meeting_audio.segments reads it
 
 Subcommands (each takes --json):
 
@@ -55,7 +59,16 @@ MIN_SECONDS = 0.8  # shorter utterances carry too little voice to compare
 SHORT_SECONDS = 2.5  # shorter ones are compared, but never start a voice of their own (#310: one person's "and then
 #                     another thing" and "uh yeah" became three more voices)
 SHORT_JOIN = 0.45  # ... it joins the nearest voice from this close (that test meeting's short lines: 0.51-0.59 to their
-#                   speaker; another voice in the room: at most 0.41)
+#                   speaker; another voice in the room: at most 0.41), else it stays without a voice: a short line
+#                   never starts one (#313: 131 voices for 9 people, most of them one "yeah" each)
+CLUSTER_MERGE = 0.60  # two voices of one meeting whose lines average this alike are one person (#313's room: one
+#                      person under five labels at 0.67-0.82 to each other; two people at most 0.47)
+CLUSTER_PROFILE = 0.60  # a voice whose lines average this alike a profile (PROFILE_MARGIN above the next) is that
+#                        person: a voice's average is steadier than one line (#313: 0.63-0.74 for the recorder's)
+CLUSTER_MIN = 3  # a voice with fewer long lines than this joins the nearest one (from SHORT_JOIN), else is not known ...
+CLUSTER_SETTLED = 40  # ... once the meeting has this many long lines (before, a voice may just not have spoken much yet)
+CONSOLIDATE_EVERY = 8  # new labelled lines between two consolidations while a meeting records
+UNRELIABLE_SHARE = 0.4  # per-person transcripts with more of their lines unmapped than this are marked unreliable
 
 
 class UsageError(Exception):
@@ -99,33 +112,192 @@ def mean(vectors: list[list[float]]) -> list[float]:
 
 
 class Speakers:
-    """The meeting's own speakers, found as it goes: an utterance joins the nearest speaker when close enough, else
-    starts a new one (S1, S2, …). Centroids are running means."""
+    """The meeting's own speakers, found as it goes: a long utterance joins the nearest speaker when close enough, else
+    starts a new one (S1, S2, …); a short one only joins one. Centroids are running means. `retire` drops a label
+    consolidation merged into another, so new lines go to the voice it became."""
 
     def __init__(self, threshold: float = SAME_SPEAKER) -> None:
         self.threshold = threshold
+        self.labels: list[str] = []
         self.centroids: list[list[float]] = []
         self.counts: list[int] = []
+        self.made = 0
 
-    def assign(self, vec: list[float], short: bool = False) -> tuple[str, float]:
+    def assign(self, vec: list[float], short: bool = False) -> tuple[str | None, float]:
         """The voice an utterance is. A short one (`short`) joins the nearest voice known when it is at least
-        SHORT_JOIN alike, without moving it: its embedding is too noisy to tell a new person from a known one."""
+        SHORT_JOIN alike, without moving it: its embedding is too noisy to tell a new person from a known one, so it
+        never starts a voice (None: not known)."""
         vec = norm(vec)
         best, score = -1, -1.0
         for i, c in enumerate(self.centroids):
             s = cosine(vec, c)
             if s > score:
                 best, score = i, s
-        if short and best >= 0 and score >= SHORT_JOIN:
-            return f"S{best + 1}", round(score, 3)
+        if short:
+            if best >= 0 and score >= SHORT_JOIN:
+                return self.labels[best], round(score, 3)
+            return None, round(max(score, 0.0), 3)
         if best < 0 or score < self.threshold:
+            self.made += 1
+            self.labels.append(f"S{self.made}")
             self.centroids.append(vec)
             self.counts.append(1)
-            return f"S{len(self.centroids)}", 1.0
+            return self.labels[-1], 1.0
         n = self.counts[best]
         self.centroids[best] = norm([(c * n + v) / (n + 1) for c, v in zip(self.centroids[best], vec)])
         self.counts[best] = n + 1
-        return f"S{best + 1}", round(score, 3)
+        return self.labels[best], round(score, 3)
+
+    def seed(self, label: str, vec: list[float]) -> None:
+        """A labelled line read back from the file (a restart): its voice learns it, and later labels count on."""
+        if VOICE_RE.match(label):
+            self.made = max(self.made, int(label[1:]))
+        if label not in self.labels:
+            self.labels.append(label)
+            self.centroids.append(norm(vec))
+            self.counts.append(1)
+            return
+        i = self.labels.index(label)
+        n = self.counts[i]
+        self.centroids[i] = norm([(c * n + v) / (n + 1) for c, v in zip(self.centroids[i], norm(vec))])
+        self.counts[i] = n + 1
+
+    def retire(self, merges: dict[str, str | None]) -> None:
+        """Each label merged into another (or into a person) leaves the voices new lines are compared with; the voice
+        it became takes its lines' weight."""
+        for label, target in merges.items():
+            if label not in self.labels or target == label:
+                continue
+            i = self.labels.index(label)
+            c, n = self.centroids[i], self.counts[i]
+            if target in self.labels:
+                j = self.labels.index(target)
+                m = self.counts[j]
+                self.centroids[j] = norm([(x * m + y * n) / (m + n) for x, y in zip(self.centroids[j], c)])
+                self.counts[j] = m + n
+            del self.labels[i], self.centroids[i], self.counts[i]
+
+
+VOICE_RE = re.compile(r"^S[0-9]{1,3}$")
+
+
+def consolidate(rows: list[dict], profiles: dict[str, dict] | None = None,
+                pins: dict[str, str] | None = None) -> dict[str, str | None]:
+    """The meeting's voices made whole (#313): `rows` are speakers.jsonl's, `profiles` the consented ones, `pins` a
+    label → the person it was named as (a person's own word, or a name someone introduced). Returns the labels that
+    change: label → the voice or handle it is, or None (a voice with too few lines, near nothing: not known).
+
+    1. A voice (at least CLUSTER_MIN long lines) whose lines average CLUSTER_PROFILE alike a profile, PROFILE_MARGIN
+       above the next, is that person.
+    2. Labels named as one person are one voice. The other voices merge, the most alike pair first (average of their
+       lines' centroids), while CLUSTER_MERGE alike; two voices pinned to different people never merge, and a pinned
+       label is the one kept.
+    3. A voice still under CLUSTER_MIN lines joins the nearest one (or profile) from SHORT_JOIN, else — once the
+       meeting has CLUSTER_SETTLED long lines — is not known."""
+    profiles = profiles or {}
+    pins = {k: v.lower() for k, v in (pins or {}).items() if v}
+    groups: dict[str, list[list[float]]] = {}
+    shorts: dict[str, list[list[float]]] = {}
+    for r in rows:
+        label = r.get("label")
+        if isinstance(r.get("vec"), list) and isinstance(label, str) and VOICE_RE.match(label):
+            (shorts if r.get("short") else groups).setdefault(label, []).append(norm(r["vec"]))
+    size = {k: len(v) for k, v in groups.items()}  # long lines only: a voice is told by them
+    for label, vectors in shorts.items():  # a voice an older labelling started from short lines alone: a small one
+        if label not in groups:
+            groups[label], size[label] = vectors, 0
+    cent = {k: mean(v) for k, v in groups.items()}
+    merges: dict[str, str | None] = {}
+    for label, c in cent.items():
+        if size[label] < CLUSTER_MIN or not profiles:
+            continue
+        scored = sorted(((cosine(c, p["centroid"]), h) for h, p in profiles.items()), reverse=True)
+        if scored[0][0] >= CLUSTER_PROFILE and (len(scored) < 2 or scored[0][0] - scored[1][0] >= PROFILE_MARGIN) \
+                and pins.get(label, scored[0][1]) == scored[0][1]:
+            merges[label] = scored[0][1]
+    clusters = {k: [k] for k in cent if k not in merges}
+    for person in sorted(set(pins.values())):  # labels named as one person are one voice, however unalike they sound
+        named = sorted((k for k in clusters if pins.get(k) == person), key=lambda k: -size[k])
+        for k in named[1:]:
+            clusters[named[0]] += clusters.pop(k)
+
+    def total(members: list[str]) -> int:
+        return sum(size[m] for m in members)
+
+    def who(members: list[str]) -> set[str]:
+        return {pins[m] for m in members if m in pins}
+
+    while True:
+        best = None
+        keys = list(clusters)
+        for i, a in enumerate(keys):
+            for b in keys[i + 1:]:
+                if total(clusters[a]) < CLUSTER_MIN and total(clusters[b]) < CLUSTER_MIN:
+                    continue
+                if len(who(clusters[a]) | who(clusters[b])) > 1:
+                    continue  # two people named apart stay apart
+                link = sum(cosine(cent[x], cent[y]) for x in clusters[a] for y in clusters[b]) / (len(clusters[a]) * len(clusters[b]))
+                if best is None or link > best[0]:
+                    best = (link, a, b)
+        if best is None or best[0] < CLUSTER_MERGE:
+            break
+        _, a, b = best
+        pinned = [k for k in (a, b) if any(m in pins for m in clusters[k])]
+        keep = pinned[0] if len(pinned) == 1 else (a if total(clusters[a]) >= total(clusters[b]) else b)
+        drop = b if keep == a else a
+        clusters[keep] += clusters.pop(drop)
+    big = {root: mean([cent[m] for m in members]) for root, members in clusters.items() if total(members) >= CLUSTER_MIN}
+    big.update({h: p["centroid"] for h, p in profiles.items() if h in merges.values()})
+    for root, members in clusters.items():
+        for m in members:
+            if m != root:
+                merges[m] = root
+        if total(members) >= CLUSTER_MIN or any(m in pins for m in members):
+            continue
+        c = mean([cent[m] for m in members])
+        near = max(((cosine(c, v), k) for k, v in big.items() if k != root), default=(0.0, None))
+        if near[0] >= SHORT_JOIN:
+            for m in members:
+                merges[m] = near[1]
+        elif sum(size.values()) >= CLUSTER_SETTLED:  # a long meeting's voice of one or two lines, like nobody's: noise
+            for m in members:
+                merges[m] = None
+    return merges
+
+
+def pins_of(folder: Path) -> dict[str, str]:
+    """The labels someone named, as the meeting's own files say: a person's word (people.jsonl) beats a name someone
+    introduced themselves with (extract.jsonl participants)."""
+    ma = _meeting_audio()
+    pins: dict[str, str] = {}
+    for tick in ma.read_jsonl(folder / "extract.jsonl"):
+        for person in tick.get("participants") or []:
+            if person.get("how") == "introduced" and isinstance(person.get("label"), str) and VOICE_RE.match(person["label"]):
+                pins[person["label"]] = person.get("handle") or person.get("name") or ""
+    for row in ma.read_jsonl(folder / "people.jsonl"):
+        label = row.get("label")
+        if row.get("kind") == "voice" and isinstance(label, str) and VOICE_RE.match(label):
+            if row.get("handle") or row.get("name"):
+                pins[label] = row.get("handle") or row.get("name")
+            else:
+                pins.pop(label, None)
+    return {k: v for k, v in pins.items() if v}
+
+
+def merges_of(folder: Path) -> dict[str, str | None]:
+    data = _meeting_audio().read_json(folder / "voices.json", {})
+    merges = data.get("merges") if isinstance(data, dict) else None
+    return {k: v for k, v in merges.items() if isinstance(k, str) and (v is None or isinstance(v, str))} \
+        if isinstance(merges, dict) else {}
+
+
+def consolidate_session(session: str, home: Path | None = None, profiles: dict | None = None) -> dict:
+    """consolidate() over a recording's labelled lines, written to its voices.json; returns the merges."""
+    ma = _meeting_audio()
+    folder, _ = ma.load_session(session, home)
+    merges = consolidate(ma.read_jsonl(folder / "speakers.jsonl"), profiles or {}, pins_of(folder))
+    ma.write_json(folder / "voices.json", {"merges": merges, "at": now_iso()}, best_effort=True)
+    return merges
 
 
 # ── consent and profiles ────────────────────────────────────────────────────────────────────────
@@ -287,9 +459,10 @@ _CLUSTERS: dict[str, tuple] = {}  # a session folder → (its Speakers, the utte
 
 
 def label_session(session: str, home: Path | None = None, embedder=None, profiles: dict | None = None,
-                  speakers: Speakers | None = None) -> list[dict]:
-    """Labels every utterance not labelled yet, in order; returns the new labels. `embedder.embed(samples, rate)` and
-    `profiles` are injectable (tests)."""
+                  speakers: Speakers | None = None, final: bool = False) -> list[dict]:
+    """Labels every utterance not labelled yet, in order; returns the new labels. Every CONSOLIDATE_EVERY voiced lines
+    (and with `final`) the meeting's voices are consolidated into voices.json (consolidate). `embedder.embed(samples,
+    rate)` and `profiles` are injectable (tests)."""
     ma = _meeting_audio()
     folder, _ = ma.load_session(session, home)
     rows = ma.read_jsonl(folder / "speakers.jsonl")
@@ -304,12 +477,15 @@ def label_session(session: str, home: Path | None = None, embedder=None, profile
         _CLUSTERS[str(folder)] = (speakers, assigned)
     else:
         assigned = set()
+    fresh = not assigned
     for row in rows:  # rebuild the meeting's speakers from what is labelled
         key = (row.get("chunk"), row.get("start"))
-        if key not in assigned and isinstance(row.get("vec"), list) and str(row.get("label", "")).startswith("S") \
-                and not row.get("short"):  # a short utterance never shaped a voice
-            speakers.assign(row["vec"])
+        if key not in assigned and isinstance(row.get("vec"), list) and VOICE_RE.match(str(row.get("label") or "")) \
+                and not row.get("short") and not row.get("manual"):  # a short utterance never shaped a voice
+            speakers.seed(row["label"], row["vec"])
             assigned.add(key)
+    if fresh and rows:
+        speakers.retire(merges_of(folder))
     profiles = profiles or {}
     present = {r["label"] for r in rows if r.get("profile") and r.get("label") in profiles}  # named by their profile here
     emb = embedder or Embedder(home)
@@ -340,17 +516,26 @@ def label_session(session: str, home: Path | None = None, embedder=None, profile
             handle, score = nearest_present(vec, profiles, present, speakers)
         if handle:
             row = {"chunk": seg["chunk"], "start": seg["start"], "label": handle, "score": score, "profile": True,
-                   **({"short": True} if short else {})}
+                   "vec": [round(x, 5) for x in vec], **({"short": True} if short else {})}
             present.add(handle)
         else:
             label, score = speakers.assign(vec, short=short)
             row = {"chunk": seg["chunk"], "start": seg["start"], "label": label, "score": score, "profile": False,
                    "vec": [round(x, 5) for x in vec], **({"short": True} if short else {})}
         ma.append_jsonl(folder / "speakers.jsonl", row)
+        rows.append(row)
         done.add(key)
         if not row["profile"]:
             assigned.add(key)  # assigned above, as the row was made
         new.append(row)
+    def voiced(r: dict) -> bool:
+        return bool(VOICE_RE.match(str(r.get("label") or ""))) and not r.get("short")
+    after = sum(1 for r in rows if voiced(r))
+    before = after - sum(1 for r in new if voiced(r))
+    if final or (new and after // CONSOLIDATE_EVERY > before // CONSOLIDATE_EVERY):
+        merges = consolidate(rows, profiles, pins_of(folder))
+        ma.write_json(folder / "voices.json", {"merges": merges, "at": now_iso()}, best_effort=True)
+        speakers.retire(merges)
     return new
 
 
@@ -362,9 +547,11 @@ def learn(session: str, hive: str, hive_root: Path, names: dict[str, str], home:
     ma = _meeting_audio()
     folder, _ = ma.load_session(session, home)
     by_label: dict[str, list[list[float]]] = {}
+    merges = merges_of(folder)
     for row in ma.read_jsonl(folder / "speakers.jsonl"):
-        if isinstance(row.get("vec"), list) and row.get("label") in names:
-            by_label.setdefault(row["label"], []).append(row["vec"])
+        label = merges.get(row.get("label"), row.get("label")) if row.get("label") in merges else row.get("label")
+        if isinstance(row.get("vec"), list) and not row.get("short") and label in names:
+            by_label.setdefault(label, []).append(row["vec"])
     added: dict[str, int] = {}
     for label, vectors in by_label.items():
         handle = names[label].strip().lstrip("@").lower()
@@ -431,12 +618,18 @@ def person_transcripts(session: str, home: Path | None = None, names: dict[str, 
         groups.setdefault(key, []).append({**row, "who": who or label or "?"})
     removed = 0
     files: dict[str, str] = {}
+    total = sum(len(rows) for rows in groups.values())
+    share = round(len(groups.get(UNMAPPED, [])) / total, 2) if total else 0.0
+    unreliable = share > UNRELIABLE_SHARE
     for key, rows in sorted(groups.items()):
         who = "voices nobody named" if key == UNMAPPED else rows[0]["who"]
         shown = f"@{who}" if key != UNMAPPED and not key.startswith("guest-") else who
         lines = [f"# {shown} — {title or session}", "",
                  "Transcribed on the recording machine with everyone's consent at the start; the audio stayed there. "
                  "A person who said no is not in it.", ""]
+        if unreliable:  # #313: most lines could not be told apart by voice — the split is a guess, say so
+            lines[3:3] = [f"Unreliable: {round(share * 100)} % of the lines could not be told apart by voice, so this "
+                          "split by person is partly a guess.", ""]
         scrubbed = []
         for r in rows:  # each utterance is checked on its own, then one voice's utterances read as one turn
             text = str(r.get("text") or "").replace("\n", " ").strip()
@@ -451,7 +644,8 @@ def person_transcripts(session: str, home: Path | None = None, names: dict[str, 
             speaker = f" ({r['speaker']})" if key == UNMAPPED and r.get("speaker") else ""
             lines.append(f"- [{s // 3600:d}:{s % 3600 // 60:02d}:{s % 60:02d}]{speaker} {text}")
         files[key] = "\n".join(lines) + "\n"
-    return {"files": files, "left_out": sorted(left_out), "removed": removed}
+    return {"files": files, "left_out": sorted(left_out), "removed": removed, "unmapped_share": share,
+            "unreliable": unreliable}
 
 
 def default_scanner(home: Path | None = None):
@@ -481,7 +675,8 @@ def write_transcripts(session: str, out: Path, home: Path | None = None, **kw) -
     out.mkdir(parents=True, exist_ok=True)
     for name, text in got["files"].items():
         (out / name).write_text(text, encoding="utf-8", newline="\n")
-    return {"written": sorted(got["files"]), "left_out": got["left_out"], "removed": got["removed"], "folder": str(out)}
+    return {"written": sorted(got["files"]), "left_out": got["left_out"], "removed": got["removed"], "folder": str(out),
+            "unmapped_share": got["unmapped_share"], "unreliable": got["unreliable"]}
 
 
 # ── command line ────────────────────────────────────────────────────────────────────────────────
@@ -506,6 +701,7 @@ def main(argv: list[str] | None = None) -> int:
     lb.add_argument("--session", required=True)
     lb.add_argument("--hive")
     lb.add_argument("--hive-root")
+    lb.add_argument("--final", action="store_true", help="the recording has ended: consolidate its voices now")
     tr = sub.add_parser("transcripts", help="the transcript per person, at the meeting's close")
     tr.add_argument("--session", required=True)
     tr.add_argument("--out", required=True, help="meetings/transcripts/{meeting}/ at the meeting's level")
@@ -560,7 +756,7 @@ def main(argv: list[str] | None = None) -> int:
             profiles = load_profiles(home, args.hive, Path(args.hive_root) if args.hive_root else None) if args.hive else {}
             ma = _meeting_audio()
             try:
-                result = label_session(args.session, home, profiles=profiles)
+                result = label_session(args.session, home, profiles=profiles, final=args.final)
             except ma.UsageError as exc:
                 raise UsageError(str(exc)) from exc
             except ma.Finding as exc:
