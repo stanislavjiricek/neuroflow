@@ -19,7 +19,7 @@ import { Kbd } from '../../shell/Link'
 import { invalidate } from '../../store/query'
 import { toast } from '../../store/toasts'
 import { audioApi, type PeopleChange, type Proposal, type Segment, type Voice } from '../live/api'
-import { median, rec, startRecording, stopRecording } from '../live/recorder'
+import { machineCapture, median, rec, startRecording, stopRecording } from '../live/recorder'
 import { currentVoice, setVoice, voiceSettings } from '../live/settings'
 import { answerInMeeting } from '../live/voice'
 import { following, sendLive, setOwnStop, shareStop } from './data'
@@ -157,6 +157,8 @@ function ProposalCard({ p, detail, sid, first, fresh, onGone }: {
 }) {
   const [text, setText] = useState(p.text)
   const [owner, setOwner] = useState<string>(p.owner ?? '')
+  // an update is someone's (#313): a member picked, or a guest's name typed — never the recorder's by default
+  const [guest, setGuest] = useState<string>(p.kind === 'update' && !p.owner ? (p.who ?? '') : '')
   const [due, setDue] = useState<string>(p.due ?? '')
   const [busy, setBusy] = useState(false)
   // a later line filled or corrected it: the new words show, unless the person is editing them
@@ -166,15 +168,19 @@ function ProposalCard({ p, detail, sid, first, fresh, onGone }: {
     seen.current = p.filled ?? 0
     setText(p.text)
     if (p.owner) setOwner(p.owner)
+    if (p.who && !p.owner) setGuest(p.who)
     if (p.due) setDue(p.due)
   }, [p.filled])
   const needsText = p.kind !== 'next' && !text.trim()
+  const needsOwner = p.kind === 'update' && !owner && !guest.trim()
   const act = async (action: 'accept' | 'dismiss') => {
     setBusy(true)
     onGone(p.id, false) // gone from the stack at once; back with the reason if it fails
     try {
-      const out = await audioApi.proposal({ session: sid, id: p.id, action, ...(action === 'accept' ? { text, owner: owner || null, due: due || null } : {}) })
+      const whose = p.kind === 'update' ? (owner ? { owner } : { who: guest.trim() }) : { owner: owner || null }
+      const out = await audioApi.proposal({ session: sid, id: p.id, action, ...(action === 'accept' ? { text, ...whose, due: due || null } : {}) })
       if (out.task_error) toast(`Written, but no task: ${out.task_error}`)
+      if (out.skipped?.date) toast(`The next meeting (${out.skipped.date}) is cancelled.`)
       if (action === 'accept' && p.kind === 'next' && p.of) setOwnStop(detail.level, detail.file, p.of)
       invalidate(`/api/audio/live?id=${encodeURIComponent(sid)}`)
       invalidate('/api/meetings/live')
@@ -206,9 +212,21 @@ function ProposalCard({ p, detail, sid, first, fresh, onGone }: {
           <label>Due <input type="date" value={due} onInput={e => setDue((e.target as HTMLInputElement).value)} /></label>
         </div>
       )}
+      {p.kind === 'update' && (
+        <div class="ap-vprop__fields">
+          <label>Whose <select value={owner} onChange={e => setOwner((e.target as HTMLSelectElement).value)}>
+            <option value="">{guest.trim() ? 'a guest' : 'who? pick the person'}</option>
+            {detail.people.map(person => <option key={person.handle} value={person.handle}>{person.name} (@{person.handle})</option>)}
+          </select></label>
+          {!owner && <label>Guest <input type="text" value={guest} maxLength={80} placeholder="a guest's name"
+            onInput={e => setGuest((e.target as HTMLInputElement).value)} /></label>}
+        </div>
+      )}
+      {p.kind === 'decision' && p.series === 'skip-next' && <p class="ap-quiet">A yes also cancels the next meeting of this series.</p>}
       {p.kind === 'consent' && <p class="ap-quiet">{p.who ?? 'Someone'} said {p.answer === 'no' ? 'no' : 'yes'} to the recording.</p>}
       <div class="ap-vprop__act">
-        <button type="button" class="ap-btn is-small" disabled={busy || needsText} title={needsText ? 'Write what it should say first' : undefined}
+        <button type="button" class="ap-btn is-small" disabled={busy || needsText || needsOwner}
+          title={needsText ? 'Write what it should say first' : needsOwner ? 'Whose update is it? Pick the person first' : undefined}
           onClick={() => void act('accept')}>Write it{first ? <Kbd keys="y" /> : null}</button>
         <button type="button" class="ap-btn is-quiet is-small" disabled={busy} onClick={() => void act('dismiss')}>Not this{first ? <Kbd keys="n" /> : null}</button>
       </div>
@@ -247,6 +265,8 @@ function Columns({ detail, live, sid, current }: { detail: MeetingDetail; live: 
   const vq = voiceSettings()
   useEffect(() => { void sq.load(); void lq.load(); void vq.load() }, [sid])
   const segments = sq.data.value?.segments ?? []
+  const capture = sq.data.value?.capture
+  useEffect(() => machineCapture(capture), [capture?.level, capture?.lost, capture?.running])
   const extract = lq.data.value
   const voices = extract?.state.voices ?? []
   const byLabel = new Map(voices.map(v => [v.label, v]))
@@ -377,9 +397,12 @@ function Columns({ detail, live, sid, current }: { detail: MeetingDetail; live: 
         {!pending.length && !extract?.finalizing && <p class="ap-quiet">{finalRow ? 'Nothing waits: every proposal was answered.' : 'Proposals appear here and stay until you answer: nothing is written until you say yes.'}</p>}
         {pending.length > 0 && <p class="ap-voice__count">{pending.length} waiting for your yes</p>}
         <ul class="ap-voice__props">{pending.map((p, i) => <ProposalCard key={p.id} p={p} detail={detail} sid={sid} first={i === 0} fresh={fresh.has(p.id)} onGone={onGone} />)}</ul>
+        {finalRow && !extract?.finalizing && (finalRow.errors ?? []).length > 0 && (
+          <p class="ap-error" role="alert">The final pass did not read all of it: {finalRow.errors!.join('; ')}</p>
+        )}
         {finalRow && !extract?.finalizing && (
           <p class="ap-quiet ap-voice__finaldone">
-            After the meeting, the whole transcript was read once more: {finalRow.proposals ? `${finalRow.proposals} more found` : 'nothing more found'}.{' '}
+            After the meeting, the whole transcript{finalRow.lines ? ` (${finalRow.lines} lines)` : ''} was read once more: {finalRow.proposals ? `${finalRow.proposals} more found` : 'nothing more found'}{(finalRow.minutes ?? []).length ? `, and the minutes of ${finalRow.minutes!.length} items written for the close` : ''}.{' '}
             <button type="button" class="ap-btn is-quiet is-small" onClick={() => void audioApi.final(sid, true).catch(e => toast(String(e)))}>Read it again</button>
           </p>
         )}
@@ -419,7 +442,8 @@ export function VoiceMeeting({ detail, live, current }: { detail: MeetingDetail;
   }
   const start = async () => {
     await sendLive(detail.level, detail.file, 'consent', { text: 'yes' })
-    const ok = await startRecording({ kind: 'meeting', title: detail.title, sources: ['mic'], level: detail.level, meeting: detail.file })
+    const ok = await startRecording({ kind: 'meeting', title: detail.title, sources: ['mic'], level: detail.level, meeting: detail.file,
+      capture: currentVoice().capture })
     if (ok) await sendLive(detail.level, detail.file, 'recording', { on: true })
   }
   const stop = async () => {
@@ -449,6 +473,17 @@ export function VoiceMeeting({ detail, live, current }: { detail: MeetingDetail;
         )}
         {mine && state === 'recording' && <button type="button" class="ap-btn is-small" onClick={() => void stop()}>Stop recording</button>}
         {mine && state === 'done' && sid && <p class="ap-quiet">Stopped. The transcript stays on this machine until the close writes each person's part to the hive.</p>}
+        {mine && state === 'recording' && rec.machine.value && <p class="ap-quiet">The microphone is recorded by this machine: nothing is lost when this window is hidden.</p>}
+        {mine && rec.machineNote.value && <p class="ap-warn" role="status">{rec.machineNote.value}</p>}
+        {mine && rec.machine.value && rec.lost.value >= 2 && (
+          <p class="ap-warn" role="alert">The microphone gave no sound for {Math.round(rec.lost.value)} s (a device that stalled): the times after it stay true. Check that it is not muted.</p>
+        )}
+        {mine && !rec.machine.value && rec.lost.value >= 2 && (
+          <p class="ap-warn" role="alert">This browser lost {Math.round(rec.lost.value)} s of sound (kept as silence, so the times stay true). Recording on this machine loses none: Settings → Voice → Record with.</p>
+        )}
+        {mine && !rec.machine.value && rec.late.value >= 10 && (
+          <p class="ap-warn" role="alert">The sound reaches the recorder {rec.late.value} s late: keep this window in front, or record on this machine (Settings → Voice).</p>
+        )}
         {rec.error.value && mine && <p class="ap-error" role="alert">{rec.error.value}</p>}
       </div>
       {(live.heard ?? []).length > 0 && (

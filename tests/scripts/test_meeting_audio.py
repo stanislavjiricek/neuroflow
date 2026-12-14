@@ -238,6 +238,23 @@ class RecordTest(Base):
         self.assertEqual(lines[1:], ["[0:00] mic    First point.", "[0:02] mic    Second point."])
         self.assertFalse(ma.live_path(self.home).exists(), "the band's file goes with the recorder")
 
+    def test_a_stalled_device_never_shifts_the_times_after_it(self) -> None:
+        # #313: a recorder that stopped getting sound for minutes stamped everything after it minutes early; the gap
+        # is now counted, the chunk so far ends, and the next words carry the clock's time
+        sid = self.session(title="Lab meeting")
+        speech, pause = tone(0.1), [0.0] * (ma.RATE // 10)
+        frames = [speech] * 20 + [pause] * 5 + [speech] * 20 + [pause] * 5
+        ticks = iter([0.0] * 26 + [32.6] * 100)  # the clock: 2.5 s of sound, then 30 s passed with none
+        seen = []
+        result = ma.record(sid, ["mic"], None, self.home, out=io.StringIO(), frames={"mic": iter(frames)},
+                           engine=ma.StubEngine(), clock=lambda: next(ticks), on_chunk=lambda source, row: seen.append(row["start"]))
+        self.assertEqual(result["chunks"], {"mic": 2})
+        self.assertGreaterEqual(result["lost"]["mic"], 29.0)
+        starts = [c["start"] for c in ma.read_jsonl(ma.audio_dir(self.home) / sid / "chunks.jsonl")]
+        self.assertEqual(starts[0], 0.0)
+        self.assertGreater(starts[1], 30.0, "the second chunk is where the clock says it was said")
+        self.assertEqual(seen, starts, "each chunk is told to the listener (the app's transcriber wakes)")
+
     def test_a_reader_holding_the_status_file_never_ends_a_recording(self) -> None:
         # Windows refuses to replace live.json while the mod or the app reads it (#304): the write is tried again,
         # then skipped, and the recording goes on to its end.
@@ -258,6 +275,23 @@ class RecordTest(Base):
         self.assertEqual(result["chunks"], {"mic": 2})
         self.assertEqual(result["errors"], [])
         self.assertEqual([p.name for p in ma.live_path(self.home).parent.glob(".*.tmp")], [])
+
+    def test_a_session_read_waits_out_a_replace(self) -> None:
+        # Windows CI: a window asked about a recording the moment session.json was being replaced, and got a 500
+        from unittest import mock
+        sid = self.session(title="Lab meeting")
+        real, calls = ma.read_json, {"n": 0}
+
+        def held(path, default):
+            if Path(path).name == "session.json" and calls["n"] < 2:
+                calls["n"] += 1
+                return default  # PermissionError while another thread replaces it
+            return real(path, default)
+        with mock.patch.object(ma, "read_json", held), mock.patch.object(ma.time, "sleep", lambda s: None):
+            path, info = ma.load_session(sid, self.home)
+        self.assertEqual(info["title"], "Lab meeting")
+        with self.assertRaises(ma.Finding):
+            ma.load_session("20261214-000000-nothing-here", self.home)
 
     def test_a_status_write_waits_for_a_reader_and_an_important_one_says_so(self) -> None:
         from unittest import mock

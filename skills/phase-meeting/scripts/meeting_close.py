@@ -75,6 +75,9 @@ REPORTED_RE = re.compile(
 )
 REPORT_SECTIONS = ("Updates", "Tensions")
 OWNER_RE = re.compile(r"\s*(?:→|->)\s*@([A-Za-z0-9][\w.-]*)\s*$")
+# `— from the tension: …` (or `— from the update: …`), neuroflow's own fixed wording after a task that came out of a
+# tension: up to an owner's arrow, a due date or the end
+NOTE_RE = re.compile(r"\s+[—–-]{1,2}\s+(from the (?:tension|update):.*?)\s*(?=(?:→|->)\s*@|(?<!\S)due:|$)", re.IGNORECASE)
 FM_KEY_RE = re.compile(r"^([A-Za-z_][\w-]*):\s*(.*?)\s*$")
 PROJECTS_PY = Path(__file__).resolve().parents[2] / "neuroflow-core" / "scripts" / "projects.py"
 SETUP_HINT = {
@@ -101,6 +104,7 @@ class Item:
     path: str = ""
     action: str = "create"  # create | exists | error
     message: str = ""
+    note: str = ""  # `— from the tension: …` written after the task: the task's meeting_note, not its title
 
 
 @dataclass
@@ -284,10 +288,17 @@ def resolve_project(plan: Plan, meeting: Meeting, wanted: str | None) -> None:
         plan.project, plan.project_source = card, "card"
         return
     plan.project_source = "none"
-    for item in needing:
-        if item.level == "hive":
-            item.action = "error"
-            item.message = "no registered project card for this folder - pass --project <card id> (/hive --projects lists them)"
+    if meeting.level == "hive":
+        # a hive meeting's task with no project is the team's own (booking a room): the same rule as a task made
+        # live in the app, which names no project either when no card is found (#312)
+        if any(item.level == "hive" for item in needing):
+            plan.warnings.append("no registered project card for this folder - the hive tasks are the team's, with no project: "
+                                 "(pass --project <card id> to name one)")
+    else:
+        for item in needing:
+            if item.level == "hive":
+                item.action = "error"
+                item.message = "no registered project card for this folder - pass --project <card id> (/hive --projects lists them)"
     if any(item.level == "flowie" for item in needing):
         plan.warnings.append("no registered project card for this folder - flowie tasks get no project: (pass --project <card id> to set one)")
 
@@ -382,6 +393,10 @@ def parse_item(item: Item, columns_of, meeting_level: str | None = None) -> None
                 f"unknown level or column '{m.group(1)}'",
             )
             return
+    note_m = NOTE_RE.search(text)
+    if note_m:  # the tension or update a task came from (phase-meeting --close, step 7): its note, not its title
+        item.note = note_m.group(1).strip()[:300]
+        text = (text[: note_m.start()] + " " + text[note_m.end():]).strip()
     due_m = DUE_RE.search(text)
     if due_m:
         raw_due = due_m.group(1).rstrip(".,;")
@@ -643,7 +658,10 @@ def task_text(
     out += [f"created: {today}", f"updated: {today}"]
     if item.level != "project" and plan.project:
         out.append(f"project: {json.dumps(plan.project, ensure_ascii=False)}")
-    out += [f"source: {plan.source}", "---", ""]
+    out.append(f"source: {plan.source}")
+    if item.note:
+        out.append(f"meeting_note: {json.dumps(item.note, ensure_ascii=False)}")
+    out += ["---", ""]
     title = meeting_fm.get("title") or Path(plan.meeting).stem
     when = (meeting_fm.get("date") or "")[:10]
     out.append(
@@ -865,7 +883,36 @@ def build_parser() -> argparse.ArgumentParser:
         help="create the task files and update the meeting (default: dry run)",
     )
     ap.add_argument("--json", action="store_true", help="print the plan as JSON")
+    ap.add_argument(
+        "--ignore-live",
+        action="store_true",
+        help="close a hive meeting that has live events from the app here, without merging them",
+    )
     return ap
+
+
+LIVE_KINDS = ("note", "action", "decision", "outcome", "tension", "digest", "minutes")
+
+
+def live_events(meeting: Meeting) -> int:
+    """How many lines the app's live meeting wrote for this hive meeting (app/live/{meeting}/*.jsonl): notes, actions,
+    decisions, outcomes, tensions, the digest. Only the app's close merges them into the file (#312)."""
+    root = meeting.roots.get("hive") if meeting.level == "hive" else None
+    folder = root / "app" / "live" / meeting.path.stem if root is not None else None
+    count = 0
+    for log in sorted(folder.glob("*.jsonl")) if folder is not None and folder.is_dir() else []:
+        try:
+            text = log.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        for line in text.splitlines():
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(row, dict) and row.get("kind") in LIVE_KINDS:
+                count += 1
+    return count
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -891,6 +938,13 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         meeting = load_meeting(args)
+        live = live_events(meeting) if args.item is None and not args.ignore_live else 0
+        if live:
+            message = (f"this meeting has {live} live lines from the app (app/live/{meeting.path.stem}/): close it in "
+                       "the app (Meetings → Close), which merges them with the notes, updates, tension outcomes and "
+                       "transcripts; --ignore-live closes it here without them")
+            print(json.dumps({"finding": message, "live_events": live}) if args.json else f"meeting_close: {message}")
+            return 1
         plan = build_plan(args, meeting)
         if args.write and plan.errors == 0:
             write_plan(plan, meeting, today)

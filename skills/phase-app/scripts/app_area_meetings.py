@@ -67,11 +67,12 @@ import app_sync  # noqa: E402
 from app_data import DataError, script  # noqa: E402
 
 KINDS = ("join", "leave", "note", "action", "decision", "tension", "goto", "present", "start", "end", "task",
-         "outcome", "undo", "digest", "recording", "consent", "heard")
+         "outcome", "undo", "digest", "recording", "consent", "heard", "minutes")
 # neuroflow live by voice: `digest` (what is happening, from the person recording), `recording` (on/off: REC on every
 # screen), `consent` (yes/no: a person's own answer to the recording; a spoken yes heard by the recording window carries
 # `who` and `how: voice`), `heard` (a person the recording heard: `who`, a handle or a name, and `how` — their own voice
-# profile, or a name they introduced themselves with or were addressed by)
+# profile, or a name they introduced themselves with or were addressed by), `minutes` (the final pass's short summary per
+# agenda stop, `items: [{stop, summary: [lines]}]`: the close writes it into Notes instead of the digest, #313)
 TEXT_KINDS = ("note", "action", "decision", "tension", "digest", "consent")
 HANDLE_RE = re.compile(r"^[A-Za-z0-9-]{1,39}$")
 HEARD_HOW = ("voice-profile", "introduced", "addressed")
@@ -769,9 +770,11 @@ def read_live(lv: app_data.Level, path: Path) -> list[dict]:
             event = {"id": f"{log.stem}:{n}", "by": log.stem, "at": str(row.get("at") or ""), "kind": row["kind"]}
             if isinstance(text, str):
                 event["text"] = text[:TEXT_MAX]
-            for name in ("item", "of", "ref", "outcome", "who", "how"):
+            for name in ("item", "of", "ref", "outcome", "who", "how", "owner"):
                 if isinstance(row.get(name), str):
                     event[name] = row[name]
+            if row["kind"] == "minutes":
+                event["items"] = minutes_items(row.get("items"))
             if isinstance(row.get("on"), bool):
                 event["on"] = row["on"]
             if row.get("update") is True:  # a note that is an update said in the room (#310)
@@ -779,6 +782,21 @@ def read_live(lv: app_data.Level, path: Path) -> list[dict]:
             events.append(event)
     events.sort(key=lambda e: (e["at"], e["by"], int(e["id"].rsplit(":", 1)[1])))
     return events
+
+
+def minutes_items(raw) -> list[dict]:
+    """A minutes event's items cut to their shape: an agenda stop or round id and at most four short lines each."""
+    out = []
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, dict) or not isinstance(item.get("stop"), str):
+            continue
+        stop = item["stop"]
+        if not (STOP_RE.match(stop) or ROUND_RE.match(stop)):
+            continue
+        lines = [" ".join(t.split())[:300] for t in item.get("summary") or [] if isinstance(t, str) and t.strip()]
+        if lines:
+            out.append({"stop": stop, "summary": lines[:4]})
+    return out[:80]
 
 
 def consent(app, lv: app_data.Level) -> dict:
@@ -809,6 +827,7 @@ def merge_live(events: list[dict]) -> dict:
     started = ended = None
     recording = None
     heard: dict[str, dict] = {}
+    minutes: list[dict] = []
     lists: dict[str, list] = {kind: [] for kind in TEXT_KINDS}
     for e in events:
         kind = e["kind"]
@@ -841,8 +860,10 @@ def merge_live(events: list[dict]) -> dict:
         elif kind == "task" and e.get("of") and e.get("ref"):
             tasks[e["of"]] = e["ref"]  # the newest; a tension can have several, all in made[]
             made.setdefault(e["of"], []).append(e["ref"])
+        elif kind == "minutes" and e.get("items"):
+            minutes = e["items"]  # the newest pass counts
         elif kind in lists and e.get("text"):
-            lists[kind].append({k: e[k] for k in ("id", "by", "at", "text", "of", "update") if k in e})
+            lists[kind].append({k: e[k] for k in ("id", "by", "at", "text", "of", "update", "owner", "who") if k in e})
     on = [h for h, v in presenting.items() if v]
     presenter = None
     if on:  # the one who started presenting last
@@ -882,7 +903,7 @@ def merge_live(events: list[dict]) -> dict:
             "tensions": lists["tension"], "tasks": tasks, "made": made, "outcomes": outcomes, "settled": settled,
             "made_by": {e["ref"]: {"event": e["id"], "by": e["by"]} for e in events if e["kind"] == "task" and e.get("ref")},
             "undone": len(undone), "digest": lists["digest"], "recording": recording, "consents": consents,
-            "heard": sorted(heard.values(), key=lambda h: h["since"])}
+            "heard": sorted(heard.values(), key=lambda h: h["since"]), "minutes": minutes}
 
 
 def live_state(app, ctx, query, body) -> dict:
@@ -951,8 +972,8 @@ def live_append(app, ctx, query, body) -> dict:
     if frontmatter(app_data.read_text(path) or "").get("closed"):
         raise DataError(409, "this meeting is closed")
     kind = body.get("kind")
-    if kind not in KINDS or kind == "task":
-        raise DataError(400, f"kind is one of {', '.join(k for k in KINDS if k != 'task')}")
+    if kind not in KINDS or kind in ("task", "minutes"):
+        raise DataError(400, f"kind is one of {', '.join(k for k in KINDS if k not in ('task', 'minutes'))}")
     if kind == "tension":  # one list of tensions (#286): a line in meetings/tensions.md, for this meeting
         return tension_write(app, ctx, query, {"level": lv.key, "file": path.name, "text": body.get("text")})
     row: dict = {"v": 1, "at": utc_iso(app), "kind": kind}
@@ -973,6 +994,16 @@ def live_append(app, ctx, query, body) -> dict:
             row["of"] = of
         if kind == "note" and body.get("update") is True:  # an update said in the room: it joins the Updates (#310)
             row["update"] = True
+            # whose update it is: their handle, or a guest's name — it goes under that person's block (#313)
+            owner, who = body.get("owner"), body.get("who")
+            if owner is not None:
+                if not isinstance(owner, str) or not HANDLE_RE.match(owner.strip().lstrip("@")):
+                    raise DataError(400, "owner is a handle")
+                row["owner"] = owner.strip().lstrip("@").lower()
+            elif who is not None:
+                if not isinstance(who, str) or not who.strip() or len(who) > 80 or not NAME_HEARD_RE.match(who.strip()):
+                    raise DataError(400, "who is the name of the person whose update it is")
+                row["who"] = who.strip().lstrip("@")
     elif kind == "goto":
         item = body.get("item")
         if not isinstance(item, str) or not (STOP_RE.match(item) or SLIDE_RE.match(item)):
@@ -1001,14 +1032,16 @@ def live_append(app, ctx, query, body) -> dict:
     elif kind == "undo":  # take back one of your own lines (#297); a task made from it goes to the archive
         return undo_live(app, ctx, lv, path, body.get("of"))
     answer = append_live(app, lv, path, row)
-    if kind == "action":  # an action with an owner is that person's task at once, in the hive inbox (#285)
+    if kind == "action":  # an action is a task at once, in the hive inbox, its owner's when it has one (#285, #312)
         mc = script("meeting_close")
         item = mc.Item(line=0, text=row["text"])
         mc.parse_item(item, lambda _level: mc.DEFAULT_COLUMNS, "hive")
-        if item.owner and item.action != "error":
-            fields = {"title": item.title, "owner": item.owner, **({"due": item.due} if item.due else {})}
-            if row.get("of"):
-                fields["meeting_note"] = f"from the tension: {tension_text(app, lv, path, row['of'])}"[:300]
+        if item.action != "error":
+            fields = {"title": item.title, **({"owner": item.owner} if item.owner else {}),
+                      **({"due": item.due} if item.due else {})}
+            note = item_note(app, lv, path, row.get("of"))
+            if note:
+                fields["meeting_note"] = note
             try:
                 answer["task"] = make_task(app, ctx, lv, path, lv, fields, answer["event"]["id"], None)
             except DataError as exc:
@@ -1053,6 +1086,19 @@ def undo_live(app, ctx, lv: app_data.Level, path: Path, of) -> dict:
                 answer["archived"].append(ref)
         app.data.invalidate(lv)
     return answer
+
+
+def item_note(app, lv: app_data.Level, path: Path, of: str | None) -> str | None:
+    """The meeting note of a task said about an agenda stop: which tension or update it came from (#313: a task from an
+    update read "from the tension"); none for a round."""
+    if not of or ROUND_RE.match(of):
+        return None
+    lines, _ = lines_of(path)
+    if TENSION_RE.match(of) or (STOP_RE.match(of) and of.startswith("t")) or EVENT_ID_RE.match(of):
+        return f"from the tension: {tension_text(app, lv, path, of)}"[:300]
+    if STOP_RE.match(of) and of.startswith("u"):
+        return f"from the update: {tension_text(app, lv, path, of)}"[:300]
+    return None
 
 
 def tension_text(app, lv: app_data.Level, path: Path, of: str) -> str:
@@ -1176,26 +1222,101 @@ def insert_lines(lines: list[str], heading: str, new: list[str], level: int = 2,
     return lines
 
 
+def update_blocks(lines: list[str], updates: list[dict], names: dict[str, str] | None = None) -> list[str]:
+    """Updates said in the room, each under the block of the person whose update it is (#313): after the last line
+    of their `**@handle**` (or `**Name**`) block in the agenda's Updates round, or in a new block for them at its end.
+    An update nobody owns keeps the older form, at the end with who recorded it. A line already there is not added
+    again, so closing twice merges once."""
+    mc = script("meeting_close")
+    lines = list(lines)
+    order: list[str] = []
+    by_person: dict[str, list[str]] = {}
+    loose: list[str] = []
+    for n in sorted(updates, key=lambda n: n["at"]):
+        key = f"@{n['owner']}" if n.get("owner") else (n.get("who") or "")
+        if key:
+            if key not in by_person:
+                order.append(key)
+            by_person.setdefault(key, []).append(f"- {n['text']}")
+        else:
+            loose.append(f"- {n['text']} — @{n['by']}")
+    if by_person and mc.find_section(lines, "Updates") is None:
+        lines = insert_lines(lines, "Updates", ["_"], 3, "Agenda")  # the round, made where it belongs
+        at = next(i for i, line in enumerate(lines) if line.strip() == "_")
+        del lines[at]
+    for key in order:
+        start, end = mc.find_section(lines, "Updates")
+        # a member's block is headed by their handle or by their name on the roster
+        labels = [key] + ([names[key[1:].lower()]] if key.startswith("@") and names and key[1:].lower() in names else [])
+        head = re.compile(r"^\s*(?:\*\*|__)\s*(?:" + "|".join(re.escape(x) for x in labels) + r")\s*(?:\*\*|__)\s*:?\s*$",
+                          re.IGNORECASE)
+        at = next((i for i in range(start, end) if head.match(lines[i])), None)
+        have = {line.strip() for line in lines[start:end]}
+        todo = [line for line in by_person[key] if line.strip() not in have]
+        if not todo:
+            continue
+        if at is None:  # a new block for this person (a guest, or a member with no prepared updates)
+            tail = end
+            while tail > start and not lines[tail - 1].strip():
+                tail -= 1
+            label = key if key.startswith("@") else names.get(key.lower(), key) if names else key
+            lines[tail:tail] = ["", f"**{label}**"] + todo + ([""] if tail < len(lines) and lines[tail].strip() else [])
+            continue
+        last = at  # the block ends at the next bold line, heading or the round's end
+        i = at + 1
+        while i < end and not BOLD_LINE_RE.match(lines[i]) and not lines[i].startswith("#"):
+            if lines[i].strip():
+                last = i
+            i += 1
+        lines[last + 1:last + 1] = todo
+    if loose:
+        found = mc.find_section(lines, "Updates")
+        first = next((i for i in range(*found) if BOLD_LINE_RE.match(lines[i])), None) if found else None
+        if first is None:
+            lines = insert_lines(lines, "Updates", loose, 3, "Agenda")
+        else:  # before the first person's block, so it never reads as theirs
+            at = first
+            while at > found[0] and not lines[at - 1].strip():
+                at -= 1
+            lines[at:at] = ([] if re.match(r"^\s*[-*+]\s", lines[at - 1]) else [""]) + loose
+    return lines
+
+
+def minutes_lines(minutes: list[dict], stops: dict[str, str]) -> list[str]:
+    """The final pass's minutes as Notes: each agenda stop talked about, in bold, and its few lines (#313)."""
+    out: list[str] = []
+    for item in minutes:
+        title = " ".join((stops.get(item["stop"]) or item["stop"]).split())
+        title = re.sub(r"^\d+[.)]\s*", "", title)[:90]
+        out += ([""] if out else []) + [f"**{title}**"] + [f"- {line}" for line in item["summary"]]
+    return out
+
+
 def merged_lines(lines: list[str], live: dict, records: list[str] | None = None,
-                 more_decisions: list[str] | None = None, legacy: dict[str, str] | None = None) -> tuple[list[str], dict]:
-    """The meeting file with the live events in place: notes, decisions, action items (done when a task exists)
-    and the tensions with what they came to (`records`, and an older app's live tensions with their `legacy`
-    outcome)."""
+                 more_decisions: list[str] | None = None, legacy: dict[str, str] | None = None,
+                 stops: dict[str, str] | None = None, names: dict[str, str] | None = None) -> tuple[list[str], dict]:
+    """The meeting file with the live events in place: updates under their person, notes, decisions, action items
+    (done when a task exists) and the tensions with what they came to (`records`, and an older app's live tensions
+    with their `legacy` outcome). With the final pass's minutes, Notes get a short summary per agenda stop instead of
+    the running digest, which stays in the live files (#313); `stops` names each stop for them."""
     legacy = legacy or {}
+    updates = [n for n in live["notes"] if n.get("update")]
+    minutes = minutes_lines(live.get("minutes") or [], stops or {})
+    digest = [] if minutes else [(d["at"], f"[{hhmm(d['at'])}] {d['text']} — live") for d in live.get("digest", [])]
     # in the order they were said, to the second (#310: a sort by the line's text put one minute's lines in A-Z order)
-    updates = [f"- {n['text']} — @{n['by']}" for n in sorted(live["notes"], key=lambda n: n["at"]) if n.get("update")]
     notes = [line for _, line in sorted([(n["at"], f"[{hhmm(n['at'])}] {n['text']} — @{n['by']}")
-                                         for n in live["notes"] if not n.get("update")]
-                                        + [(d["at"], f"[{hhmm(d['at'])}] {d['text']} — live") for d in live.get("digest", [])],
+                                         for n in live["notes"] if not n.get("update")] + digest,
                                         key=lambda pair: pair[0])]
+    if minutes:
+        notes = minutes + ([""] + notes if notes else [])
     decisions = [f"- {d['text']}" for d in live["decisions"]] + [f"- {d}" for d in more_decisions or []]
     actions = [f"- [x] {a['text']} ({a['task']})" if a.get("task") else f"- [ ] {a['text']}" for a in live["actions"]]
     tensions = [f"- {t['text']} — @{t['by']}" + (f" ({', '.join(t['tasks'])})" if t.get("tasks") else "")
                 + (f" → {legacy[t['id']]}" if t["id"] in legacy else "") for t in live["tensions"]]
     tensions += records or []
     out = lines
-    if updates:  # beside the prepared ones, one level with them (#310)
-        out = insert_lines(out, "Updates", updates, 3, "Agenda")
+    if updates:  # beside the prepared ones, under the person whose update it is (#310, #313)
+        out = update_blocks(out, updates, names)
     if tensions:
         out = insert_lines(out, "Tensions", tensions, 3, "Agenda")
     if notes:
@@ -1204,8 +1325,35 @@ def merged_lines(lines: list[str], live: dict, records: list[str] | None = None,
         out = insert_lines(out, "Decisions", decisions)
     if actions:
         out = insert_lines(out, "Action Items", actions)
-    return out, {"notes": len(notes), "updates": len(updates), "decisions": len(live["decisions"]), "actions": len(actions),
-                 "tensions": len(live["tensions"])}
+    return out, {"notes": len([n for n in notes if n.startswith("[")]), "updates": len(updates),
+                 "minutes": len(live.get("minutes") or []), "decisions": len(live["decisions"]),
+                 "actions": len(actions), "tensions": len(live["tensions"])}
+
+
+def with_attendees(lines: list[str], heard: list[dict], names: dict[str, str]) -> list[str]:
+    """`attendees:` of a meeting closed with an empty list gets the people the recording heard (#313): a member by
+    name and handle, a guest by the name heard. A list someone wrote stays as it is."""
+    if not heard or not lines or lines[0].strip() != "---":
+        return lines
+    end = next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), None)
+    if end is None:
+        return lines
+    at = next((i for i in range(1, end) if re.match(r"^attendees:\s*(\[\s*\])?\s*$", lines[i])), None)
+    if at is None or (not lines[at].rstrip().endswith("[]") and at + 1 < end and lines[at + 1].startswith((" ", "-"))):
+        return lines
+    rows, seen = [], set()
+    for h in heard:
+        who = h["who"].strip().lstrip("@")
+        handle = who.lower() if who.lower() in names else None
+        key = (handle or who).lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        name = names.get(handle, handle) if handle else who
+        rows.append(f"  - name: {json.dumps(name, ensure_ascii=False)}")
+        if handle:
+            rows.append(f"    handle: {handle}")
+    return lines[:at] + ["attendees:"] + rows + lines[at + 1:]
 
 
 def tension_list(entries: list[dict], live: dict) -> list[dict]:
@@ -1341,9 +1489,12 @@ def transcripts_at_close(app, lv: app_data.Level, path: Path, live: dict, title:
         out["sessions"] += 1
         out["learned"] = sorted(set(out["learned"]) | set(learned))
         for name, text in got["files"].items():  # a second recording of the meeting continues each person's file
-            files[name] = files[name] + "".join(line + "\n" for line in text.splitlines()[4:]) if name in files else text
+            body = [line for line in text.splitlines() if line.startswith("- [")]
+            files[name] = files[name] + "".join(line + "\n" for line in body) if name in files else text
         out["left_out"] = sorted(set(out["left_out"]) | set(got["left_out"]))
         out["removed"] += got["removed"]
+        out["unmapped_share"] = max(out.get("unmapped_share", 0.0), got.get("unmapped_share", 0.0))
+        out["unreliable"] = out.get("unreliable", False) or got.get("unreliable", False)
     folder = lv.root / "meetings" / "transcripts" / path.stem
     for name, text in files.items():
         folder.mkdir(parents=True, exist_ok=True)
@@ -1385,7 +1536,18 @@ def close(app, ctx, query, body) -> dict:
             ticks.append((t["id"], words))
         else:
             carries.append(t["id"])
-    merged, counts = merged_lines(lines, live, records, more_decisions, legacy)
+    stop_names: dict[str, str] = {e["id"]: e["text"] for e in entries}
+    for i, line in enumerate(lines, start=1):
+        if line.startswith("### "):
+            stop_names[f"r{i}"] = line[4:].strip()
+        elif (text := bullet_text(line)):
+            for c in "uta":
+                stop_names[f"{c}{i}"] = text
+    merged, counts = merged_lines(lines, live, records, more_decisions, legacy, stop_names,
+                                  roster(lv.root) if lv.kind == "hive" else None)
+    if lv.kind == "hive":  # the people the recording heard, and those here in the app, are its attendees (#313)
+        present = (live.get("heard") or []) + [{"who": h} for h in live.get("here") or []]
+        merged = with_attendees(merged, present, roster(lv.root))
     roots = roots_for(app, ctx, lv)
     today = app.data.today().isoformat()
     argv = [str(path), "--home", str(app.home), "--today", today, "--json"]

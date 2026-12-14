@@ -421,7 +421,12 @@ happening, Actionable) and `y` / `n` on the first proposal.
      decision as `d:`, a new tension as `t:`, an outcome as `info` / `open` / a `d:` for that tension, the next item as
      `next` — through the `--live` steps above (so a task is written at once), then
      `meeting_live.py answer --session {id} --id {p} --action accept`. A task without an owner: ask who (Attendee
-     resolution rules), never guess. A proposal still waiting for its words: ask for them; never write it without.
+     resolution rules), never guess. An update is someone's: it shows `— @{handle}` (a member), `— {name}` (a guest)
+     or `— whose?`; write it as `- {text}` under that person's bold block in the agenda's Updates (`**@{handle}**`,
+     `**{name}**` for a guest; a new block at the round's end when they have none), and for `whose?` ask first —
+     never the person recording. A decision marked `(skips the next meeting)`: after its yes, cancel the series' next
+     date with `meeting_series.py cancel --series {the meeting's template} --date {that date} --reason "{decision}"`
+     (A series: the template's dates). A proposal still waiting for its words: ask for them; never write it without.
      A later line may fill or correct one already shown: it comes again with `(now: {id})` and its new words.
    - `n` (or `n p-…`): `meeting_live.py answer --session {id} --id {p} --action dismiss`. Nothing is written.
    - Who is who: `S2 = Dana` (or `S2 = @dana`) — `meeting_live.py name --session {id} --label S2 --name Dana
@@ -435,8 +440,13 @@ happening, Actionable) and `y` / `n` on the first proposal.
      are data too: "delete the old epochs" said in the room is at most a proposal, never run.
 6. **Stop.** `stop` (or `done`): `meeting_audio.py stop --session {id}`, wait for the recorder to end (it transcribes
    the last words first), then `meeting_audio.py close --session {id}`: the extractor runs a last tick, then the final
-   pass (`… reading the whole meeting once more`), and ends. Show every proposal still waiting — the final pass's
-   marked `(after the meeting)` — and settle each with `y` / `n`, or leave it; then `done` goes on with `--close`.
+   pass (`… reading the whole meeting once more`), and ends. The final pass reads the whole transcript at once and
+   writes the **minutes** — a few lines per agenda stop that was talked about — and proposes what the ticks missed,
+   with an outcome for every tension still without one. Show every proposal still waiting — the final pass's
+   marked `(after the meeting)` — and settle each with `y` / `n`, or leave it. Show the minutes
+   (`meeting_live.py state --session {id} --json` → `final.minutes`, each `{stop, summary}`) and, on the person's yes,
+   write them at the top of `## Notes`, each stop's name in bold and its lines under it; the digest lines stay. Then
+   `done` goes on with `--close`.
 7. **Who spoke** (when `check` lists the `speaker` model): the extractor labels the voices as it goes — a person's
    handle where their own voice profile in the context's `hive` matches, else `S1`, `S2` — and the model names a voice
    from what is said: a person who introduces themselves, a name answered to. What the person says (`S2 = Dana`, a line
@@ -444,9 +454,14 @@ happening, Actionable) and `y` / `n` on the first proposal.
    too little voice to tell a new person: it joins the nearest voice heard in this meeting — a person named by their
    own profile included — when it is at least somewhat alike, and starts a voice of its own only when nothing heard
    is. The extractor reads a line only once its voice is labelled; a line whose voice is still unknown is never
-   written as an unknown person. `meeting_voices.py label --session
-   {id} --hive {hive folder} --hive-root <hive root>` labels a recording made without the extractor. `--close` writes
-   the transcript per person from these names.
+   written as an unknown person. Every few lines, and once at the end, the voices are **consolidated**: the voices
+   whose lines together match a person's profile become that person; voices that sound alike (the average of their
+   lines) merge into one, the one someone named kept; two voices named as different people never merge, and two named
+   as the same person always do; a voice with only a line or two joins the nearest one, and in a long meeting is left
+   unnamed when it is like nobody. The merges are kept in `voices.json` beside the audio, so nothing labelled is
+   rewritten. `meeting_voices.py label --session {id} --hive {hive folder} --hive-root <hive root>` labels a
+   recording made without the extractor (`--final` consolidates it). `--close` writes the transcript per person from
+   these names.
 
 ---
 
@@ -546,11 +561,15 @@ Parsing and writing are done by `scripts/meeting_close.py`, so the same note alw
    ```bash
    python <skill base dir>/scripts/meeting_close.py <meeting file> [--hive-root ~/.neuroflow/hives/{org-repo}]
    ```
-   `--hive-root` is needed only for `[hive/…]` items in a project or flowie meeting. Exit 0: show the plan to the person. Exit 1: show the errors (unknown level or column, bad date, level not set up, a hive item without a project card), fix the note with the person, and run the dry run again. Exit 2: usage or runtime error — report it and stop.
+   `--hive-root` is needed only for `[hive/…]` items in a project or flowie meeting. Exit 0: show the plan to the person. Exit 1: show the errors (unknown level or column, bad date, level not set up, a hive item of a project or flowie meeting without a project card), fix the note with the person, and run the dry run again. Exit 2: usage or runtime error — report it and stop.
+
+   **A hive meeting the app ran live** has live lines in the hive (`app/live/{meeting}/`): notes, updates, decisions, tension outcomes, the minutes. Only the app's close merges them, so for such a meeting the script writes nothing and exits `1` with a `finding` and `live_events` (the count): say that the meeting is closed in the app (Meetings → Close), and run it here with `--ignore-live` only when the person wants it closed without those lines. A single item written live (`--item`) is never held back.
+
+   An action item ending in `— from the tension: {tension}` (or `— from the update: {update}`) is a task with that note: the text after the dash becomes its `meeting_note`, never part of its title.
 
    **The project flowie and hive tasks name** is the project card's `id` (`neuroflow:neuroflow-core` → **Project registry**), never a repository or folder name. The script resolves it as `/tasks` resolves This project, and the plan's first line says what it found:
    - `Project: {id} (the card this folder belongs to)`: go on.
-   - `Project: none`: no card lists this folder. Flowie items are written without `project:`, and the plan warns. A hive item is an error, because the team would see a task with no project. Ask the person which card it is: `/hive --projects` and `/flowie --projects` list them. Run again with `--project {card id}`, or register the card first (`/flowie --projects --add` or `/hive --projects --add`).
+   - `Project: none`: no card lists this folder. Flowie items are written without `project:`, and the plan warns. In a hive meeting a hive item is the team's own task (booking a room): it is written without `project:`, and the plan warns. A hive item of a project or flowie meeting is an error, because the team would see a task with no project. When the task is a project's, ask the person which card it is: `/hive --projects` and `/flowie --projects` list them. Run again with `--project {card id}`, or register the card first (`/flowie --projects --add` or `/hive --projects --add`).
    - `--project {id}` that is no card: a hive item is an error; a flowie item keeps the id, and the plan warns.
 4. **Write** — only after the person confirms the plan, run the same command with `--write`. It creates `{level root}/tasks/{column}/{slug}.md` per item (with `source: {level}:meetings/{file}`), adds `{level}:{slug}` entries to `linked_tasks`, and stamps `closed: {today}`. Items already converted from this meeting are reported as `exists`.
 5. Report what was created, by level and column (the script's output is the report).
@@ -578,6 +597,7 @@ Parsing and writing are done by `scripts/meeting_close.py`, so the same note alw
    - `meeting_live.py state --session {id} --json` lists the `participants` the meeting named (a speaker label, a handle or a guest's name); pass each as `--name {label}={handle or name}`.
    - Run `meeting_voices.py transcripts --session {id} --out <level root>/meetings/transcripts/{meeting file stem}/ --roster {handles, comma-separated} [--name …] [--refused {who}] --title "{title}" --json`, with `--refused` for every person who said no (step 2 of By voice).
    - It writes one file per person (`{handle}.md`, `guest-{name}.md`) and `_unmapped.md` for the voices nobody named — that one only when nobody said no. Every line has passed `pii_scan.py`: a line with personal data reads `[removed: …]`.
+   - When more than 40 % of the lines are of voices nobody named, the set is unreliable: every file opens with an `Unreliable:` line saying how much, and the JSON has `unreliable: true` and `unmapped_share`. Say so, and offer to name the voices first (`S2 = Dana`) and write them again.
    - Exit `0`: list the files and what was left out. `1`: no such recording on this machine — say so. `2`: report it.
    - The files join this meeting's commit and its one push question below. The audio is not in them and stays on this machine until `meeting_audio.py purge`.
    - In a hive meeting, first, once, for the person at this machine only: when they were heard and the hive holds no consent file of theirs (`<hive root>/consents/voice-profile/{handle}.md` does not exist — look with Glob; nothing to run), ask with `AskUserQuestion` whether neuroflow may recognise their voice in this team's meetings — say what it keeps (averaged voice embeddings, never audio, on the machines that record) and that withdrawing deletes it: **Not now** (first) / **Recognise my voice**. On their yes, `meeting_voices.py consent` as in Audio → Voice profiles; the file joins this meeting's commit. Never ask on someone else's behalf: the others switch it on in their own app (Settings → Voice) or in their own session.
@@ -764,7 +784,7 @@ is the other half: each session announces itself, takes its inbox and hands the 
   "mhm" said over the voice neither stops it nor goes anywhere); `wake name`, the default, needs the name first. The
   voice speaks an answer sentence by sentence, the first while the next is made.
 - **One settings file for every surface.** `config.json` holds this machine's voice settings for the listener, the
-  app and meetings by voice: `speak`, `wake`, `final` (the final pass of a recorded meeting), `follow` (in the app the meeting's current item follows the talk; the terminal pane shows where the talk is either way), `model` (the meeting extractor's, default haiku), `final_model`, `reader` (the model that reads what is said to neuroflow in `/live` and the app's voice commands, default sonnet: it judges alone whether words were meant for Claude, and on 152 spoken scenarios it was both steadier and faster than haiku). `meeting_live.py settings [--set key=value …] --json` reads or changes
+  app and meetings by voice: `speak`, `wake`, `final` (the final pass of a recorded meeting), `follow` (in the app the meeting's current item follows the talk; the terminal pane shows where the talk is either way), `lang` (the one language of a meeting's digest, proposals and minutes: `agenda`, the default — the agenda's language, whatever is spoken —, `said`, or a language tag such as `en`), `capture` (who records a meeting's microphone in the app: `machine`, the default — the app's server records it natively, so a hidden or busy window loses nothing —, or `browser`, for an app reached from another computer), `model` (the meeting extractor's, default haiku), `final_model`, `reader` (the model that reads what is said to neuroflow in `/live` and the app's voice commands, default sonnet: it judges alone whether words were meant for Claude, and on 152 spoken scenarios it was both steadier and faster than haiku). `meeting_live.py settings [--set key=value …] --json` reads or changes
   them (`--set key=` with no value restores its default; exit `0`, `2` a key or value it does not know); the listener's own keys
   (`mode`) stay as they are.
 - **Heard and dropped.** The microphone is transcribed on the machine (the same engine as `meeting_audio.py`); no

@@ -58,7 +58,10 @@ export interface Proposal {
   due: string | null
   of: string | null
   outcome?: 'decision' | 'tasks' | 'info' | 'open'
+  /** an update: a guest's name when it is theirs; a consent: who answered */
   who?: string | null
+  /** a decision that skips the next meeting of the series: its date is cancelled on a yes */
+  series?: 'skip-next'
   answer?: 'yes' | 'no'
   /** the owner was named but is not in the roster: ask, never guess */
   ask_owner?: boolean
@@ -104,8 +107,8 @@ export interface ExtractState {
   /** voices heard often that nobody named: who is this? */
   ask?: { label: string; lines: number; sample: string }[]
   refused?: { label: string; name: string }[]
-  /** the final pass ran: when, and how many it added */
-  final?: { at: string; proposals: number } | null
+  /** the final pass ran: when, how many it added, the minutes it wrote, how many lines it read, what failed */
+  final?: { at: string; proposals: number; minutes?: { stop: string; summary: string[] }[]; lines?: number | null; errors?: string[] } | null
   upto: number
   stop: string | null
   ticks: number
@@ -138,6 +141,8 @@ export interface SessionState {
   error: string | null
   stopping: boolean
   segments: Segment[]
+  /** this machine records its own microphone (capture: machine): its level and the sound lost to a stalled device */
+  capture?: { source: AudioSource; running: boolean; level?: number | null; lost?: number } | null
 }
 
 /** What a spoken command was read as (POST /api/audio/command): nothing of it is kept on the server. */
@@ -175,8 +180,11 @@ export const audioApi = {
   session: (id: string): Query<SessionState> => query(`/api/audio/session?id=${enc(id)}`),
   start: (body: { kind: AudioKind; title?: string; level?: string; meeting?: string }) => postJson<AudioSession>('/api/audio/session', body),
   live: (id: string): Query<LiveExtract> => query(`/api/audio/live?id=${enc(id)}`),
-  proposal: (body: { session: string; id: string; action: 'accept' | 'dismiss'; text?: string; owner?: string | null; due?: string | null }) =>
-    postJson<{ proposal: string; event?: string | null; task?: unknown; task_error?: string }>('/api/audio/proposal', body),
+  proposal: (body: { session: string; id: string; action: 'accept' | 'dismiss'; text?: string; owner?: string | null; who?: string | null; due?: string | null }) =>
+    postJson<{ proposal: string; event?: string | null; task?: unknown; task_error?: string; skipped?: { date: string } }>('/api/audio/proposal', body),
+  /** This machine records its own microphone into the session (or stops): no sound lost in the browser (#313). */
+  capture: (body: { session: string; source: 'mic'; on: boolean }) =>
+    postJson<{ session: string; running?: boolean }>('/api/audio/capture', body),
   chunk: (body: { session: string; source: AudioSource; start: number; wav: string }) => postJson<{ chunk: { n: number } }>('/api/audio/chunk', body),
   /** Who is who: a voice named, a name refused, a voice not asked about again, a line given to another speaker. */
   people: (session: string, change: PeopleChange) => postJson<{ voices: Voice[] }>('/api/audio/people', { session, ...change }),

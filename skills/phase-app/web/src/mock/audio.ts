@@ -33,8 +33,10 @@ const MEETING_SCRIPT: { digest: string; proposal?: Record<string, unknown> }[] =
 ]
 /** Who speaks each line of the script: Ana introduces herself; the second voice never says who it is. */
 const SPEAKERS = ['S1', 'S2', 'S2', 'S1', 'S2']
-const VOICE_DEFAULTS = { speak: 'on', wake: 'name', final: 'on', follow: 'on', model: 'haiku', final_model: 'sonnet', reader: 'sonnet' }
-const VOICE_CHOICES: Record<string, string[]> = { speak: ['on', 'off'], wake: ['name', 'context'], final: ['on', 'off'], follow: ['on', 'off'] }
+// capture: the server's default is this machine; the mock has no microphone of its own, so its windows record in the
+// browser (POST /api/audio/capture answers 409, as a machine without one does)
+const VOICE_DEFAULTS = { speak: 'on', wake: 'name', final: 'on', follow: 'on', model: 'haiku', final_model: 'sonnet', reader: 'sonnet', lang: 'agenda', capture: 'browser' }
+const VOICE_CHOICES: Record<string, string[]> = { speak: ['on', 'off'], wake: ['name', 'context'], final: ['on', 'off'], follow: ['on', 'off'], capture: ['machine', 'browser'] }
 
 interface MockSession {
   id: string
@@ -299,6 +301,10 @@ export class AudioMock {
         const text = typeof data['text'] === 'string' && data['text'].trim() ? data['text'].trim() : String(p['text'])
         if (!text.trim() && p['kind'] !== 'next') return { status: 400, json: { error: 'say what it should be first: the proposal has no text yet', finding: 'missing-text' } }
         const owner = typeof data['owner'] === 'string' && data['owner'] ? data['owner'] : null
+        const who = typeof data['who'] === 'string' && data['who'].trim() ? data['who'].trim() : null
+        if (p['kind'] === 'update' && !owner && !who && !p['owner'] && !p['who']) {
+          return { status: 400, json: { error: "whose update is it? pick the person (or type a guest's name) first", finding: 'missing-owner' } }
+        }
         const due = typeof data['due'] === 'string' && data['due'] ? data['due'] : null
         const line = p['kind'] === 'task' ? `${text}${owner ? ` → @${owner}` : ''}${due ? ` due:${due}` : ''}` : text
         const kind = p['kind'] === 'task' ? 'action' : p['kind'] === 'decision' ? 'decision' : 'note'
@@ -309,6 +315,8 @@ export class AudioMock {
         p['event'] = body.event?.id ?? null
         return ok({ proposal: p['id'], event: body.event?.id ?? null, ...(body.task ? { task: body.task } : {}), ...(body.task_error ? { task_error: body.task_error } : {}) })
       }
+      case 'POST /api/audio/capture':
+        return { status: 409, json: { error: 'this machine cannot record its mic here: the mock has no microphone', finding: 'no-capture' } }
       case 'POST /api/audio/stop': {
         const id = String(data['session'] ?? '')
         if (!ID_RE.test(id)) return err(400, `not a session id: '${id}'`)

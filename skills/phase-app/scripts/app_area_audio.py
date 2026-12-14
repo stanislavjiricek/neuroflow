@@ -12,6 +12,9 @@ The audio never leaves this machine: every chunk goes through meeting_audio.py (
                                            the transcriber wakes
     GET  /api/audio/session?id=            the session, its chunks and its transcript so far, and the transcriber's
                                            state (`busy`, `behind`: chunks waiting, `error`)
+    POST /api/audio/capture                {session, source: mic, on: true|false} this machine records its own
+                                           microphone into the session (meeting_audio.record, in the server), so a
+                                           browser that drops sound loses nothing (#313); 409 when it cannot here
     POST /api/audio/stop                   {session} the session is closed once its last chunk is transcribed
     POST /api/audio/consent                {session, who, how: tap|voice|recording-start, answer: yes|no} each person's
                                            own answer, kept in session.json (the person running this window answers
@@ -43,6 +46,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
+import app_data  # noqa: E402
 from app_data import DataError, script  # noqa: E402
 
 MAX_CHUNK_S = 20.0
@@ -155,6 +159,7 @@ class Transcriber:
                     worked = self.run_one(sid) or worked
                 if sid in self.stops and not self.behind(sid):
                     if sid in _meetings:
+                        self.label(sid, final=True)  # the meeting's voices made whole once more, before the final pass
                         extracting(self.app).final(sid)
                     ma().close_session(sid, self.app.home)
                     self.stops.discard(sid)
@@ -202,7 +207,7 @@ class Transcriber:
                 self.busy = None
 
 
-    def label(self, sid: str) -> int:
+    def label(self, sid: str, final: bool = False) -> int:
         """Who spoke in what was just transcribed — a meeting recording, with the speaker model installed: a person's
         handle when their own voice profile (with their consent file in the hive) matches, else S1, S2. A person named
         by their profile is announced as heard. Never fails the transcription: without the model the transcript has no
@@ -218,12 +223,19 @@ class Transcriber:
         if self.embedder is False:
             return 0
         try:
-            rows = voices.label_session(sid, self.app.home, embedder=self.embedder, profiles=self.profiles_for(sid))
+            rows = voices.label_session(sid, self.app.home, embedder=self.embedder, profiles=self.profiles_for(sid),
+                                        final=final)
         except (voices.Finding, voices.UsageError, ma().Finding, ma().UsageError, OSError, RuntimeError, ValueError):
             return 0
         for row in rows:
             if row.get("profile"):
                 heard(self.app, sid, row["label"], "voice-profile")
+        try:  # a voice whose lines together match a person's profile is that person (voices.json)
+            for handle in {v for v in voices.merges_of(ma().audio_dir(self.app.home) / sid).values()
+                           if isinstance(v, str) and not re.match(r"^S[0-9]{1,3}$", v)}:
+                heard(self.app, sid, handle, "voice-profile")
+        except (OSError, ValueError):
+            pass
         return len(rows)
 
     def profiles_for(self, sid: str) -> dict:
@@ -239,6 +251,61 @@ class Transcriber:
             got = {}
         self.profiles[info.get("level", "")] = (time.monotonic(), got)
         return got
+
+
+# ── this machine records its own microphone (the app's `capture: machine`) ───────────────────────
+
+_captures: dict[str, dict] = {}  # session id -> {thread, source, result, started}
+CAPTURE_START_S = 1.5  # a capture that fails at once (no device, no permission) is reported to the window that asked
+RECORD = None  # meeting_audio.record, or a fake in the tests
+
+
+def capture_start(app, sid: str, source: str = "mic") -> dict:
+    """Record this machine's `source` into the session in a thread of the server (meeting_audio.record): each chunk
+    wakes the transcriber, a stalled device never shifts the times. Raises DataError 409 when it cannot record here."""
+    m = ma()
+    if sid in _captures and _captures[sid]["thread"].is_alive():
+        return {"session": sid, "capture": "machine", "source": _captures[sid]["source"], "running": True}
+    box: dict = {"result": None, "error": None}
+
+    def work() -> None:
+        try:
+            box["result"] = (RECORD or m.record)(sid, [source], None, app.home, out=_Null(),
+                                                 on_chunk=lambda _s, _row: transcriber(app).poke())
+        except Exception as exc:  # noqa: BLE001 — reported to the window, which records in the browser instead
+            box["error"] = str(exc)
+    thread = threading.Thread(target=work, name=f"nf-app-capture-{sid[-8:]}", daemon=True)
+    _captures[sid] = {"thread": thread, "source": source, "box": box, "started": time.monotonic()}
+    thread.start()
+    thread.join(CAPTURE_START_S)
+    if not thread.is_alive():
+        _captures.pop(sid, None)
+        errors = box["error"] or "; ".join((box["result"] or {}).get("errors") or []) or "the recording ended at once"
+        raise DataError(409, f"this machine cannot record its {source} here: {errors}", "no-capture")
+    return {"session": sid, "capture": "machine", "source": source, "running": True}
+
+
+def capture_stop(app, sid: str, wait: float = 8.0) -> dict | None:
+    """Stop this machine's recording of the session and wait for its last chunk; None when none runs."""
+    cap = _captures.pop(sid, None)
+    if cap is None:
+        return None
+    try:
+        ma().stop_session(sid, app.home)
+    except (ma().UsageError, ma().Finding, OSError):
+        pass
+    cap["thread"].join(wait)
+    result = cap["box"].get("result") or {}
+    return {"source": cap["source"], "lost": (result.get("lost") or {}).get(cap["source"], 0.0),
+            "errors": result.get("errors") or ([cap["box"]["error"]] if cap["box"].get("error") else [])}
+
+
+class _Null:
+    def write(self, _text) -> int:
+        return 0
+
+    def flush(self) -> None:
+        pass
 
 
 def heard(app, sid: str, who: str, how: str) -> None:
@@ -317,7 +384,8 @@ class Extracting:
     def context(self, sid: str) -> dict:
         """The meeting as the tick sends it: title, date, today, the roster (handle and name), the agenda stops, the
         item the room is on, and how neuroflow is addressed (this machine's `wake` setting, read each tick)."""
-        return {**self.meeting_context(sid), "addressing": ml().settings(self.app.home)["wake"]}
+        conf = ml().settings(self.app.home)
+        return {**self.meeting_context(sid), "addressing": conf["wake"], "lang": conf["lang"]}
 
     def meeting_context(self, sid: str, info: dict | None = None) -> dict:
         hit = self.cache.get(sid)
@@ -416,10 +484,11 @@ class Extracting:
                 # asked, so the pass knows the roster and the agenda (owners and outcomes are checked against them)
                 info = m.read_json(folder / "session.json", {})
                 context = ({**self.meeting_context(sid, {"ctx": ctx, "level": info["level"], "file": info["meeting"]}),
-                            "addressing": lib.settings(self.app.home)["wake"]}
+                            "addressing": lib.settings(self.app.home)["wake"], "lang": lib.settings(self.app.home)["lang"]}
                            if ctx is not None and info.get("kind") == "meeting" and info.get("level") and info.get("meeting") else {})
         except Exception:  # noqa: BLE001 — without the meeting's context the pass still reads the lines
             context = {}
+        window = (_meetings.get(sid) or {}).get("ctx") or ctx  # the window that recorded it, or the one that asked
         self.finalizing.add(sid)
         self.app.hub.publish({"type": "audio", "session": sid, "finalizing": True})
 
@@ -437,10 +506,32 @@ class Extracting:
             finally:
                 session.close()
                 self.finalizing.discard(sid)
+            if row and row.get("minutes"):
+                self.minutes(sid, row["minutes"], window)
             self.app.hub.publish({"type": "audio", "session": sid, "final": len((row or {}).get("proposals") or []),
-                                  **({"error": f"final pass: {error}"} if error else {})})
+                                  **({"minutes": len(row["minutes"])} if row and row.get("minutes") else {}),
+                                  **({"error": f"final pass: {error}"} if error else {}),
+                                  **({"warning": "final pass: " + "; ".join(row["errors"])} if row and row.get("errors") else {})})
         threading.Thread(target=work, name="nf-app-final", daemon=True).start()
         return True
+
+
+    def minutes(self, sid: str, items: list[dict], ctx) -> None:
+        """The final pass's minutes as one live event of the person recording, so the meeting's close writes them
+        into Notes on any machine (#313); nothing when the meeting was closed meanwhile."""
+        m, meetings = ma(), mt()
+        info = m.read_json(m.audio_dir(self.app.home) / sid / "session.json", {})
+        if info.get("kind") != "meeting" or not info.get("level") or not info.get("meeting") or ctx is None:
+            return
+        try:
+            lv = meetings.level_of(self.app, ctx, info["level"])
+            path = meetings.meeting_path(lv, info["meeting"])
+            if meetings.frontmatter(app_data.read_text(path) or "").get("closed"):
+                return
+            meetings.append_live(self.app, lv, path, {"v": 1, "at": meetings.utc_iso(self.app), "kind": "minutes",
+                                                      "items": meetings.minutes_items(items)})
+        except (DataError, KeyError, OSError):
+            pass  # no handle or no clone: the minutes stay in the recording's own files
 
 
 _extracting: dict[int, Extracting] = {}
@@ -540,8 +631,14 @@ def get_session(app, ctx, query, body) -> dict:
     chunks = m.read_jsonl(path / "chunks.jsonl")
     done = set(m.read_json(path / "state.json", {"done": []}).get("done", []))
     err = t.errors.get(sid)
+    cap = _captures.get(sid)
+    live = m.read_json(m.live_path(app.home), {}) if cap else {}
+    capture = ({"source": cap["source"], "running": cap["thread"].is_alive(),
+                "level": (live.get("levels") or {}).get(cap["source"]), "lost": (live.get("lost") or {}).get(cap["source"], 0)}
+               if cap and live.get("session") == sid else {"source": cap["source"], "running": cap["thread"].is_alive()}
+               if cap else None)
     return {"session": info, "chunks": len(chunks), "behind": len([c for c in chunks if c.get("n") not in done]),
-            "busy": t.busy == sid, "error": err[1] if err else None, "stopping": sid in t.stops,
+            "busy": t.busy == sid, "error": err[1] if err else None, "stopping": sid in t.stops, "capture": capture,
             "segments": m.segments(sid, app.home)[-500:]}
 
 
@@ -575,6 +672,7 @@ def end_meeting(app, level: str, file: str) -> list[str]:
     for sid, info in list(_meetings.items()):
         if info.get("level") == level and info.get("file") == file:
             info["closed"] = True
+            capture_stop(app, sid)  # this machine's own recording of it ends too
             transcriber(app).stops.add(sid)
             out.append(sid)
     if out:
@@ -592,10 +690,31 @@ def post_stop(app, ctx, query, body) -> dict:
         raise DataError(400, str(exc)) from exc
     except m.Finding as exc:
         raise DataError(404, str(exc)) from exc
+    captured = capture_stop(app, sid)  # this machine's recording first: its last chunk is still transcribed
     t = transcriber(app)
     t.stops.add(sid)
     t.poke()
-    return {"session": sid, "stopping": True}
+    return {"session": sid, "stopping": True, **({"capture": captured} if captured else {})}
+
+
+def post_capture(app, ctx, query, body) -> dict:
+    """This machine records its own microphone into a session (`on`), or stops (`on: false`)."""
+    private(ctx)
+    m = ma()
+    sid, source = body.get("session"), body.get("source") or "mic"
+    if source != "mic":
+        raise DataError(400, "this machine records its microphone (source mic); a call's sound comes from the browser")
+    try:
+        _, info = m.load_session(sid, app.home)
+    except m.UsageError as exc:
+        raise DataError(400, str(exc)) from exc
+    except m.Finding as exc:
+        raise DataError(404, str(exc)) from exc
+    if info.get("closed"):
+        raise DataError(409, "that recording is closed")
+    if body.get("on") is False:
+        return {"session": sid, "capture": capture_stop(app, sid)}
+    return capture_start(app, sid, source)
 
 
 def post_consent(app, ctx, query, body) -> dict:
@@ -696,19 +815,56 @@ def post_proposal(app, ctx, query, body) -> dict:
     else:
         req = {**base, "kind": PROPOSAL_LIVE[kind], "text": text, **({"of": p["of"]} if p.get("of") and kind != "tension" else {}),
                **({"update": True} if kind == "update" else {})}
+        if kind == "update":  # someone's update, under their block: never the recorder's by default (#313)
+            owner = body.get("owner", p.get("owner"))
+            who = body.get("who", p.get("who"))
+            if isinstance(owner, str) and owner.strip():
+                req["owner"] = owner.strip().lstrip("@")
+            elif isinstance(who, str) and who.strip():
+                req["who"] = who.strip()
+            else:
+                raise DataError(400, "whose update is it? pick the person (or type a guest's name) first", "missing-owner")
     answer = meetings.live_append(app, ctx, {}, req)
     event = (answer.get("event") or {}).get("id") or (answer.get("tension") or {}).get("id")
     lib.answer(path, pid, "accept", me, event)
+    skipped = None
+    if kind == "decision" and p.get("series") == "skip-next":  # the group skips the next meeting: its date is cancelled
+        skipped = skip_next(app, ctx, info, text)
     if kind == "consent":
         info.setdefault("consent", []).append({"who": req["who"], "how": "voice", "answer": req["text"],
                                                "at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(), "recorded_by": me})
         m.write_json(path / "session.json", info)
     app.hub.publish({"type": "audio", "session": sid, "answered": pid})
-    out = {"proposal": pid, "event": event}
+    out = {"proposal": pid, "event": event, **({"skipped": skipped} if skipped else {})}
     for name in ("task", "task_error", "tension"):
         if name in answer:
             out[name] = answer[name]
     return out
+
+
+def skip_next(app, ctx, info: dict, reason: str) -> dict | None:
+    """A decision to skip the next meeting of this meeting's series: that date is cancelled (meeting_series.py cancel,
+    the same as the meeting's Cancel), with the decision as the reason. None when the meeting is no series' date or
+    no next date is found; the decision stays written either way."""
+    meetings = mt()
+    try:
+        lv = meetings.level_of(app, ctx, info["level"])
+        path = meetings.meeting_path(lv, info["meeting"])
+        fm = meetings.frontmatter(app_data.read_text(path) or "")
+        series = meetings.series_of_meeting(lv, fm)
+        if not series:
+            return None
+        msr = script("meeting_series")
+        after = (datetime.fromisoformat(str(fm.get("date"))[:10]) + timedelta(days=1)).date()
+        dates = [o for o in msr.occurrences(lv.root, after, after + timedelta(days=62)).get("occurrences", [])
+                 if o.get("series") == series and not o.get("cancelled")]
+        if not dates:
+            return None
+        nxt = min(dates, key=lambda o: o["date"])
+        return meetings.occurrence_write(app, ctx, {}, {"level": lv.key, "series": series, "date": nxt["date"],
+                                                         "action": "cancel", "reason": reason[:200]}) | {"date": nxt["date"]}
+    except (DataError, KeyError, ValueError, TypeError, OSError):
+        return None
 
 
 def post_people(app, ctx, query, body) -> dict:
@@ -1094,6 +1250,7 @@ ROUTES = {
     ("POST", "/api/audio/chunk"): post_chunk,
     ("GET", "/api/audio/session"): get_session,
     ("POST", "/api/audio/stop"): post_stop,
+    ("POST", "/api/audio/capture"): post_capture,
     ("POST", "/api/audio/consent"): post_consent,
     ("GET", "/api/audio/live"): get_live,
     ("POST", "/api/audio/proposal"): post_proposal,

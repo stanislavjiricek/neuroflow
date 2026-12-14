@@ -19,6 +19,10 @@ export interface VoiceSettings {
   model: string
   final_model: string
   reader: string
+  /** the one language of a meeting's notes and proposals: the agenda's, as said, or a language tag (en, cs) */
+  lang: string
+  /** who records the microphone: this machine (the app's server: nothing lost when the browser stalls) or the browser */
+  capture: 'machine' | 'browser'
 }
 
 export interface VoiceProfiles {
@@ -26,7 +30,7 @@ export interface VoiceProfiles {
   hives: { level: string; name: string; on: boolean; profile: boolean; at?: string | null }[]
 }
 
-export const VOICE_DEFAULTS: VoiceSettings = { speak: 'on', wake: 'name', final: 'on', follow: 'on', model: 'haiku', final_model: 'sonnet', reader: 'sonnet' }
+export const VOICE_DEFAULTS: VoiceSettings = { speak: 'on', wake: 'name', final: 'on', follow: 'on', model: 'haiku', final_model: 'sonnet', reader: 'sonnet', lang: 'agenda', capture: 'machine' }
 
 export const voiceSettings = (): Query<{ settings: VoiceSettings }> => query('/api/voice/settings')
 export const voiceProfiles = (): Query<VoiceProfiles> => query('/api/voice/profiles')

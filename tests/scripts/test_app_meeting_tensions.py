@@ -115,7 +115,7 @@ class MeetingTensionsTest(unittest.TestCase):
         self.assertEqual(self.detail()["people"], [{"handle": "ana", "name": "Ana Example"},
                                                    {"handle": "vlasta", "name": "Vlasta Example"}])
 
-    def test_an_action_with_an_owner_is_a_hive_inbox_task_at_once(self) -> None:
+    def test_an_action_is_a_hive_inbox_task_at_once(self) -> None:
         live = lambda **b: self.post("/api/meetings/live", {"level": HIVE, "file": TEST, **b})
         self.assertEqual(live(kind="join")[0], 200)
         status, said = live(kind="action", text="Check the coffee supply → @vlasta due:2026-12-05")
@@ -125,11 +125,14 @@ class MeetingTensionsTest(unittest.TestCase):
         for line in ("owner: vlasta", "due: 2026-12-05", f"source: hive:meetings/{TEST}"):
             self.assertIn(line, text)
         status, said = live(kind="action", text="Somebody should tidy up")
-        self.assertNotIn("task", said, "no owner: the person picks one (Make a task)")
+        self.assertEqual(said["task"]["ref"], "hive:somebody-should-tidy-up",
+                         "#312: without an owner too — the team's task in the inbox, where its owner takes it")
+        self.assertNotIn("owner:", (self.hive / "tasks" / "inbox" / "somebody-should-tidy-up.md").read_text(encoding="utf-8"))
         status, said = live(kind="action", text="Wrong date → @ana due:soon")
         self.assertIn("YYYY-MM-DD", said["task_error"])
         state = self.client.get(f"/api/meetings/live?level={HIVE}&file={TEST}")[1]
-        self.assertEqual([a.get("task") for a in state["actions"]], ["hive:check-the-coffee-supply", None, None])
+        self.assertEqual([a.get("task") for a in state["actions"]],
+                         ["hive:check-the-coffee-supply", "hive:somebody-should-tidy-up", None])
         self.assertFalse(any((self.world["project"] / ".neuroflow" / "tasks").rglob("check-the-coffee*")),
                          "#290: nothing from a hive meeting on the project board")
 

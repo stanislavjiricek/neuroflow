@@ -2,6 +2,11 @@
 // (getDisplayMedia), each through the capture worklet into its own Chunker (lib/audio.ts), never mixed. Each chunk
 // is POSTed in order with retries; the server keeps it on this machine and transcribes it at once. The state is a set
 // of signals the live view draws.
+//
+// The microphone of a meeting is recorded by this machine itself when it can (`capture: machine`, POST
+// /api/audio/capture): the app's server reads it natively, so a browser that stops handing the sound over (a hidden
+// window, a busy or power-saving machine) loses nothing (#313: 3.5 minutes of one meeting were lost that way). A
+// browser recording says what it lost, and how far behind the clock its sound arrives, while it records.
 
 import { signal } from '@preact/signals'
 import { HttpError, describeError } from '../../api/client'
@@ -35,6 +40,14 @@ export const rec = {
   error: signal<string | null>(null),
   /** `level|file` of the meeting this window records, or null */
   meeting: signal<string | null>(null),
+  /** the microphone is recorded by this machine (the app's server), not by this browser */
+  machine: signal(false),
+  /** why this machine could not record it (the browser does instead), or null */
+  machineNote: signal<string | null>(null),
+  /** seconds of sound the browser never handed over (filled with silence, so the times stay true) */
+  lost: signal(0),
+  /** how far behind the clock the browser's sound arrives, in seconds */
+  late: signal(0),
 }
 
 interface Capture {
@@ -48,6 +61,15 @@ let pumping = false
 let meterTimer = 0
 
 const WORKLET = new URL('../../lib/pcm-worklet.js', import.meta.url)
+
+/** This machine's own recording, as the server reports it (GET /api/audio/session → capture): its meter and the
+ * seconds a stalled device lost. */
+export function machineCapture(capture: { running?: boolean; level?: number | null; lost?: number } | null | undefined): void {
+  if (!rec.machine.value || !capture) return
+  const level = typeof capture.level === 'number' ? capture.level : -180
+  setSource('mic', { on: capture.running !== false, level, speaking: level > -45 })
+  rec.lost.value = Math.round((capture.lost ?? 0) * 10) / 10
+}
 
 function setSource(source: AudioSource, patch: Partial<SourceState>): void {
   rec.sources.value = { ...rec.sources.value, [source]: { ...rec.sources.value[source], ...patch } }
@@ -91,7 +113,11 @@ async function openSource(source: AudioSource, offset: number): Promise<Capture>
   input.connect(node)
   node.connect(mute).connect(ctx.destination) // pulled by the graph, heard by nobody
   const chunker = new Chunker(chunk => enqueue(source, chunk), offset)
-  node.port.onmessage = (event: MessageEvent<Float32Array>) => chunker.feed(toRate16k(event.data, ctx.sampleRate))
+  node.port.onmessage = (event: MessageEvent<Float32Array | { lost: number; empty: number }>) => {
+    const data = event.data
+    if (data instanceof Float32Array) chunker.feed(toRate16k(data, ctx.sampleRate))
+    else if (data && typeof data === 'object') rec.lost.value = Math.round((data.lost + data.empty) * 10) / 10
+  }
   const stop = () => {
     node.port.onmessage = null
     chunker.flush()
@@ -172,9 +198,13 @@ function endClosed(): void {
 function startMeters(): void {
   window.clearInterval(meterTimer)
   meterTimer = window.setInterval(() => {
+    const now = (Date.now() - rec.started.value) / 1000
+    let late = 0
     for (const [source, cap] of captures) {
       setSource(source, { level: cap.chunker.level, speaking: cap.chunker.speaking })
+      late = Math.max(late, now - cap.chunker.time)
     }
+    rec.late.value = Math.max(0, Math.round(late))
   }, 100)
 }
 
@@ -203,13 +233,17 @@ export function dropSource(source: AudioSource): void {
   setSource(source, { on: false, speaking: false, level: -180 })
 }
 
-export async function startRecording(opts: { kind: AudioKind; title: string; sources: AudioSource[]; permission?: boolean; level?: string; meeting?: string }): Promise<boolean> {
+export async function startRecording(opts: { kind: AudioKind; title: string; sources: AudioSource[]; permission?: boolean; level?: string; meeting?: string; capture?: 'machine' | 'browser' }): Promise<boolean> {
   if (rec.state.value === 'starting' || rec.state.value === 'recording') return false
   rec.state.value = 'starting'
   rec.error.value = null
   rec.sent.value = 0
   rec.latencies.value = []
   rec.sources.value = { mic: OFF, device: OFF }
+  rec.machine.value = false
+  rec.machineNote.value = null
+  rec.lost.value = 0
+  rec.late.value = 0
   try {
     const session = await audioApi.start({ kind: opts.kind, ...(opts.title ? { title: opts.title } : {}), ...(opts.level ? { level: opts.level } : {}), ...(opts.meeting ? { meeting: opts.meeting } : {}) })
     rec.meeting.value = opts.meeting && opts.level ? `${opts.level}|${opts.meeting}` : null
@@ -221,8 +255,20 @@ export async function startRecording(opts: { kind: AudioKind; title: string; sou
     rec.error.value = `Could not start: ${describeError(error)}`
     return false
   }
-  for (const source of opts.sources) await addSource(source)
-  if (![...captures.keys()].length) {
+  for (const source of opts.sources) {
+    if (source === 'mic' && opts.capture === 'machine') {
+      try { // this machine records its own microphone: nothing is lost when this window is hidden or busy
+        await audioApi.capture({ session: rec.session.value!, source: 'mic', on: true })
+        rec.machine.value = true
+        setSource('mic', { on: true, error: null })
+        continue
+      } catch (error) {
+        rec.machineNote.value = `This machine could not record its microphone (${describeError(error)}): this browser records it instead.`
+      }
+    }
+    await addSource(source)
+  }
+  if (![...captures.keys()].length && !rec.machine.value) {
     rec.error.value = 'No sound source could be opened.'
     await audioApi.stop(rec.session.value!).catch(() => undefined)
     rec.state.value = 'idle'
@@ -240,7 +286,9 @@ export async function stopRecording(): Promise<void> {
   for (const source of [...captures.keys()]) dropSource(source) // each flushes its last chunk into the queue
   while (queue.length || pumping) await new Promise(resolve => setTimeout(resolve, 50))
   const sid = rec.session.value
+  // the stop also ends this machine's own recording of the microphone, after its last words
   if (sid) await audioApi.stop(sid).catch(error => { rec.error.value = `Could not stop: ${describeError(error)}` })
+  if (rec.machine.value) setSource('mic', { on: false, speaking: false, level: -180 })
   rec.state.value = 'done'
 }
 

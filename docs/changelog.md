@@ -6,6 +6,24 @@ title: Changelog
 
 Every neuroflow release, newest first. The README on GitHub shows only the newest one.
 
+## 0.2.47
+
+**In short:** a recorded team meeting comes out whole: this machine records the microphone itself, so no minutes are lost when the window is hidden, and the final pass writes minutes with an outcome for every tension, each update under its person and one language throughout.
+**Try:** `/neuroflow:app`, record a team meeting in the Voice panel, and look at its Notes and Updates after the close.
+
+- **Nothing lost when the window is hidden** — a 43-minute test meeting lost about 3.5 minutes of sound, up to a third of the tension round, because the browser stopped handing it over; the app's server now records the meeting's microphone itself (Settings → Voice → Record with: this machine), and a browser recording fills what it lost with silence, so the times stay true, and says how much ([meetings by voice](commands/meeting.md))
+- **Minutes, not a paraphrased transcript** — the final pass reads the whole meeting at once and writes a few lines per agenda stop, which replace the tick-by-tick digest in the Notes at the close; it also proposes what the live ticks missed, a test meeting's final pass had returned nothing
+- **Every tension gets an outcome** — the extractor knows which item comes next and which tensions were talked through without one, and proposes the outcome as the talk moves on; the final pass proposes one for every tension still without
+- **An update is someone's** — an update proposal names whose it is (a member, or a guest by name), never the person recording; the app asks when it does not know, and the close writes it under that person's block in the Updates, or in a new block for a guest
+- **One person, one voice** — voices that are one person are merged as the meeting goes and at its end, by how alike their lines sound together and by voice profiles; a short line never starts a voice of its own; the test meeting went from 132 voices to 8, with a fifth of its lines unnamed instead of two thirds, and a transcript set that is still mostly unnamed says so
+- **One language** — the digest, the proposals and the minutes are in the agenda's language, whatever was spoken (Settings → Voice; `meeting_live.py settings --set lang=…`)
+- **A skipped meeting is cancelled** — "no meeting next week" said in the room is proposed as a decision; a yes also cancels that date of the series
+- **A team task needs no project** — a task said in a hive meeting is the team's task at once, with or without an owner and a project card, and the CLI close no longer blocks on a missing card ([`/meeting`](commands/meeting.md)); a task from an update no longer reads "from the tension", and `— from the tension: …` after an action item is the task's note, not part of its title
+- **One close for a live meeting** — `/neuroflow:meeting --close` on a hive meeting the app ran live says to close it in the app, which merges the live notes, updates and outcomes; `--ignore-live` closes it without them
+- **Attendees filled in** — a team meeting closed with an empty attendee list gets the people the recording heard and those who were in the meeting in the app
+- **By person** — the meeting view groups updates and tensions under each person, with a filter: everyone, me, or one person; the close names a project card in place when a task needs one
+- **No error while a recording is written** — on Windows, a window asking about a recording the moment its `session.json` was being replaced got an error; the read now waits that moment out
+
 ## 0.2.46
 
 **In short:** a meeting recorded by voice keeps a cleaner record — nothing it already has is proposed twice, the check-in and the closing have a place of their own, one person stays one voice, the newest is on top, and closing the meeting ends the recording.

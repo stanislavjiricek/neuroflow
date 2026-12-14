@@ -103,6 +103,11 @@ export class Chunker {
     if ((seconds >= minS - EPS && this.quiet >= pauseS - EPS) || seconds >= maxS - EPS) this.flush()
   }
 
+  /** Seconds of sound fed so far, from the session's start (the clock it should keep up with). */
+  get time(): number {
+    return this.t
+  }
+
   /** Whether the last frame was speech (for the meter's colour). */
   get speaking(): boolean {
     return this.quiet === 0 && this.voiced
